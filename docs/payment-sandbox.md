@@ -15,35 +15,40 @@
 |------|------|
 | `enabled` / `clientId` | iOS Bundle ID；identity_token aud |
 | `teamId` / `keyId` / `privateKey` | Sign in with Apple（对齐 lumi；与 IAP Key 分离）。当前验签只需 clientId |
+| `issuerId` | **键对齐占位**。lumi 在顶层 `apple.issuerId` 供 Server API；tata **实际读取** `apple.iap.issuerId` |
 
 ### Apple IAP（`apple.iap.*`）
 
 | 字段 | 说明 |
 |------|------|
 | `enabled` | 是否启用 Server API 凭证 |
-| `issuerId` / `keyId` / `privateKey` | App Store Connect In-App Purchase Key（.p8 PEM） |
+| `issuerId` / `keyId` / `privateKey` | App Store Connect In-App Purchase Key（.p8 PEM）；`issuerId` 对应 lumi 顶层 `apple.issuerId` |
 | `bundleId` | 与客户端 Bundle ID 一致 |
 | `sharedSecret` / `excludeOldTransactions` | 旧 verifyReceipt 过渡（对齐 lumi）；主路径仍为 Server API |
 | `realVerify` | `true` 时 `app_store` 验单必须走 Server API；密钥未配齐时不会生效 |
 | `preferSandbox` | **沙箱联调改为 `true`**（优先 `api.storekit-sandbox.itunes.apple.com`） |
 
-商品映射以 DB `iap_skus` 为准（lumi `apple.iap.products` 遗留项不在此写死）。
+商品映射以 DB `iap_skus` 为准（**不搬** lumi `apple.iap.products` 列表示例）。
 
 ### 支付宝（`alipay.*`）
 
 | 字段 | 说明 |
 |------|------|
-| `enabled` / `appId` / `privateKey` / `alipayPublicKey` | 开放平台应用；RSA2 |
-| `notifyUrl` | 公网可达，如 `https://<host>/api/app/v1/payment/alipay/notify` |
+| `enabled` / `appId` / `privateKey` / `alipayPublicKey` | 开放平台应用；RSA2（仓库内保持空，勿提交真实值） |
+| `notifyUrl` | 公网可达路径形态；**勿提交** lumi/生产主机名 |
 | `gateway` | 生产默认 `https://openapi.alipay.com/gateway.do` |
 | `sandboxGateway` | 沙箱默认 `https://openapi.alipaydev.com/gateway.do` |
 | `useSandbox` | **沙箱联调改为 `true`**（自动改用 sandboxGateway） |
 | `sellerId` / `timeoutExpress` / `signType` | 可选；`signType` 默认 RSA2 |
-| `cyclePayProductCode` / `cyclePayPersonalProductCode` / `cyclePaySignScene` | 代扣预留，一期不启用 |
+| `cyclePayProductCode` | 默认 `CYCLE_PAY_AUTH`（代扣预留，一期不启用） |
+| `cyclePayPersonalProductCode` | 默认 `CYCLE_PAY_AUTH_P` |
+| `cyclePaySignScene` | 默认 `INDUSTRY\|DIGITAL_MEDIA` |
 
-### 未接入（报告有、本期注释占位）
+### `jwt.purchase`（空占位，一期未签发）
 
-- `jwt.purchase.keyId` / `privateKey`：购买结果自签 JWT；会员态以 `/iap/entitlements` 为准
+| 字段 | 说明 |
+|------|------|
+| `jwt.purchase.keyId` / `privateKey` | 购买结果自签 JWT；空则未启用；会员态以 `/iap/entitlements` 为准 |
 
 ## 客户端契约（登录业务 API）
 
