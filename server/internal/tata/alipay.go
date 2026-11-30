@@ -37,16 +37,22 @@ const (
 )
 
 // AlipayConfig 对应 config.yaml 的 alipay。勿提交真实密钥。
+// CyclePay* 对齐 lumi 代扣字段，一期仅占位不启用。
 type AlipayConfig struct {
-	Enabled        bool
-	AppID          string
-	PrivateKey     string // 商户应用私钥 PEM
-	AlipayPublicKey string // 支付宝公钥 PEM（验签）
-	NotifyURL      string
-	Gateway        string // 生产或沙箱 gateway
-	SignType       string
-	SellerID       string
-	TimeoutExpress string
+	Enabled                     bool
+	AppID                       string
+	PrivateKey                  string // 商户应用私钥 PEM
+	AlipayPublicKey             string // 支付宝公钥 PEM（验签）
+	NotifyURL                   string
+	Gateway                     string // 生产 gateway
+	SandboxGateway              string // 沙箱默认 https://openapi.alipaydev.com/gateway.do
+	UseSandbox                  bool   // true 时用 SandboxGateway
+	SignType                    string
+	SellerID                    string
+	TimeoutExpress              string
+	CyclePayProductCode         string
+	CyclePayPersonalProductCode string
+	CyclePaySignScene           string
 }
 
 type alipayTradeQueryResult struct {
@@ -83,6 +89,12 @@ func NewAlipayClient(cfg AlipayConfig) *AlipayClient {
 	}
 	if strings.TrimSpace(cfg.Gateway) == "" {
 		cfg.Gateway = "https://openapi.alipay.com/gateway.do"
+	}
+	if strings.TrimSpace(cfg.SandboxGateway) == "" {
+		cfg.SandboxGateway = "https://openapi.alipaydev.com/gateway.do"
+	}
+	if cfg.UseSandbox {
+		cfg.Gateway = cfg.SandboxGateway
 	}
 	if strings.TrimSpace(cfg.TimeoutExpress) == "" {
 		cfg.TimeoutExpress = "30m"

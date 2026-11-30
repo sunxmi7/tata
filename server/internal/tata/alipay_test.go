@@ -178,6 +178,16 @@ func TestAlipayNotifyRejectsBadAmount(t *testing.T) {
 	}
 }
 
+func TestAlipayUseSandboxPicksSandboxGateway(t *testing.T) {
+	client := NewAlipayClient(AlipayConfig{
+		Enabled: true, AppID: "x", PrivateKey: "y", AlipayPublicKey: "z",
+		NotifyURL: "https://example.com/n", UseSandbox: true,
+	})
+	if client.cfg.Gateway != "https://openapi.alipaydev.com/gateway.do" {
+		t.Fatalf("gateway=%s", client.cfg.Gateway)
+	}
+}
+
 func TestAlipayRSA2SignVerifyRoundtrip(t *testing.T) {
 	priv, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {

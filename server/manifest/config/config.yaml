@@ -39,23 +39,30 @@ wechat:
   appId: ""
   appSecret: ""
 
-# 苹果登录，仅 iOS。clientId 为 Bundle ID。安卓没有苹果三方登录。
-# enabled=false 或 clientId 空时返回「苹果登录未配置」。
-# IAP（App Store 内购，不是 Apple Pay）与登录密钥分离；勿提交真实 .p8。
+# 苹果登录（Sign in with Apple）+ IAP（App Store 内购，不是 Apple Pay）。
+# 登录与 IAP 密钥分离；勿提交真实 .p8 / shared secret。
+# 键名对齐 lumi apple.* / apple.iap.*（报告清单）；products 遗留项以 DB iap_skus 为准。
 apple:
   enabled: false
-  clientId: ""
+  clientId: ""            # iOS Bundle ID（identity_token aud）
+  teamId: ""              # Sign in with Apple Team ID（Web/client_secret；iOS 验签可不填）
+  keyId: ""               # Sign in with Apple Key ID
+  privateKey: ""          # Sign in with Apple .p8 PEM，可用 \n 转义；与 iap.privateKey 分离
   iap:
     enabled: false
     issuerId: ""          # App Store Connect API Issuer ID
-    keyId: ""             # In-App Purchase Key ID
-    privateKey: ""        # PKCS8 PEM 全文，可用 \n 转义
-    bundleId: ""          # 与客户端 Bundle ID 一致
+    keyId: ""             # In-App Purchase Key ID（可与登录 keyId 不同）
+    privateKey: ""        # IAP .p8 PKCS8 PEM，可用 \n 转义
+    bundleId: ""          # 与客户端 Bundle ID 一致（常与 clientId 相同）
+    # 旧 verifyReceipt（恢复购买过渡，对齐 lumi）；一期主路径仍为 Server API
+    sharedSecret: ""
+    excludeOldTransactions: true
     realVerify: true      # 生产建议 true；未配齐密钥时不会生效
-    preferSandbox: false  # true 时优先打 sandbox host（沙箱联调）
+    preferSandbox: false  # 沙箱联调改为 true（优先 api.storekit-sandbox.itunes.apple.com）
+    # products: 遗留映射；tata 以 iap_skus.app_store_product_id 为准，勿在此写死
 
-# 支付宝 APP 一次性支付（Android）。代扣不在本期。勿提交真实密钥。
-# 沙箱 gateway: https://openapi.alipaydev.com/gateway.do
+# 支付宝 APP 支付（Android）。一期一次性；代扣键仅占位对齐 lumi，业务未接。
+# 勿提交真实密钥。沙箱 gateway 默认值见 sandboxGateway。
 alipay:
   enabled: false
   appId: ""
@@ -63,9 +70,21 @@ alipay:
   alipayPublicKey: ""     # 支付宝公钥 PEM 或纯 base64
   notifyUrl: ""           # 例 https://api.example.com/api/app/v1/payment/alipay/notify
   gateway: "https://openapi.alipay.com/gateway.do"
+  sandboxGateway: "https://openapi.alipaydev.com/gateway.do"
+  useSandbox: false       # true 时用 sandboxGateway（沙箱联调）
   signType: "RSA2"
   sellerId: ""
   timeoutExpress: "30m"
+  # 代扣/支付并签约预留（本期不启用）
+  cyclePayProductCode: ""
+  cyclePayPersonalProductCode: ""
+  cyclePaySignScene: ""
+
+# 购买结果自签 JWT（对齐 lumi jwt.purchase；一期未启用，会员态以 entitlements 为准）
+# jwt:
+#   purchase:
+#     keyId: ""
+#     privateKey: ""
 
 # 图片上传。driver=local 写本机；driver=oss 传到阿里云 OSS。
 upload:

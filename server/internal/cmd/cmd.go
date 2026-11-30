@@ -66,8 +66,11 @@ var Main = gcmd.Command{
 			g.Log().Info(ctx, "wechat login disabled (unconfigured)")
 		}
 		app.Apple = tata.NewAppleVerifier(tata.AppleConfig{
-			Enabled:  g.Cfg().MustGet(ctx, "apple.enabled").Bool(),
-			ClientID: g.Cfg().MustGet(ctx, "apple.clientId").String(),
+			Enabled:    g.Cfg().MustGet(ctx, "apple.enabled").Bool(),
+			ClientID:   g.Cfg().MustGet(ctx, "apple.clientId").String(),
+			TeamID:     g.Cfg().MustGet(ctx, "apple.teamId").String(),
+			KeyID:      g.Cfg().MustGet(ctx, "apple.keyId").String(),
+			PrivateKey: g.Cfg().MustGet(ctx, "apple.privateKey").String(),
 		})
 		if app.Apple.Ready() {
 			g.Log().Info(ctx, "apple login enabled")
@@ -75,13 +78,15 @@ var Main = gcmd.Command{
 			g.Log().Info(ctx, "apple login disabled (unconfigured)")
 		}
 		app.AppleStore = tata.NewAppleStoreClient(tata.AppleIAPConfig{
-			Enabled:       g.Cfg().MustGet(ctx, "apple.iap.enabled").Bool(),
-			IssuerID:      g.Cfg().MustGet(ctx, "apple.iap.issuerId").String(),
-			KeyID:         g.Cfg().MustGet(ctx, "apple.iap.keyId").String(),
-			PrivateKey:    g.Cfg().MustGet(ctx, "apple.iap.privateKey").String(),
-			BundleID:      g.Cfg().MustGet(ctx, "apple.iap.bundleId").String(),
-			RealVerify:    g.Cfg().MustGet(ctx, "apple.iap.realVerify").Bool(),
-			PreferSandbox: g.Cfg().MustGet(ctx, "apple.iap.preferSandbox").Bool(),
+			Enabled:                g.Cfg().MustGet(ctx, "apple.iap.enabled").Bool(),
+			IssuerID:               g.Cfg().MustGet(ctx, "apple.iap.issuerId").String(),
+			KeyID:                  g.Cfg().MustGet(ctx, "apple.iap.keyId").String(),
+			PrivateKey:             g.Cfg().MustGet(ctx, "apple.iap.privateKey").String(),
+			BundleID:               g.Cfg().MustGet(ctx, "apple.iap.bundleId").String(),
+			SharedSecret:           g.Cfg().MustGet(ctx, "apple.iap.sharedSecret").String(),
+			ExcludeOldTransactions: g.Cfg().MustGet(ctx, "apple.iap.excludeOldTransactions").Bool(),
+			RealVerify:             g.Cfg().MustGet(ctx, "apple.iap.realVerify").Bool(),
+			PreferSandbox:          g.Cfg().MustGet(ctx, "apple.iap.preferSandbox").Bool(),
 		})
 		if app.AppleStore.Ready() {
 			if app.AppleStore.RealVerifyEnabled() {
@@ -93,15 +98,20 @@ var Main = gcmd.Command{
 			g.Log().Info(ctx, "apple iap server api disabled (unconfigured); local mapping only")
 		}
 		app.Alipay = tata.NewAlipayClient(tata.AlipayConfig{
-			Enabled:         g.Cfg().MustGet(ctx, "alipay.enabled").Bool(),
-			AppID:           g.Cfg().MustGet(ctx, "alipay.appId").String(),
-			PrivateKey:      g.Cfg().MustGet(ctx, "alipay.privateKey").String(),
-			AlipayPublicKey: g.Cfg().MustGet(ctx, "alipay.alipayPublicKey").String(),
-			NotifyURL:       g.Cfg().MustGet(ctx, "alipay.notifyUrl").String(),
-			Gateway:         g.Cfg().MustGet(ctx, "alipay.gateway").String(),
-			SignType:        g.Cfg().MustGet(ctx, "alipay.signType").String(),
-			SellerID:        g.Cfg().MustGet(ctx, "alipay.sellerId").String(),
-			TimeoutExpress:  g.Cfg().MustGet(ctx, "alipay.timeoutExpress").String(),
+			Enabled:                     g.Cfg().MustGet(ctx, "alipay.enabled").Bool(),
+			AppID:                       g.Cfg().MustGet(ctx, "alipay.appId").String(),
+			PrivateKey:                  g.Cfg().MustGet(ctx, "alipay.privateKey").String(),
+			AlipayPublicKey:             g.Cfg().MustGet(ctx, "alipay.alipayPublicKey").String(),
+			NotifyURL:                   g.Cfg().MustGet(ctx, "alipay.notifyUrl").String(),
+			Gateway:                     g.Cfg().MustGet(ctx, "alipay.gateway").String(),
+			SandboxGateway:              g.Cfg().MustGet(ctx, "alipay.sandboxGateway").String(),
+			UseSandbox:                  g.Cfg().MustGet(ctx, "alipay.useSandbox").Bool(),
+			SignType:                    g.Cfg().MustGet(ctx, "alipay.signType").String(),
+			SellerID:                    g.Cfg().MustGet(ctx, "alipay.sellerId").String(),
+			TimeoutExpress:              g.Cfg().MustGet(ctx, "alipay.timeoutExpress").String(),
+			CyclePayProductCode:         g.Cfg().MustGet(ctx, "alipay.cyclePayProductCode").String(),
+			CyclePayPersonalProductCode: g.Cfg().MustGet(ctx, "alipay.cyclePayPersonalProductCode").String(),
+			CyclePaySignScene:           g.Cfg().MustGet(ctx, "alipay.cyclePaySignScene").String(),
 		})
 		if app.Alipay.Ready() {
 			g.Log().Info(ctx, "alipay app pay enabled")

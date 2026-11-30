@@ -2,23 +2,32 @@
 
 > 苹果支付指 **App Store IAP（StoreKit）**，不是 Apple Pay。  
 > 一期能力：真 IAP（App Store Server API + ASN V2）+ 订单骨架 + Android 支付宝 APP 一次性支付。  
-> **不含**支付宝代扣/支付并签约；**兑换码不进**验单与支付订单列表。
+> **不含**支付宝代扣/支付并签约（配置键已占位）；**兑换码不进**验单与支付订单列表。  
+> 键名对齐 lumi `apple.*` / `apple.iap.*` / `alipay.*`（见 Project `internal/lumi-payment-reference.md`）。
 
 ## 配置占位（勿提交真实密钥）
 
-见 `server/manifest/config/config.yaml`：
+见 `server/manifest/config/config.yaml`。
+
+### Apple 登录（`apple.*`）
+
+| 字段 | 说明 |
+|------|------|
+| `enabled` / `clientId` | iOS Bundle ID；identity_token aud |
+| `teamId` / `keyId` / `privateKey` | Sign in with Apple（对齐 lumi；与 IAP Key 分离）。当前验签只需 clientId |
 
 ### Apple IAP（`apple.iap.*`）
 
 | 字段 | 说明 |
 |------|------|
 | `enabled` | 是否启用 Server API 凭证 |
-| `issuerId` / `keyId` / `privateKey` | App Store Connect → Users and Access → Integrations → In-App Purchase Key（.p8 PEM） |
+| `issuerId` / `keyId` / `privateKey` | App Store Connect In-App Purchase Key（.p8 PEM） |
 | `bundleId` | 与客户端 Bundle ID 一致 |
+| `sharedSecret` / `excludeOldTransactions` | 旧 verifyReceipt 过渡（对齐 lumi）；主路径仍为 Server API |
 | `realVerify` | `true` 时 `app_store` 验单必须走 Server API；密钥未配齐时不会生效 |
-| `preferSandbox` | `true` 优先请求 `api.storekit-sandbox.itunes.apple.com`；否则 production 失败再回落 sandbox |
+| `preferSandbox` | **沙箱联调改为 `true`**（优先 `api.storekit-sandbox.itunes.apple.com`） |
 
-登录 Sign in with Apple 仍用 `apple.enabled` / `apple.clientId`，与 IAP 密钥分离。
+商品映射以 DB `iap_skus` 为准（lumi `apple.iap.products` 遗留项不在此写死）。
 
 ### 支付宝（`alipay.*`）
 
@@ -26,8 +35,15 @@
 |------|------|
 | `enabled` / `appId` / `privateKey` / `alipayPublicKey` | 开放平台应用；RSA2 |
 | `notifyUrl` | 公网可达，如 `https://<host>/api/app/v1/payment/alipay/notify` |
-| `gateway` | 生产 `https://openapi.alipay.com/gateway.do`；沙箱 `https://openapi.alipaydev.com/gateway.do` |
-| `sellerId` / `timeoutExpress` | 可选；`signType` 默认 RSA2 |
+| `gateway` | 生产默认 `https://openapi.alipay.com/gateway.do` |
+| `sandboxGateway` | 沙箱默认 `https://openapi.alipaydev.com/gateway.do` |
+| `useSandbox` | **沙箱联调改为 `true`**（自动改用 sandboxGateway） |
+| `sellerId` / `timeoutExpress` / `signType` | 可选；`signType` 默认 RSA2 |
+| `cyclePayProductCode` / `cyclePayPersonalProductCode` / `cyclePaySignScene` | 代扣预留，一期不启用 |
+
+### 未接入（报告有、本期注释占位）
+
+- `jwt.purchase.keyId` / `privateKey`：购买结果自签 JWT；会员态以 `/iap/entitlements` 为准
 
 ## 客户端契约（登录业务 API）
 
@@ -53,14 +69,14 @@
 ### iOS IAP
 
 1. App Store Connect 沙箱账号 + StoreKit 购买。  
-2. 服务端 `preferSandbox=true` 或客户端传 `environment=Sandbox`。  
+2. 服务端 `apple.iap.preferSandbox=true` 或客户端传 `environment=Sandbox`。  
 3. `POST /iap/orders` → StoreKit → `POST /iap/apple/purchase`（带 `order_uuid` + `transaction_id`）。  
 4. 查 `GET /iap/entitlements`；同一 `transaction_id` 再验不双发。  
 5. ASN：在 Connect 配置通知 URL，可用 TEST / REFUND 验证可达与退款态。
 
 ### 支付宝
 
-1. 开放平台沙箱应用与买家账号；`gateway` 指向 `openapi.alipaydev.com`。  
+1. 开放平台沙箱应用与买家账号；`alipay.useSandbox=true`（或手动改 `gateway` 为 sandboxGateway）。  
 2. `POST /iap/alipay/prepay` 得 `order_str` → Android SDK。  
 3. 以 notify 和/或 `POST /iap/alipay/query` 开通权益；伪造签名或改金额不得入账。  
 4. 管理端订单列表按 `channel=alipay` 可见；兑换记录仍在独立入口。

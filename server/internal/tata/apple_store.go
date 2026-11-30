@@ -43,14 +43,17 @@ const (
 )
 
 // AppleIAPConfig 对应 config.yaml 的 apple.iap。勿提交真实密钥。
+// sharedSecret / excludeOldTransactions 对齐 lumi 旧 verifyReceipt，主路径仍为 Server API。
 type AppleIAPConfig struct {
-	Enabled       bool
-	IssuerID      string
-	KeyID         string
-	PrivateKey    string // PKCS8 PEM（.p8 内容）
-	BundleID      string
-	RealVerify    bool // true 时 app_store 必须走 Server API
-	PreferSandbox bool // 联调优先打 sandbox host；否则 production 失败再回落 sandbox
+	Enabled                bool
+	IssuerID               string
+	KeyID                  string
+	PrivateKey             string // PKCS8 PEM（.p8 内容）
+	BundleID               string
+	SharedSecret           string // 旧 verifyReceipt shared secret
+	ExcludeOldTransactions bool
+	RealVerify             bool // true 时 app_store 必须走 Server API
+	PreferSandbox          bool // 联调优先打 sandbox host；否则 production 失败再回落 sandbox
 }
 
 type appleStoreTxn struct {
