@@ -55,12 +55,12 @@
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | POST | `/api/app/v1/iap/orders` | 建 pending 单；`channel=apple_iap\|alipay`；返回 `order_uuid` + `product_id` |
-| POST | `/api/app/v1/iap/verify` 或 `/iap/apple/purchase` | 验单；body：`transaction_id`、可选 `order_uuid`、`environment`（Sandbox/Production） |
+| POST | `/api/app/v1/iap/apple/purchase` | 苹果验单主路径；body：`transaction_id`、可选 `order_uuid`、`environment`（Sandbox/Production） |
 | POST | `/api/app/v1/iap/restore` | 恢复购买（受 `restore_hook_enabled`） |
 | POST | `/api/app/v1/iap/alipay/prepay` | 建支付宝单 + `order_str`（SDK 调起） |
 | POST | `/api/app/v1/iap/alipay/query` | 主动查单补履约 |
 
-强制推荐：先 create / prepay，再支付；短期仍兼容无 `order_uuid` 的 IAP verify。
+强制推荐：先 create / prepay，再支付；`purchase` 仍兼容无 `order_uuid`（现场建单）。旧 `/iap/verify` 已删除。
 
 ## 公开回调（无 Bearer）
 

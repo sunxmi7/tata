@@ -1256,7 +1256,7 @@ COMMENT ON COLUMN iap_skus.code IS '稳定编码。种子：sub_month/sub_year�
 COMMENT ON COLUMN iap_skus.app_store_product_id IS 'App Store 商品 ID。验单按票据 product_id 映射本列。种子为占位编码，上架前换成 App Store Connect 正式 ID。';
 
 COMMENT ON TABLE iap_settings IS 'IAP 开关单行表 id=1。restore_hook_enabled 控制恢复购买。';
-COMMENT ON TABLE iap_orders IS '支付订单中枢（演进自 IAP）。channel=apple_iap|alipay|play；一期真 IAP 走 App Store Server API。兑换码/补发不写入。对应 POST /iap/orders、/iap/verify、/iap/restore 与 ASN。';
+COMMENT ON TABLE iap_orders IS '支付订单中枢（演进自 IAP）。channel=apple_iap|alipay|play；一期真 IAP 走 App Store Server API。兑换码/补发不写入。对应 POST /iap/orders、/iap/apple/purchase、/iap/restore 与 ASN。';
 COMMENT ON COLUMN iap_orders.sku_kind IS '下单时拷贝的 iap_skus.kind。';
 COMMENT ON COLUMN iap_orders.credited_quota IS '本次入账额度。年运、牌组、未配置额度为 null。';
 COMMENT ON COLUMN iap_orders.credit_status IS 'none/credited/amount_unconfigured/skipped_expired/deferred。deferred 表示下一期尚未开始。';
@@ -1271,7 +1271,7 @@ COMMENT ON COLUMN iap_orders.verify_authority IS 'app_store_api / local_legacy�
 COMMENT ON TABLE subscriptions IS '商店订阅有效期。sku_kind 这里是 month/year（与 iap_skus.kind 不同）。年卡有效则年运免费解锁。';
 COMMENT ON COLUMN subscriptions.sku_kind IS 'month 或 year，由 month_subscription/year_subscription 推导。';
 
-COMMENT ON TABLE quota_balances IS '会员统一额度。只保留 quota_balance。塔塔币分账列由 docs/sql/drop_tata_coin_2026-11-17.sql 删除。';
+COMMENT ON TABLE quota_balances IS '会员统一额度。只保留 quota_balance。旧分账列由 docs/sql/drop_tata_coin_2026-11-17.sql 删除。';
 COMMENT ON TABLE quota_ledger IS '统一额度流水。新写入 bucket=quota。历史 subscription/consumable 由 drop SQL 回写。';
 COMMENT ON TABLE quota_lots IS '会员额度批次。source=subscription 先扣，再按 expires_at 扣 pack/admin。到期剩余作废，不冻结、不恢复。';
 COMMENT ON COLUMN quota_balances.quota_balance IS '会员额度池合计，等于未到期 quota_lots.remaining 之和。没有批次的旧余额仍按原账户扣。';

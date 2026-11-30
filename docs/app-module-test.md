@@ -23,7 +23,7 @@
 - [ ] 7 日历记录（登录后抽过今日一牌）
 - [ ] 8 我的中心（登录令牌）
 - [ ] 9 账号（登录令牌；注销放到最后）
-- [ ] 10 塔塔币购买（登录）
+- [ ] 10 购买（登录）
 - [ ] 11 会员中心（登录）
 - [ ] 12 兑换码（登录）
 - [ ] 13 参与活动（列表/详情公开；参与记录/奖励记录要登录）
@@ -41,7 +41,7 @@
 
 - 解读失败「未绑定供应商」：管理端没绑 interpret 供应商，流程仍应停在可重试。
 - 额度单价 `quota_cost=null`：扣到额度步会停，文案走付费墙 / 未配置，不要当成接口挂了。
-- `POST /iap/verify`：配置 `apple.iap.realVerify` 且密钥齐全时走 App Store Server API；否则本地映射（仅非生产/联调）。商店商品号对不上就是「商品未映射」。
+- `POST /iap/apple/purchase`：配置 `apple.iap.realVerify` 且密钥齐全时走 App Store Server API；否则本地映射（仅非生产/联调）。商店商品号对不上就是「商品未映射」。
 - 推荐先 `POST /iap/orders` 建单，再购买验单；支付宝 Android 走 `/iap/alipay/prepay` + notify/query。详见 `docs/payment-sandbox.md`。
 - 活动详情、帮助正文、兑换记录行字段仍是占位。
 - 发码同一邮箱同一 scene 60 秒内只能发一次。
@@ -276,7 +276,7 @@
 
 - [ ] `GET /api/app/v1/profile`：有 public_id（6 位，第一次读会生成）、account_display（脱敏邮箱）；响应里没有 phone
 - [ ] `GET /api/app/v1/quota`
-- [ ] `GET /api/app/v1/iap/entitlements`：钻石两桶 + 展示名「塔塔币」
+- [ ] `GET /api/app/v1/iap/entitlements`：会员权益 + 展示名「额度」
 - [ ] `GET /api/app/v1/monthly-reports`：入口能打开
 - [ ] `GET /api/app/v1/yearly-reports/2026`：入口能打开，未解锁时 unlocked=false
 
@@ -319,19 +319,19 @@
 
 ---
 
-## 10. 塔塔币购买
+## 10. 购买
 
 登录。价格以管理端/种子为准，接口不会编造。
 
-- [ ] `GET /api/app/v1/iap/skus`：有月卡/年卡/次卡/消耗包/年运解锁
-- [ ] `GET /api/app/v1/iap/skus?kind=consumable_pack`：只出消耗包
+- [ ] `GET /api/app/v1/iap/skus`：有月卡/年卡/额度补充包/年运解锁
+- [ ] `GET /api/app/v1/iap/skus?kind=quota_pack`：只出额度补充包（需会员可见）
 - [ ] `GET /api/app/v1/iap/entitlements`
 - [ ] `GET /api/app/v1/iap/config`：恢复购买开关
 - [ ] `GET /api/app/v1/wallet/ledger`：没流水就是空数组
-- [ ] `GET /api/app/v1/quota`：display_label=塔塔币，quota_cost 未配则为 null
+- [ ] `GET /api/app/v1/quota`：display_label=额度，quota_cost 未配则为 null
 - [ ] `POST /api/app/v1/iap/orders`：返回 `order_uuid` + `product_id`
-- [ ] `POST /api/app/v1/iap/verify`（或 `/iap/apple/purchase`）：带 `order_uuid`；真实验单需沙箱交易号
-- [ ] `POST /api/app/v1/iap/verify`：用未映射商品号，应「商品未映射」
+- [ ] `POST /api/app/v1/iap/apple/purchase`：带 `order_uuid`；真实验单需沙箱交易号
+- [ ] `POST /api/app/v1/iap/apple/purchase`：用未映射商品号，应「商品未映射」
 - [ ] `POST /api/app/v1/iap/alipay/prepay`：返回 `order_str`（需配置支付宝）
 - [ ] `POST /api/app/v1/payment/alipay/notify`：合法通知回 `success`
 
@@ -356,7 +356,7 @@
 - [ ] `GET /api/app/v1/iap/skus?kind=month_subscription` 与 year_subscription
 - [ ] 年卡 SKU 的 benefits 里追问次数应对 quota_settings.followup_limit（种子 5）
 - [ ] 抽牌碰到付费墙时：`POST /api/app/v1/readings/{id}/paywall` `{"action":"resume"}` 或 `"cancel"`
-- [ ] 验单接口与塔塔币相同，订阅到期字段看 expires_at
+- [ ] 验单接口与购买模块相同，订阅到期字段看 expires_at
 
 ---
 

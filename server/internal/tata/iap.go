@@ -96,6 +96,7 @@ type rowQuery interface {
 	QueryRow(ctx context.Context, query string, args ...any) *sql.Row
 }
 
+// appIAPVerify 苹果购买验单（主路径 POST /iap/apple/purchase）。
 func (a *App) appIAPVerify(w http.ResponseWriter, r *http.Request) error {
 	uid, err := a.appActor(r)
 	if err != nil {
@@ -270,7 +271,7 @@ func (a *App) appIAPConfig(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// appIAPCreateOrder 支付前建 pending 单，返回 order_uuid + product_id。强制先 create 再 purchase（短期仍兼容无 uuid 的 verify）。
+// appIAPCreateOrder 支付前建 pending 单，返回 order_uuid + product_id。推荐 create → purchase；purchase 仍兼容无 order_uuid（现场建单）。
 func (a *App) appIAPCreateOrder(w http.ResponseWriter, r *http.Request) error {
 	uid, err := a.appActor(r)
 	if err != nil {
