@@ -1,0 +1,380 @@
+package tata
+
+import (
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
+
+type mockAlipay struct {
+	ready     bool
+	appID     string
+	seller    string
+	orderStr  string
+	query     *alipayTradeQueryResult
+	queryErr  error
+	verifyErr error
+}
+
+func (m *mockAlipay) Ready() bool      { return m != nil && m.ready }
+func (m *mockAlipay) AppID() string    { return m.appID }
+func (m *mockAlipay) SellerID() string { return m.seller }
+func (m *mockAlipay) BuildAppPayOrderStr(outTradeNo, subject, totalAmount string) (string, error) {
+	if m.orderStr != "" {
+		return m.orderStr, nil
+	}
+	return "app_id=mock&out_trade_no=" + outTradeNo + "&total_amount=" + totalAmount + "&subject=" + subject, nil
+}
+func (m *mockAlipay) QueryTrade(ctx context.Context, outTradeNo string) (*alipayTradeQueryResult, error) {
+	if m.queryErr != nil {
+		return nil, m.queryErr
+	}
+	if m.query != nil {
+		q := *m.query
+		if q.OutTradeNo == "" {
+			q.OutTradeNo = outTradeNo
+		}
+		return &q, nil
+	}
+	return &alipayTradeQueryResult{OutTradeNo: outTradeNo, TradeStatus: "WAIT_BUYER_PAY"}, nil
+}
+func (m *mockAlipay) VerifyNotify(values url.Values) error { return m.verifyErr }
+
+type mockAppleStore struct {
+	txn            *appleStoreTxn
+	err            error
+	real, prefer   bool
+	bundle         string
+}
+
+func (m *mockAppleStore) Ready() bool             { return true }
+func (m *mockAppleStore) RealVerifyEnabled() bool { return m.real }
+func (m *mockAppleStore) PreferSandbox() bool     { return m.prefer }
+func (m *mockAppleStore) BundleID() string        { return m.bundle }
+func (m *mockAppleStore) GetTransaction(ctx context.Context, transactionID, environmentHint string) (*appleStoreTxn, error) {
+	if m.err != nil {
+		return nil, m.err
+	}
+	if m.txn != nil {
+		return m.txn, nil
+	}
+	return nil, biz("苹果交易不存在")
+}
+
+
+func insertPricedIAPSKU(t *testing.T, store *Store, kind, productID string, priceMinor, grant int) string {
+	t.Helper()
+	code := fmt.Sprintf("iap-pay-%d-%d", time.Now().UnixNano(), iapSKUSeq.Add(1))
+	var g any
+	if grant > 0 {
+		g = grant
+	}
+	periodUnit := ""
+	var periodCount any
+	if kind == "month_subscription" {
+		periodUnit = "month"
+		periodCount = 1
+	} else if kind == "year_subscription" {
+		periodUnit = "year"
+		periodCount = 1
+	}
+	if _, err := store.Exec(t.Context(), `INSERT INTO iap_skus(code, kind, display_name, app_store_product_id, price_amount_minor, price_currency, quota_grant, period_unit, period_count)
+		VALUES ($1,$2,'支付测试商品',$3,$4,'CNY',$5,$6,$7)`, code, kind, productID, priceMinor, g, periodUnit, periodCount); err != nil {
+		t.Fatal(err)
+	}
+	return code
+}
+
+func TestAlipayPrepayNotifyQueryIdempotent(t *testing.T) {
+	store, _ := newMergeServer(t)
+	app := testApp(store)
+	app.Alipay = &mockAlipay{
+		ready: true, appID: "app-test", seller: "seller-1",
+		orderStr: "signed-order-str",
+		query: &alipayTradeQueryResult{
+			TradeNo: "trade-from-query", TradeStatus: "TRADE_SUCCESS", TotalAmount: "6.00", AppID: "app-test",
+		},
+	}
+	ts := httptest.NewServer(app.Handler())
+	t.Cleanup(ts.Close)
+
+	email := fmt.Sprintf("alipay-%d@tata.local", time.Now().UnixNano())
+	token := register(t, ts, email)
+	uid := userIDByEmail(t, store, email)
+	skuCode := insertPricedIAPSKU(t, store, "month_subscription", fmt.Sprintf("test.alipay.%d", time.Now().UnixNano()), 600, 60)
+
+	prepay := create(t, ts, token, "/api/app/v1/iap/alipay/prepay", map[string]any{"sku_code": skuCode})
+	if prepay["channel"] != "alipay" || prepay["status"] != "pending" || prepay["order_str"] != "signed-order-str" {
+		t.Fatalf("prepay: %#v", prepay)
+	}
+	orderUUID, _ := prepay["order_uuid"].(string)
+	outTradeNo, _ := prepay["out_trade_no"].(string)
+	if orderUUID == "" || outTradeNo == "" || prepay["amount_minor"].(float64) != 600 {
+		t.Fatalf("prepay fields: %#v", prepay)
+	}
+
+	form := url.Values{}
+	form.Set("app_id", "app-test")
+	form.Set("seller_id", "seller-1")
+	tradeNo := fmt.Sprintf("trade-notify-%d", time.Now().UnixNano())
+	form.Set("out_trade_no", outTradeNo)
+	form.Set("trade_no", tradeNo)
+	form.Set("trade_status", "TRADE_SUCCESS")
+	form.Set("total_amount", "6.00")
+	form.Set("sign", "x")
+	form.Set("sign_type", "RSA2")
+	res, err := http.Post(ts.URL+"/api/app/v1/payment/alipay/notify", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || string(body) != "success" {
+		t.Fatalf("notify status=%d body=%s out=%s", res.StatusCode, body, outTradeNo)
+	}
+
+	var pack int
+	if err := store.QueryRow(t.Context(), `SELECT quota_balance FROM quota_balances WHERE user_id=$1`, uid).Scan(&pack); err != nil {
+		t.Fatal(err)
+	}
+	if pack != 60 {
+		t.Fatalf("quota balance %d", pack)
+	}
+	var channel, status, authority string
+	if err := store.QueryRow(t.Context(), `SELECT channel, status, verify_authority FROM iap_orders WHERE uuid=$1`, orderUUID).
+		Scan(&channel, &status, &authority); err != nil {
+		t.Fatal(err)
+	}
+	if channel != "alipay" || status != "paid" || authority != "alipay_notify" {
+		t.Fatalf("order state %s %s %s", channel, status, authority)
+	}
+
+	again := create(t, ts, token, "/api/app/v1/iap/alipay/query", map[string]any{"order_uuid": orderUUID})
+	if again["fulfilled"] != true || again["idempotent"] != true {
+		t.Fatalf("query replay: %#v", again)
+	}
+	if err := store.QueryRow(t.Context(), `SELECT quota_balance FROM quota_balances WHERE user_id=$1`, uid).Scan(&pack); err != nil {
+		t.Fatal(err)
+	}
+	if pack != 60 {
+		t.Fatalf("double credit %d", pack)
+	}
+}
+
+func TestAlipayNotifyRejectsBadAmount(t *testing.T) {
+	store, _ := newMergeServer(t)
+	app := testApp(store)
+	app.Alipay = &mockAlipay{ready: true, appID: "app-test"}
+	ts := httptest.NewServer(app.Handler())
+	t.Cleanup(ts.Close)
+	email := fmt.Sprintf("alipay-amt-%d@tata.local", time.Now().UnixNano())
+	token := register(t, ts, email)
+	skuCode := insertPricedIAPSKU(t, store, "month_subscription", fmt.Sprintf("test.alipay.amt.%d", time.Now().UnixNano()), 600, 60)
+	prepay := create(t, ts, token, "/api/app/v1/iap/alipay/prepay", map[string]any{"sku_code": skuCode})
+	outTradeNo, _ := prepay["out_trade_no"].(string)
+	form := url.Values{}
+	form.Set("app_id", "app-test")
+	form.Set("out_trade_no", outTradeNo)
+	form.Set("trade_no", "t-bad")
+	form.Set("trade_status", "TRADE_SUCCESS")
+	form.Set("total_amount", "0.01")
+	form.Set("sign", "x")
+	res, err := http.Post(ts.URL+"/api/app/v1/payment/alipay/notify", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if string(body) == "success" {
+		t.Fatal("tampered amount should fail")
+	}
+}
+
+func TestAlipayUseSandboxPicksSandboxGateway(t *testing.T) {
+	client := NewAlipayClient(AlipayConfig{
+		Enabled: true, AppID: "x", PrivateKey: "y", AlipayPublicKey: "z",
+		NotifyURL: "https://example.com/n", UseSandbox: true,
+	})
+	if client.cfg.Gateway != "https://openapi.alipaydev.com/gateway.do" {
+		t.Fatalf("gateway=%s", client.cfg.Gateway)
+	}
+}
+
+func TestAlipayRSA2SignVerifyRoundtrip(t *testing.T) {
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)})
+	pubDER, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})
+	client := NewAlipayClient(AlipayConfig{
+		Enabled: true, AppID: "202100000", PrivateKey: string(privPEM), AlipayPublicKey: string(pubPEM),
+		NotifyURL: "https://example.com/notify", Gateway: "https://openapi.alipaydev.com/gateway.do",
+	})
+	if !client.Ready() {
+		t.Fatal("ready")
+	}
+	orderStr, err := client.BuildAppPayOrderStr("Tout1", "测试商品", "6.00")
+	if err != nil || !strings.Contains(orderStr, "sign=") {
+		t.Fatalf("orderStr err=%v %s", err, orderStr)
+	}
+	values := url.Values{}
+	values.Set("app_id", "202100000")
+	values.Set("out_trade_no", "Tout1")
+	values.Set("total_amount", "6.00")
+	values.Set("trade_status", "TRADE_SUCCESS")
+	content := alipaySignContent(values)
+	sum := sha256.Sum256([]byte(content))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, priv, crypto.SHA256, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	values.Set("sign", base64.StdEncoding.EncodeToString(sig))
+	values.Set("sign_type", "RSA2")
+	if err := client.VerifyNotify(values); err != nil {
+		t.Fatal(err)
+	}
+	values.Set("total_amount", "0.01")
+	if err := client.VerifyNotify(values); err == nil {
+		t.Fatal("expected verify fail after tamper")
+	}
+}
+
+func TestCreateOrderAppleSkeleton(t *testing.T) {
+	store, ts := newMergeServer(t)
+	email := fmt.Sprintf("create-%d@tata.local", time.Now().UnixNano())
+	token := register(t, ts, email)
+	product := fmt.Sprintf("test.create.%d", time.Now().UnixNano())
+	skuCode := insertPricedIAPSKU(t, store, "month_subscription", product, 3900, 10)
+	out := create(t, ts, token, "/api/app/v1/iap/orders", map[string]any{"sku_code": skuCode, "channel": "apple_iap"})
+	if out["channel"] != "apple_iap" || out["status"] != "pending" || out["product_id"] != product {
+		t.Fatalf("create: %#v", out)
+	}
+	if out["order_uuid"] == "" {
+		t.Fatal("missing uuid")
+	}
+}
+
+func TestAppleNotificationRefund(t *testing.T) {
+	store, ts := newMergeServer(t)
+	email := fmt.Sprintf("asn-%d@tata.local", time.Now().UnixNano())
+	token := register(t, ts, email)
+	grant := 4
+	product := fmt.Sprintf("test.asn.%d", time.Now().UnixNano())
+	insertIAPSKU(t, store, "month_subscription", "subscription", "app_store", product, &grant)
+	txn := fmt.Sprintf("txn-asn-%d", time.Now().UnixNano())
+	expires := time.Now().Add(30 * 24 * time.Hour).UTC()
+	_ = create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, txn, "orig-"+txn, "receipt-"+txn, &expires))
+
+	payload := map[string]any{
+		"notificationType": "REFUND",
+		"notificationUUID": "uuid-1",
+		"data": map[string]any{
+			"bundleId":    "com.tata.app",
+			"environment": "Sandbox",
+			"signedTransactionInfo": fakeSignedTxn(t, map[string]any{
+				"transactionId": txn, "originalTransactionId": "orig-" + txn,
+				"productId": product, "bundleId": "com.tata.app", "environment": "Sandbox",
+			}),
+		},
+	}
+	outer := fakeSignedTxn(t, payload)
+	out := create(t, ts, "", "/api/app/v1/apple/notifications", map[string]any{"signedPayload": outer})
+	if out["action"] != "refunded" {
+		t.Fatalf("asn: %#v", out)
+	}
+	var status string
+	if err := store.QueryRow(t.Context(), `SELECT status FROM iap_orders WHERE store_transaction_id=$1`, txn).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "refunded" {
+		t.Fatalf("status %s", status)
+	}
+}
+
+func TestRealVerifyUsesAppleProductID(t *testing.T) {
+	store, _ := newMergeServer(t)
+	grant := 3
+	product := fmt.Sprintf("test.real.%d", time.Now().UnixNano())
+	_ = insertPricedIAPSKU(t, store, "month_subscription", product, 3900, grant)
+	app := testApp(store)
+	txn := fmt.Sprintf("txn-real-%d", time.Now().UnixNano())
+	expires := time.Now().Add(30 * 24 * time.Hour).UTC()
+	app.AppleStore = &mockAppleStore{
+		real: true, bundle: "com.tata.app",
+		txn: &appleStoreTxn{
+			TransactionID: txn, OriginalTransactionID: txn, ProductID: product,
+			BundleID: "com.tata.app", Environment: "Sandbox", PurchaseDate: time.Now().UTC(),
+			ExpiresDate: &expires,
+		},
+	}
+	ts := httptest.NewServer(app.Handler())
+	t.Cleanup(ts.Close)
+	email := fmt.Sprintf("real-%d@tata.local", time.Now().UnixNano())
+	token := register(t, ts, email)
+	body := map[string]any{
+		"platform": "app_store", "product_id": "wrong.product",
+		"transaction_id": txn, "original_transaction_id": txn, "environment": "Sandbox",
+	}
+	out := create(t, ts, token, "/api/app/v1/iap/verify", body)
+	if out["verify_status"] != "verified" || out["product_id"] != product || out["verify_authority"] != "app_store_api" {
+		t.Fatalf("real verify: %#v", out)
+	}
+	if out["environment"] != "Sandbox" || out["credited_quota"].(float64) != 3 {
+		t.Fatalf("credit: %#v", out)
+	}
+}
+
+func TestCreateThenPurchaseWithOrderUUID(t *testing.T) {
+	store, ts := newMergeServer(t)
+	email := fmt.Sprintf("cup-%d@tata.local", time.Now().UnixNano())
+	token := register(t, ts, email)
+	product := fmt.Sprintf("test.cup.%d", time.Now().UnixNano())
+	skuCode := insertPricedIAPSKU(t, store, "month_subscription", product, 3900, 5)
+	created := create(t, ts, token, "/api/app/v1/iap/orders", map[string]any{"sku_code": skuCode})
+	uuid, _ := created["order_uuid"].(string)
+	gotProduct, _ := created["product_id"].(string)
+	if gotProduct != product {
+		t.Fatalf("product: %#v", created)
+	}
+	txn := fmt.Sprintf("txn-cup-%d", time.Now().UnixNano())
+	expires := time.Now().Add(30 * 24 * time.Hour).UTC()
+	body := iapBody("app_store", product, txn, txn, "receipt-cup", &expires)
+	body["order_uuid"] = uuid
+	out := create(t, ts, token, "/api/app/v1/iap/apple/purchase", body)
+	if out["order_uuid"] != uuid || out["verify_status"] != "verified" || out["channel"] != "apple_iap" {
+		t.Fatalf("purchase: %#v", out)
+	}
+	var n int
+	_ = store.QueryRow(t.Context(), `SELECT count(*) FROM iap_orders WHERE uuid=$1`, uuid).Scan(&n)
+	if n != 1 {
+		t.Fatalf("orders %d", n)
+	}
+}
+
+func fakeSignedTxn(t *testing.T, payload any) string {
+	t.Helper()
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "eyJhbGciOiJFUzI1NiJ9." + base64.RawURLEncoding.EncodeToString(raw) + ".sig"
+}

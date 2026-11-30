@@ -38,11 +38,12 @@ info:
 
     ## 未配置的价格、验单与占位
     - 种子 SKU：`sub_month` / `sub_year` 已填会员价；`pack_quota_20/60/100` 为额度补充包（20/60/100 元），`quota_grant` 未配置为 null；`unlock_yearly` 年运解锁；牌组是 `deck_year` / `deck_bundle` / `deck_single` / `deck_addon`。接口不编造会员开通赠送额度或补充包额度。
-    - `POST /api/app/v1/iap/verify` 与 restore **不调用** App Store / Google Play。只保存票据的 SHA-256，按 `product_id` 映射 `iap_skus`。发放量为 null 时 `credit_status=amount_unconfigured`，不写入账。
+    - `POST /api/app/v1/iap/verify` 与 restore：**优先** App Store Server API（`apple.iap.realVerify`）；未配齐密钥时本地映射。发放量为 null 时 `credit_status=amount_unconfigured`，不写入账。
     - `quota_settings.quota_cost` 现为会员每次扣额度的单价，默认为 null。未配置时会员扣费停住：`quota_outcome=quota_cost_unconfigured`，不猜测单次消耗。
     - IAP：订阅发放写入统一 `quota_balance`（累加，不替换）；`quota_pack` 仅会员可买，入账 `quota_balance`；`consumable_pack` 验单失败「塔塔币已下线」。
     - 人工补发 `quota` 写入统一额度，不改 `iap_orders`，也不唤醒 paywall（`resumed_tasks` 恒为空）。
     - 注册奖励已下线。免费用户扣费顺序：今日免费（全局 1 次）→ 邀请奖励 → 人工补发 → 开通会员。会员只扣统一额度。
+    - 推荐 `POST /iap/orders` 预建单；支付宝一次性：`/iap/alipay/prepay`、公开 `/payment/alipay/notify`、`/iap/alipay/query`。详见 docs/payment-sandbox.md。此为 IAP / 支付宝 APP 支付，**不是** Apple Pay。
     - 恢复购买受 `iap_settings.restore_hook_enabled` 控制（种子默认 true）。`restore_required_first_pack` 只回传，当前 handler 不据此拦截。
     - App P1 占位：兑换记录行字段、活动详情、参与记录、奖励记录均未定稿。列表为空数组，不编造记录。帮助中心按文字稿只保留「使用与占卜」「账号与设置」两类，正文已写入。**Q-B1 已拍砍（2026-11-02）**：不注册 `POST /api/app/v1/push/register`；通知仅 `notification-preferences` + 客户端本地/OS 提醒。
     - 活动列表与帮助中心的「加载失败，请重试」是客户端在请求失败后的状态，重试同一 GET。服务端沿用现有 `code=1` 包络，不另开错误体。
@@ -6085,6 +6086,176 @@ paths:
                         $ref: "#/components/schemas/CalendarView"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/app/v1/iap/verify:
+    post:
+      tags: [内购]
+      operationId: appIAPVerify
+      summary: 验单并入账额度
+      parameters:
+        - $ref: "#/components/parameters/Authorization"
+      description: |
+        必须登录，且账号未注销、未合并。可选 order_uuid（推荐先 POST /iap/orders）、environment（Sandbox/Production）。
+        app_store 在 realVerify 开启时调用 App Store Server API，以苹果侧 productId/有效期为准；否则本地映射。
+        quota_grant 为 null：credit_status=amount_unconfigured，不写钻石，不把 null 当成 0。
+        订阅缺少 expires_at、商品未映射、商品未启用、交易号已被别人使用，都会失败。
+        订阅钻石按周期刷新（替换该桶余额）；消耗型累加 pack。免费次数不会被这次入账改动。
+        本次若真正入账（credited），会尝试继续该用户挂起的 paywall。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IAPVerifyBody"
+            examples:
+              成功:
+                summary: 本地验单
+                value:
+                  platform: app_store
+                  product_id: unmapped
+                  transaction_id: txn-demo
+                  receipt: demo-receipt
+      responses:
+        "200":
+          description: code=0 时 data 为订单快照。业务拒绝仍是 code=1、data=null，例如「票据为空」「平台不正确」。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/SuccessMeta"
+                      - type: object
+                        properties:
+                          data:
+                            $ref: "#/components/schemas/IAPOrderSnapshot"
+                  - $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/app/v1/iap/restore:
+    post:
+      tags: [内购]
+      operationId: appIAPRestore
+      summary: 恢复购买
+      parameters:
+        - $ref: "#/components/parameters/Authorization"
+      description: |
+        restore_hook_enabled=false 时直接「恢复购买钩子已关闭」，不写订单。verify 不受此开关影响。
+        最多 20 笔。单笔失败记在 results 里，不让整批变成 code=1。
+        验单规则与 /iap/verify 相同：不访问商店，价格与发放量未配置则不入账。
+        restore_required_first_pack 只出现在响应里，不作为拦截条件。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IAPRestoreBody"
+            examples:
+              成功:
+                summary: 恢复购买
+                value:
+                  platform: app_store
+                  purchases:
+                    - product_id: unmapped
+                      transaction_id: txn-demo
+                      receipt: demo-receipt
+      responses:
+        "200":
+          description: code=0 时 data 含开关和 results。钩子关闭时为普通业务错误。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/SuccessMeta"
+                      - type: object
+                        properties:
+                          data:
+                            allOf:
+                              - $ref: "#/components/schemas/IAPConfig"
+                              - type: object
+                                properties:
+                                  results:
+                                    type: array
+                                    items:
+                                      $ref: "#/components/schemas/IAPOrderSnapshot"
+                                  resumed_tasks:
+                                    type: array
+                                    items:
+                                      $ref: "#/components/schemas/ResumedTask"
+                  - $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/app/v1/iap/entitlements:
+    get:
+      tags: [内购]
+      operationId: appIAPEntitlements
+      summary: 钻石余额
+      parameters:
+        - $ref: "#/components/parameters/Authorization"
+      description: 必须登录。没有余额行时两个桶为 0。不返回价格。display_label 为「塔塔币」，balance 为两桶合计。
+      responses:
+        "200":
+          description: data 为 DiamondView，不含 ledger。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/SuccessMeta"
+                      - type: object
+                        properties:
+                          data:
+                            $ref: "#/components/schemas/DiamondView"
+                  - $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/app/v1/iap/skus:
+    get:
+      tags: [内购]
+      operationId: appIAPSKUs
+      summary: 已启用的 SKU
+      description: |
+        公开，不需要登录或匿名令牌。
+        只返回 enabled=true。kind 可按类型过滤：month_subscription、year_subscription、reading_pack、consumable_pack、yearly_unlock。
+        种子已填设计价与 App Store 占位商品号；管理员可改。订阅 SKU 带 benefits。
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [month_subscription, year_subscription, reading_pack, consumable_pack, yearly_unlock]
+      responses:
+        "200":
+          description: data 为 IAPSKU 数组。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMeta"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/IAPSKU"
+  /api/app/v1/iap/config:
+    get:
+      tags: [内购]
+      operationId: appIAPConfig
+      summary: 恢复购买开关
+      description: 公开，不需要登录或匿名令牌。
+      responses:
+        "200":
+          description: data 为 IAPConfig。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMeta"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/IAPConfig"
   /api/app/v1/explore/topics:
     get:
       tags: [探索]

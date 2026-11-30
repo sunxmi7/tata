@@ -697,6 +697,50 @@ ALTER TABLE yearly_reports ADD COLUMN IF NOT EXISTS generated_at TIMESTAMPTZ;
 ALTER TABLE yearly_reports DROP CONSTRAINT IF EXISTS yearly_reports_report_status_chk;
 ALTER TABLE yearly_reports ADD CONSTRAINT yearly_reports_report_status_chk
   CHECK (report_status IN ('pending','generating','ready','failed'));
+-- 一期订单骨架：uuid / channel / pending 建单 / 环境 / 验单权威源。兑换码与补发不写本表。
+-- reading_grant/credited_readings 仅作升级兼容；unifyPaymentCatalog 会迁入 quota 后删除。
+ALTER TABLE iap_skus ADD COLUMN IF NOT EXISTS reading_grant INT;
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS credited_readings INT;
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS uuid TEXT NOT NULL DEFAULT '';
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT '';
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT '';
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS amount_minor BIGINT;
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT '';
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS external_order_no TEXT NOT NULL DEFAULT '';
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ;
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS environment TEXT NOT NULL DEFAULT '';
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS verify_authority TEXT NOT NULL DEFAULT '';
+UPDATE iap_orders SET uuid = md5(random()::text || id::text || clock_timestamp()::text)
+  WHERE uuid = '' OR uuid IS NULL;
+UPDATE iap_orders SET channel = CASE WHEN platform = 'play' THEN 'play' ELSE 'apple_iap' END
+  WHERE channel = '' OR channel IS NULL;
+UPDATE iap_orders SET status = CASE
+    WHEN verify_status = 'verified' THEN 'paid'
+    WHEN verify_status = 'failed' THEN 'failed'
+    ELSE 'pending'
+  END WHERE status = '' OR status IS NULL;
+UPDATE iap_orders SET verify_authority = 'local_legacy'
+  WHERE verify_authority = '' AND verify_status = 'verified';
+ALTER TABLE iap_orders DROP CONSTRAINT IF EXISTS iap_orders_source_chk;
+ALTER TABLE iap_orders ADD CONSTRAINT iap_orders_source_chk
+  CHECK (source IN ('verify','restore','create','alipay'));
+ALTER TABLE iap_orders DROP CONSTRAINT IF EXISTS iap_orders_channel_chk;
+ALTER TABLE iap_orders ADD CONSTRAINT iap_orders_channel_chk
+  CHECK (channel IN ('','apple_iap','alipay','play'));
+ALTER TABLE iap_orders DROP CONSTRAINT IF EXISTS iap_orders_status_chk;
+ALTER TABLE iap_orders ADD CONSTRAINT iap_orders_status_chk
+  CHECK (status IN ('','pending','paid','failed','refunded'));
+ALTER TABLE iap_orders DROP CONSTRAINT IF EXISTS iap_orders_platform_chk;
+ALTER TABLE iap_orders ADD CONSTRAINT iap_orders_platform_chk
+  CHECK (platform IN ('app_store','play','android','ios','unknown'));
+DROP INDEX IF EXISTS iap_orders_platform_txn;
+CREATE UNIQUE INDEX IF NOT EXISTS iap_orders_platform_txn
+  ON iap_orders(platform, store_transaction_id) WHERE store_transaction_id <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS iap_orders_uuid_uidx
+  ON iap_orders(uuid) WHERE uuid <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS iap_orders_external_order_no_uidx
+  ON iap_orders(external_order_no) WHERE external_order_no <> '';
+CREATE INDEX IF NOT EXISTS iap_orders_channel_idx ON iap_orders(channel, id DESC);
 ALTER TABLE quota_settings ADD COLUMN IF NOT EXISTS followup_limit INT DEFAULT 5;
 ALTER TABLE quota_settings DROP CONSTRAINT IF EXISTS quota_settings_followup_chk;
 ALTER TABLE quota_settings ADD CONSTRAINT quota_settings_followup_chk
@@ -1212,12 +1256,17 @@ COMMENT ON COLUMN iap_skus.code IS '稳定编码。种子：sub_month/sub_year�
 COMMENT ON COLUMN iap_skus.app_store_product_id IS 'App Store 商品 ID。验单按票据 product_id 映射本列。种子为占位编码，上架前换成 App Store Connect 正式 ID。';
 
 COMMENT ON TABLE iap_settings IS 'IAP 开关单行表 id=1。restore_hook_enabled 控制恢复购买。';
-COMMENT ON TABLE iap_orders IS '本地验单订单。不请求苹果/谷歌，只按 product_id 映射 iap_skus。对应 POST /iap/verify、/iap/restore。';
+COMMENT ON TABLE iap_orders IS '支付订单中枢（演进自 IAP）。channel=apple_iap|alipay|play；一期真 IAP 走 App Store Server API。兑换码/补发不写入。对应 POST /iap/orders、/iap/verify、/iap/restore 与 ASN。';
 COMMENT ON COLUMN iap_orders.sku_kind IS '下单时拷贝的 iap_skus.kind。';
 COMMENT ON COLUMN iap_orders.credited_quota IS '本次入账额度。年运、牌组、未配置额度为 null。';
 COMMENT ON COLUMN iap_orders.credit_status IS 'none/credited/amount_unconfigured/skipped_expired/deferred。deferred 表示下一期尚未开始。';
 COMMENT ON COLUMN iap_orders.price_amount_minor IS '验单成功时快照 SKU 价，单位分。';
 COMMENT ON COLUMN iap_orders.price_currency IS '金额币种，默认 CNY。';
+COMMENT ON COLUMN iap_orders.uuid IS '客户端 create→purchase 关联键。';
+COMMENT ON COLUMN iap_orders.channel IS '付款通道 apple_iap / alipay / play。不含 redeem。';
+COMMENT ON COLUMN iap_orders.status IS '业务态 pending/paid/failed/refunded。';
+COMMENT ON COLUMN iap_orders.environment IS 'Sandbox 或 Production（苹果侧）。';
+COMMENT ON COLUMN iap_orders.verify_authority IS 'app_store_api / local_legacy。';
 
 COMMENT ON TABLE subscriptions IS '商店订阅有效期。sku_kind 这里是 month/year（与 iap_skus.kind 不同）。年卡有效则年运免费解锁。';
 COMMENT ON COLUMN subscriptions.sku_kind IS 'month 或 year，由 month_subscription/year_subscription 推导。';

@@ -80,8 +80,8 @@ onMounted(async () => {
 
 <template>
   <Page
-    description="按用户/验单/平台/SKU 筛选分页导出。金额优先订单快照，否则按当前 SKU 价估算。"
-    title="IAP 订单"
+    description="按用户/验单/平台/SKU 筛选分页导出。渠道含 apple_iap / alipay / play；兑换码不在此列表。金额优先订单快照，否则按当前 SKU 价估算。"
+    title="支付订单"
   >
     <div class="mb-4 flex flex-wrap gap-2">
       <Input v-model:value="userId" placeholder="用户 ID" style="max-width: 160px" @press-enter="load" />
@@ -128,12 +128,18 @@ onMounted(async () => {
     <Table
       :columns="[
         { title: '订单', dataIndex: 'id', width: 80 },
-        { title: '用户', dataIndex: 'user_id', width: 160 },
+        { title: 'UUID', dataIndex: 'order_uuid', width: 120 },
+        { title: '用户', dataIndex: 'user_id', width: 140 },
+        { title: '渠道', dataIndex: 'channel', width: 100 },
+        { title: '状态', dataIndex: 'status', width: 90 },
         { title: '商品', dataIndex: 'sku_code' },
         { title: '类型', dataIndex: 'sku_kind', width: 120 },
         { title: '平台', dataIndex: 'platform', width: 100 },
         { title: '验单', dataIndex: 'verify_status', width: 100 },
+        { title: '权威', dataIndex: 'verify_authority', width: 110 },
+        { title: '环境', dataIndex: 'environment', width: 100 },
         { title: '入账', dataIndex: 'credit_status', width: 110 },
+        { title: '额度', dataIndex: 'credited_quota', width: 90 },
         { title: '金额(元)', dataIndex: 'price_amount_minor', width: 110 },
         { title: '时间', dataIndex: 'created_at', width: 180 },
       ]"

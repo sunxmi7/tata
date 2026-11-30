@@ -39,11 +39,55 @@ wechat:
   appId: ""
   appSecret: ""
 
-# 苹果登录，仅 iOS。clientId 为 Bundle ID。安卓没有苹果三方登录。
-# enabled=false 或 clientId 空时返回「苹果登录未配置」。
+# 苹果登录（Sign in with Apple）+ IAP（App Store 内购，不是 Apple Pay）。
+# 登录与 IAP 密钥分离；勿提交真实 .p8 / shared secret。
+# 键名对齐 lumi；products 遗留项以 DB iap_skus 为准，不搬 lumi 商品列表示例。
 apple:
   enabled: false
-  clientId: ""
+  clientId: ""            # iOS Bundle ID（identity_token aud）
+  teamId: ""              # Sign in with Apple Team ID（Web/client_secret；iOS 验签可不填）
+  # lumi 把 App Store Server API 的 Issuer ID 放在顶层 apple.issuerId；
+  # tata 代码读 apple.iap.issuerId（见下）。此处留空占位仅作键对齐，勿填真实值。
+  issuerId: ""
+  keyId: ""               # Sign in with Apple Key ID
+  privateKey: ""          # Sign in with Apple .p8 PEM，可用 \n 转义；与 iap.privateKey 分离
+  iap:
+    enabled: false
+    issuerId: ""          # 【实际使用】App Store Connect API Issuer ID（对应 lumi 的 apple.issuerId）
+    keyId: ""             # In-App Purchase Key ID（可与登录 keyId 不同）
+    privateKey: ""        # IAP .p8 PKCS8 PEM，可用 \n 转义
+    bundleId: ""          # 与客户端 Bundle ID 一致（常与 clientId 相同）
+    # 旧 verifyReceipt（恢复购买过渡，对齐 lumi）；一期主路径仍为 Server API
+    sharedSecret: ""
+    excludeOldTransactions: true
+    realVerify: true      # 生产建议 true；未配齐密钥时不会生效
+    preferSandbox: false  # 沙箱联调改为 true（优先 api.storekit-sandbox.itunes.apple.com）
+    # products: lumi 已废弃；tata 以 iap_skus.app_store_product_id 为准，不在此写死
+
+# 支付宝 APP 支付（Android）。一期一次性；代扣键对齐 lumi 默认字符串，业务未接。
+# 勿提交真实 appId/密钥/notifyUrl 主机名。沙箱见 sandboxGateway / useSandbox。
+alipay:
+  enabled: false
+  appId: ""
+  privateKey: ""          # 商户应用私钥 PEM，可用 \n 转义
+  alipayPublicKey: ""     # 支付宝公钥 PEM 或纯 base64
+  notifyUrl: ""           # 例 https://<your-host>/api/app/v1/payment/alipay/notify（勿提交生产主机名）
+  gateway: "https://openapi.alipay.com/gateway.do"
+  sandboxGateway: "https://openapi.alipaydev.com/gateway.do"
+  useSandbox: false       # true 时用 sandboxGateway（沙箱联调）
+  signType: "RSA2"
+  sellerId: ""
+  timeoutExpress: "30m"
+  # 代扣/支付并签约预留（本期不启用；默认字符串同 lumi）
+  cyclePayProductCode: "CYCLE_PAY_AUTH"
+  cyclePayPersonalProductCode: "CYCLE_PAY_AUTH_P"
+  cyclePaySignScene: "INDUSTRY|DIGITAL_MEDIA"
+
+# 购买结果自签 JWT（对齐 lumi jwt.purchase；一期未签发，会员态以 entitlements 为准）
+jwt:
+  purchase:
+    keyId: ""             # 后端自有 ES256 kid；空则未启用
+    privateKey: ""        # 后端自有私钥 PEM；勿填 Apple/支付宝密钥
 
 # 月报/年报演示数据。true 时 GET monthly-reports、yearly-reports、share 直接返回展示用假数据，方便 App 画页。也可用 ?demo=1|ready|empty|locked。
 reports:
