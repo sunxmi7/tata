@@ -179,10 +179,10 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/app/v1/deck-shop", a.h(a.appDeckShop))
 	mux.HandleFunc("GET /api/app/v1/deck-preference", a.h(a.appGetDeckPreference))
 	mux.HandleFunc("PUT /api/app/v1/deck-preference", a.h(a.appPutDeckPreference))
-	// App IAP：建单/权益/商品/验单（eefe8bd 去匿名时误下线路由；处理函数一直在）
+	// App IAP：建单 → apple/purchase（或支付宝 prepay）；旧 /iap/verify 仅返回废弃错误
 	mux.HandleFunc("POST /api/app/v1/iap/orders", a.h(a.appIAPCreateOrder))
-	mux.HandleFunc("POST /api/app/v1/iap/verify", a.h(a.appIAPVerify))
-	mux.HandleFunc("POST /api/app/v1/iap/apple/purchase", a.h(a.appIAPVerify)) // 与 verify 同义；对齐 create→purchase
+	mux.HandleFunc("POST /api/app/v1/iap/verify", a.h(a.appIAPVerifyDeprecated))
+	mux.HandleFunc("POST /api/app/v1/iap/apple/purchase", a.h(a.appIAPVerify))
 	mux.HandleFunc("POST /api/app/v1/iap/restore", a.h(a.appIAPRestore))
 	mux.HandleFunc("POST /api/app/v1/iap/alipay/prepay", a.h(a.appAlipayPrepay))
 	mux.HandleFunc("POST /api/app/v1/iap/alipay/query", a.h(a.appAlipayQuery))

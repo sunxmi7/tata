@@ -38,7 +38,7 @@ info:
 
     ## 未配置的价格、验单与占位
     - 种子 SKU：`sub_month` / `sub_year` 已填会员价；`pack_quota_20/60/100` 为额度补充包（20/60/100 元），`quota_grant` 未配置为 null；`unlock_yearly` 年运解锁；牌组是 `deck_year` / `deck_bundle` / `deck_single` / `deck_addon`。接口不编造会员开通赠送额度或补充包额度。
-    - `POST /api/app/v1/iap/verify` 与 restore：**优先** App Store Server API（`apple.iap.realVerify`）；未配齐密钥时本地映射。发放量为 null 时 `credit_status=amount_unconfigured`，不写入账。
+    - `POST /api/app/v1/iap/apple/purchase` 与 restore：**优先** App Store Server API（`apple.iap.realVerify`）；未配齐密钥时本地映射。发放量为 null 时 `credit_status=amount_unconfigured`，不写入账。旧路径 `POST /iap/verify` 已废弃（返回 code=1 引导改用 purchase）。
     - `quota_settings.quota_cost` 现为会员每次扣额度的单价，默认为 null。未配置时会员扣费停住：`quota_outcome=quota_cost_unconfigured`，不猜测单次消耗。
     - IAP：订阅发放写入统一 `quota_balance`（累加，不替换）；`quota_pack` 仅会员可买，入账 `quota_balance`；`consumable_pack` 验单失败「塔塔币已下线」。
     - 人工补发 `quota` 写入统一额度，不改 `iap_orders`，也不唤醒 paywall（`resumed_tasks` 恒为空）。
@@ -3303,7 +3303,7 @@ components:
           description: 本地映射须非空（只存 SHA-256）。真实验单可空，服务端填 app_store_api:<txn>。
         order_uuid:
           type: string
-          description: 推荐。关联 POST /iap/orders 预建单；省略时现场建单（兼容旧客户端）。
+          description: 推荐。关联 POST /iap/orders 预建单；省略时现场建单。
         environment:
           type: string
           enum: [Sandbox, Production]
@@ -6242,7 +6242,7 @@ paths:
       description: |
         必须登录。推荐在 StoreKit / 支付宝调起前调用，返回 order_uuid + product_id。
         channel 默认 apple_iap；支付宝也可建单，但 Android 更常用 /iap/alipay/prepay。
-        短期仍兼容无 order_uuid 的 /iap/verify。
+        随后走 /iap/apple/purchase；无 order_uuid 时 purchase 仍可现场建单。
       requestBody:
         required: true
         content:
@@ -6273,14 +6273,48 @@ paths:
   /api/app/v1/iap/verify:
     post:
       tags: [内购]
-      operationId: appIAPVerify
-      summary: 验单并入账额度
+      operationId: appIAPVerifyDeprecated
+      summary: 【已废弃】旧验单路径
+      deprecated: true
       parameters:
         - $ref: "#/components/parameters/Authorization"
       description: |
-        必须登录，且账号未注销、未合并。可选 order_uuid（推荐先 POST /iap/orders）、environment（Sandbox/Production）。
-        app_store 在 realVerify 开启且密钥齐全时调用 App Store Server API，以苹果侧 productId/有效期为准；否则本地映射。
-        真实验单可省略 receipt。quota_grant 为 null：credit_status=amount_unconfigured，不写钻石。
+        **已废弃。** 调用一律返回 code=1、message=`接口已废弃，请改用 POST /api/app/v1/iap/apple/purchase`。
+        App 请改用 POST /iap/apple/purchase（推荐先 POST /iap/orders）。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: 业务错误包络（code=1）。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+              examples:
+                已废弃:
+                  value:
+                    code: 1
+                    message: 接口已废弃，请改用 POST /api/app/v1/iap/apple/purchase
+                    data: null
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/app/v1/iap/apple/purchase:
+    post:
+      tags: [内购]
+      operationId: appIAPApplePurchase
+      summary: 苹果购买验单并入账
+      parameters:
+        - $ref: "#/components/parameters/Authorization"
+      description: |
+        苹果 IAP 验单主路径。必须登录，且账号未注销、未合并。
+        推荐 create → StoreKit → 本接口（带 order_uuid + transaction_id）。
+        可选 order_uuid、environment。realVerify 开启且密钥齐全时走 App Store Server API；否则本地映射（local_legacy）。
+        真实验单以苹果侧 productId / 有效期为准；可省略 receipt。quota_grant 为 null：credit_status=amount_unconfigured，不写入账。
         订阅缺少 expires_at（本地映射）、商品未映射、商品未启用、交易号已被别人使用，都会失败。
         本次若真正入账（credited），会尝试继续该用户挂起的 paywall。
       requestBody:
@@ -6308,37 +6342,7 @@ paths:
                   receipt: demo-receipt
       responses:
         "200":
-          description: code=0 时 data 为订单快照。业务拒绝仍是 code=1、data=null，例如「票据为空」「平台不正确」。
-          content:
-            application/json:
-              schema:
-                oneOf:
-                  - allOf:
-                      - $ref: "#/components/schemas/SuccessMeta"
-                      - type: object
-                        properties:
-                          data:
-                            $ref: "#/components/schemas/IAPOrderSnapshot"
-                  - $ref: "#/components/schemas/ErrorEnvelope"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-  /api/app/v1/iap/apple/purchase:
-    post:
-      tags: [内购]
-      operationId: appIAPApplePurchase
-      summary: 苹果购买验单（verify 别名）
-      parameters:
-        - $ref: "#/components/parameters/Authorization"
-      description: 与 POST /iap/verify 同一 handler。推荐 create → StoreKit → 本接口。
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/IAPVerifyBody"
-      responses:
-        "200":
-          description: 同 /iap/verify。
+          description: code=0 时 data 为订单快照。业务拒绝仍是 code=1、data=null。
           content:
             application/json:
               schema:
@@ -6475,7 +6479,7 @@ paths:
       description: |
         restore_hook_enabled=false 时直接「恢复购买钩子已关闭」，不写订单。verify 不受此开关影响。
         最多 20 笔。单笔失败记在 results 里，不让整批变成 code=1。
-        验单规则与 /iap/verify 相同（含真实验单开启时走 App Store Server API）。
+        验单规则与 /iap/apple/purchase 相同（含真实验单开启时走 App Store Server API）。
         restore_required_first_pack 只出现在响应里，不作为拦截条件。
       requestBody:
         required: true
