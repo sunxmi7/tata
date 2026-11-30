@@ -15,21 +15,6 @@ import (
 	"time"
 )
 
-func TestIAPVerifyPathDeprecated(t *testing.T) {
-	_, ts := newMergeServer(t)
-	email := fmt.Sprintf("iap-deprecated-%d@tata.local", time.Now().UnixNano())
-	token := register(t, ts, email)
-	msg, _ := call(t, ts, token, http.MethodPost, "/api/app/v1/iap/verify", map[string]any{
-		"platform":       "app_store",
-		"transaction_id": "txn-should-not-verify",
-		"product_id":     "any",
-		"receipt":        "any",
-	})
-	if !strings.Contains(msg, "接口已废弃") || !strings.Contains(msg, "/iap/apple/purchase") {
-		t.Fatalf("deprecated verify: %s", msg)
-	}
-}
-
 func TestIAPSeedPricesAndAppleProductIDs(t *testing.T) {
 	_, ts := newMergeServer(t)
 	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})

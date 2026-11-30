@@ -50,8 +50,8 @@ func TestTLCatalog(t *testing.T) {
 	if got := TL("ja", "女皇"); got != "女帝" {
 		t.Fatalf("ja card: %q", got)
 	}
-	if got := TL("ko", "塔塔币"); got != "타타코인" {
-		t.Fatalf("ko coin: %q", got)
+	if got := TL("ko", "额度"); got != "한도" {
+		t.Fatalf("ko quota: %q", got)
 	}
 	if got := TL("zh-Hant", "登录后才能抽今日一牌"); got == "登录后才能抽今日一牌" || got == "" {
 		t.Fatalf("zh-Hant not converted: %q", got)

@@ -49,7 +49,7 @@ func TestPushAndInbox(t *testing.T) {
 	// 管理端群发 → 站内信
 	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
 	bc := create(t, ts, admin.access, "/api/admin/v1/push/broadcast", map[string]any{
-		"title": "双十一优惠", "body": "塔塔币 5 折", "target": "tata://campaign/1", "audience": "all",
+		"title": "双十一优惠", "body": "额度补充包 5 折", "target": "tata://campaign/1", "audience": "all",
 	})
 	if bc["push_enabled"] != false {
 		t.Fatalf("push should be disabled without getui creds: %#v", bc)

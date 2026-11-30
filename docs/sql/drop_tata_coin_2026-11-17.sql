@@ -1,4 +1,4 @@
--- 下线塔塔币：删除历史字段与桶。
+-- 下线旧消耗包分账：删除历史字段与桶。
 -- 人工执行，不随服务启动自动跑。执行前先备份。
 -- 执行后代码只读写 quota_balances.quota_balance / quota_ledger.bucket='quota'。
 --
@@ -10,7 +10,7 @@
 
 BEGIN;
 
--- 1) 把尚未并入的塔塔币余额并进统一额度
+-- 1) 把尚未并入的旧消耗包余额并进统一额度
 DO $$
 BEGIN
   IF EXISTS (
@@ -54,13 +54,13 @@ ALTER TABLE admin_grants ADD CONSTRAINT admin_grants_bucket_chk CHECK (
   OR (kind = 'free_count' AND bucket = '')
 );
 
--- 4) 停用塔塔币 SKU，不删行（旧订单仍引用 sku_code）
+-- 4) 停用旧消耗包 SKU，不删行（旧订单仍引用 sku_code）
 UPDATE iap_skus
    SET enabled = FALSE, updated_at = now()
  WHERE kind = 'consumable_pack'
     OR code IN ('pack_60','pack_180','pack_300','pack_680','pack_1280','pack_3280','sub_times','pack_consumable');
 
--- 5) 删除余额表上的塔塔币字段
+-- 5) 删除余额表上的旧分账字段
 ALTER TABLE quota_balances DROP COLUMN IF EXISTS pack_diamonds;
 ALTER TABLE quota_balances DROP COLUMN IF EXISTS subscription_diamonds;
 ALTER TABLE quota_balances DROP COLUMN IF EXISTS subscription_period_end;
@@ -69,6 +69,6 @@ ALTER TABLE quota_balances DROP COLUMN IF EXISTS subscription_period_key;
 COMMENT ON TABLE quota_balances IS '会员统一额度。只保留 quota_balance。';
 COMMENT ON COLUMN quota_balances.quota_balance IS '会员统一额度。免费用户不扣此列；会员过期后余额保留但不能花。';
 COMMENT ON TABLE quota_ledger IS '统一额度流水。bucket 固定 quota。';
-COMMENT ON TABLE iap_skus IS '内购价位：会员月/年卡、额度补充包、年运解锁。consumable_pack 为已停用的塔塔币历史行。';
+COMMENT ON TABLE iap_skus IS '内购价位：会员月/年卡、额度补充包、年运解锁。consumable_pack 为已停用的旧消耗包历史行。';
 
 COMMIT;

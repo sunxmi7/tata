@@ -38,9 +38,9 @@ info:
 
     ## 未配置的价格、验单与占位
     - 种子 SKU：`sub_month` / `sub_year` 已填会员价；`pack_quota_20/60/100` 为额度补充包（20/60/100 元），`quota_grant` 未配置为 null；`unlock_yearly` 年运解锁；牌组是 `deck_year` / `deck_bundle` / `deck_single` / `deck_addon`。接口不编造会员开通赠送额度或补充包额度。
-    - `POST /api/app/v1/iap/apple/purchase` 与 restore：**优先** App Store Server API（`apple.iap.realVerify`）；未配齐密钥时本地映射。发放量为 null 时 `credit_status=amount_unconfigured`，不写入账。旧路径 `POST /iap/verify` 已废弃（返回 code=1 引导改用 purchase）。
+    - `POST /api/app/v1/iap/apple/purchase` 与 restore：**优先** App Store Server API（`apple.iap.realVerify`）；未配齐密钥时本地映射。发放量为 null 时 `credit_status=amount_unconfigured`，不写入账。
     - `quota_settings.quota_cost` 现为会员每次扣额度的单价，默认为 null。未配置时会员扣费停住：`quota_outcome=quota_cost_unconfigured`，不猜测单次消耗。
-    - IAP：订阅发放写入统一 `quota_balance`（累加，不替换）；`quota_pack` 仅会员可买，入账 `quota_balance`；`consumable_pack` 验单失败「塔塔币已下线」。
+    - IAP：订阅发放写入统一 `quota_balance`（累加，不替换）；`quota_pack` 仅会员可买，入账 `quota_balance`；旧 `consumable_pack` 已下线，目录不返回。
     - 人工补发 `quota` 写入统一额度，不改 `iap_orders`，也不唤醒 paywall（`resumed_tasks` 恒为空）。
     - 注册奖励已下线。免费用户扣费顺序：今日免费（全局 1 次）→ 邀请奖励 → 人工补发 → 开通会员。会员只扣统一额度。
     - 推荐 `POST /iap/orders` 预建单；支付宝一次性：`/iap/alipay/prepay`、公开 `/payment/alipay/notify`、`/iap/alipay/query`。详见 docs/payment-sandbox.md。此为 IAP / 支付宝 APP 支付，**不是** Apple Pay。
@@ -57,10 +57,10 @@ tags:
     description: 登录用户档案。改头像先 POST /uploads（folder=misc）再 PUT /profile 的 avatar_url。昵称与姓名同一列，PUT 可传 name 或 nickname。必须登录。
   - name: 占卜解读
     description: 占卜记录与仪式流程（检测、牌阵、洗牌、切牌、抽牌、解读、追问、工作流）。
-  - name: 额度钻石
+  - name: 额度
     description: 免费次数、邀请次数与会员统一额度。免费用户不展示额度余额；会员看 quota_remaining。
   - name: 内购
-    description: 会员订阅、额度补充包与年运解锁。塔塔币包已下线。价格与发放数量未配置时保持 null。
+    description: 会员订阅、额度补充包与年运解锁（额度购买）。旧消耗包已下线。价格与发放数量未配置时保持 null。
   - name: 每日一牌
     description: 今日 / 明日一牌与日历。
   - name: 探索
@@ -84,7 +84,7 @@ tags:
   - name: 额度补发
     description: 额度参数（只读）、次数流水（只读）、人工补发与兑换码生成。
   - name: 管理端内购
-    description: 订单、SKU、钻石余额与 IAP 开关。管理端只读。
+    description: 订单、SKU、额度余额与 IAP 开关。管理端只读。
   - name: 审计账号
     description: 操作员、用户列表、用户画像统计与审计。账号合并已下线。
   - name: 系统
@@ -434,7 +434,7 @@ components:
       description: |
         创建占卜在 Reading 之上附加的额度结果。成功包络仍是 code=0。
         登录用户的普通 / 塔罗师占卜在这一步就按共享优先级扣费；explore 推迟到仪式门槛；未登录不预扣。
-        额度用尽时记录仍保留（kept=true，generated=false），不会编造钻石单价。
+        额度用尽时记录仍保留（kept=true，generated=false），不会编造额度单价。
       allOf:
         - $ref: "#/components/schemas/Reading"
         - type: object
@@ -464,7 +464,7 @@ components:
               description: 需要付费墙时为 true。
             quota_cost_unconfigured:
               type: boolean
-              description: 走到钻石步但单价未配置时为 true，本次不扣钻石。
+              description: 走到额度步但单价未配置时为 true，本次不扣额度。
             kept:
               type: boolean
               description: 额度不足时记录是否保留。拦截场景一般为 true。
@@ -918,7 +918,7 @@ components:
           description: 需要弹出付费墙时为 true。
         quota_cost_unconfigured:
           type: boolean
-          description: quota_cost 未配置时为 true，本次不扣钻石。
+          description: quota_cost 未配置时为 true，本次不扣额度。
         kept:
           type: boolean
           example: true
@@ -1561,7 +1561,7 @@ components:
           description: 扣减顺序说明文案。会员为「会员统一额度」。
         quota_spend_order:
           type: string
-          description: 历史字段。两桶钻石已并入统一额度，当前不再返回。
+          description: 历史字段。旧分账已并入统一额度，当前不再返回。
         quota_cost:
           type: integer
           nullable: true
@@ -3075,7 +3075,7 @@ components:
       type: object
       description: |
         只在 confirm=true 且合并成功（或已经合并、重放保存结果）时作为 data。
-        钻石余额会在库内加总到主账号并迁移 quota_ledger，但本对象不返回钻石数量。iap_orders 不改写。
+        额度余额会在库内加总到主账号并迁移 quota_ledger，但本对象不返回额度数量。iap_orders 不改写。
         次账号的 App refresh（若有）会被吊销，之后次账号 access 也会因 merged_into 失效。
       properties:
         merged:
@@ -3347,7 +3347,7 @@ components:
       description: |
         验单/履约结果快照。真实验单时 verify_authority=app_store_api；本地联调为 local_legacy。
         credit_status=amount_unconfigured 表示发放额度未配置，对应 credited_quota 为 null，余额不变。
-        consumable_pack 验单失败「塔塔币已下线」。quota_pack 非会员失败「仅会员可购买额度补充包」。
+        旧 consumable_pack 已下线。quota_pack 非会员失败「仅会员可购买额度补充包」。
         同一 platform+transaction_id 再次提交且已 verified 时 idempotent=true，不重复入账。
       properties:
         order_id:
@@ -3452,7 +3452,7 @@ components:
     IAPSKU:
       type: object
       description: |
-        价位：会员月/年卡、额度补充包（仅会员目录可见）、年运解锁。consumable_pack（塔塔币）已下线，App 目录不返回。
+        价位：会员月/年卡、额度补充包（仅会员目录可见）、年运解锁。consumable_pack（旧消耗包）已下线，App 目录不返回。
         种子已填设计价（分）和 App Store 占位商品号；管理员改过的值保留。
         kind：month_subscription、year_subscription、quota_pack（额度补充包）、consumable_pack（已停用）、yearly_unlock。
       properties:
@@ -5723,7 +5723,7 @@ paths:
                           $ref: "#/components/schemas/TarotistPublic"
   /api/app/v1/quota:
     get:
-      tags: [额度钻石]
+      tags: [额度]
       operationId: appQuota
       summary: 当前额度
       parameters:
@@ -6263,39 +6263,6 @@ paths:
                   - $ref: "#/components/schemas/ErrorEnvelope"
         "401":
           $ref: "#/components/responses/Unauthorized"
-  /api/app/v1/iap/verify:
-    post:
-      tags: [内购]
-      operationId: appIAPVerifyDeprecated
-      summary: 【已废弃】旧验单路径
-      deprecated: true
-      parameters:
-        - $ref: "#/components/parameters/Authorization"
-      description: |
-        **已废弃。** 调用一律返回 code=1、message=`接口已废弃，请改用 POST /api/app/v1/iap/apple/purchase`。
-        App 请改用 POST /iap/apple/purchase（推荐先 POST /iap/orders）。
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: true
-      responses:
-        "200":
-          description: 业务错误包络（code=1）。
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-              examples:
-                已废弃:
-                  value:
-                    code: 1
-                    message: 接口已废弃，请改用 POST /api/app/v1/iap/apple/purchase
-                    data: null
-        "401":
-          $ref: "#/components/responses/Unauthorized"
   /api/app/v1/iap/apple/purchase:
     post:
       tags: [内购]
@@ -6520,10 +6487,10 @@ paths:
     get:
       tags: [内购]
       operationId: appIAPEntitlements
-      summary: 钻石余额
+      summary: 额度权益
       parameters:
         - $ref: "#/components/parameters/Authorization"
-      description: 必须登录。没有余额行时两个桶为 0。不返回价格。display_label 为「塔塔币」，balance 为两桶合计。
+      description: 必须登录。返回会员统一额度与权益摘要。不返回价格。display_label 为「额度」，balance 为额度合计。
       responses:
         "200":
           description: data 为 DiamondView，不含 ledger。

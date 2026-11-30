@@ -60,7 +60,7 @@
 | POST | `/api/app/v1/iap/alipay/prepay` | 建支付宝单 + `order_str`（SDK 调起） |
 | POST | `/api/app/v1/iap/alipay/query` | 主动查单补履约 |
 
-旧路径 `POST /iap/verify` **已废弃**（`code=1` 引导改用 `/iap/apple/purchase`）。强制推荐：先 create / prepay，再支付；`purchase` 仍兼容无 `order_uuid`（现场建单）。
+强制推荐：先 create / prepay，再支付；`purchase` 仍兼容无 `order_uuid`（现场建单）。旧 `/iap/verify` 已删除。
 
 ## 公开回调（无 Bearer）
 

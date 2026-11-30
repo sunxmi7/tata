@@ -58,7 +58,7 @@ TRAD_OVERRIDE = {
     "莱德韦特": "萊德韋特",
     "大阿尔卡纳": "大阿爾卡納",
     "经典韦特塔罗": "經典韋特塔羅",
-    "塔塔币": "塔塔幣",
+    "额度": "額度",
     "兑换码类型只允许 diamonds 或 free_count": "兌換碼類型只允許 diamonds 或 free_count",
     "钻石": "鑽石",
     "次数": "次數",
@@ -130,7 +130,7 @@ add("%d 年度运势报告", "%d Yearly Fortune Report", "%d 年の運勢レポ�
 add("经典韦特塔罗", SEED["deck"]["name_en"], SEED["deck"]["name_ja"], SEED["deck"]["name_ko"])
 
 # --- labels ---
-add("塔塔币", "Tata Coins", "タタコイン", "타타코인")
+add("额度", "Quota", "枠", "한도")
 add("钻石", "Diamonds", "ダイヤモンド", "다이아")
 add("次数", "Reads", "回数", "횟수")
 add("正位", "Upright", "正位置", "정위치")

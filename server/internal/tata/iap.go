@@ -96,11 +96,6 @@ type rowQuery interface {
 	QueryRow(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// appIAPVerifyDeprecated 旧路径 POST /iap/verify：明确废弃，引导改用 /iap/apple/purchase。
-func (a *App) appIAPVerifyDeprecated(w http.ResponseWriter, r *http.Request) error {
-	return biz("接口已废弃，请改用 POST /api/app/v1/iap/apple/purchase")
-}
-
 // appIAPVerify 苹果购买验单（主路径 POST /iap/apple/purchase）。
 func (a *App) appIAPVerify(w http.ResponseWriter, r *http.Request) error {
 	uid, err := a.appActor(r)
