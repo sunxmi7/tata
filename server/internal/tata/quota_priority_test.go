@@ -150,7 +150,7 @@ func TestPaywallResumeAfterCredit(t *testing.T) {
 	product := fmt.Sprintf("test.pack.resume.%d", time.Now().UnixNano())
 	insertIAPSKUWithReadings(t, store, product, grant)
 	txn := fmt.Sprintf("txn-resume-%d", time.Now().UnixNano())
-	out := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, txn, txn, "receipt-"+txn, nil))
+	out := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", product, txn, txn, "receipt-"+txn, nil))
 	tasks, _ := out["resumed_tasks"].([]any)
 	if len(tasks) != 1 {
 		t.Fatalf("resume hook: %#v", out["resumed_tasks"])
@@ -178,7 +178,7 @@ func TestPaywallResumeAfterCredit(t *testing.T) {
 		t.Fatalf("resume spend quota %d", got)
 	}
 
-	again := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, txn, txn, "receipt-"+txn, nil))
+	again := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", product, txn, txn, "receipt-"+txn, nil))
 	if again["idempotent"] != true {
 		t.Fatalf("verify replay: %#v", again)
 	}

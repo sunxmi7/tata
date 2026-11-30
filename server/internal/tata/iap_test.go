@@ -15,6 +15,21 @@ import (
 	"time"
 )
 
+func TestIAPVerifyPathDeprecated(t *testing.T) {
+	_, ts := newMergeServer(t)
+	email := fmt.Sprintf("iap-deprecated-%d@tata.local", time.Now().UnixNano())
+	token := register(t, ts, email)
+	msg, _ := call(t, ts, token, http.MethodPost, "/api/app/v1/iap/verify", map[string]any{
+		"platform":       "app_store",
+		"transaction_id": "txn-should-not-verify",
+		"product_id":     "any",
+		"receipt":        "any",
+	})
+	if !strings.Contains(msg, "接口已废弃") || !strings.Contains(msg, "/iap/apple/purchase") {
+		t.Fatalf("deprecated verify: %s", msg)
+	}
+}
+
 func TestIAPSeedPricesAndAppleProductIDs(t *testing.T) {
 	_, ts := newMergeServer(t)
 	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
@@ -81,7 +96,7 @@ func TestIAPVerifyCreditsDiamondsAndIgnoresFreeQuota(t *testing.T) {
 	insertIAPSKU(t, store, "month_subscription", "subscription", "app_store", product, &grant)
 	txn := fmt.Sprintf("txn-credit-%d", time.Now().UnixNano())
 	expires := time.Now().Add(30 * 24 * time.Hour).UTC()
-	out := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, txn, "orig-"+txn, "receipt-"+txn, &expires))
+	out := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", product, txn, "orig-"+txn, "receipt-"+txn, &expires))
 	if out["idempotent"] != false || out["verify_status"] != "verified" || out["credit_status"] != "credited" || out["unit"] != "quota" {
 		t.Fatalf("verify: %#v", out)
 	}
@@ -155,8 +170,8 @@ func TestIAPDuplicateTransactionDoesNotDoubleCredit(t *testing.T) {
 	txn := fmt.Sprintf("txn-idem-%d", time.Now().UnixNano())
 	expires := time.Now().Add(15 * 24 * time.Hour).UTC()
 	body := iapBody("app_store", product, txn, txn, "receipt-idem", &expires)
-	first := create(t, ts, token, "/api/app/v1/iap/verify", body)
-	second := create(t, ts, token, "/api/app/v1/iap/verify", body)
+	first := create(t, ts, token, "/api/app/v1/iap/apple/purchase", body)
+	second := create(t, ts, token, "/api/app/v1/iap/apple/purchase", body)
 	if first["idempotent"] != false || second["idempotent"] != true {
 		t.Fatalf("idempotent flags: %#v %#v", first["idempotent"], second["idempotent"])
 	}
@@ -194,7 +209,7 @@ func TestIAPSubscriptionRefreshAndPackStaySeparate(t *testing.T) {
 	expires := time.Now().Add(20 * 24 * time.Hour).UTC()
 	orig := fmt.Sprintf("orig-split-%d", time.Now().UnixNano())
 	firstTxn := orig + "-1"
-	first := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", monthProduct, firstTxn, orig, "receipt-sub-1", &expires))
+	first := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", monthProduct, firstTxn, orig, "receipt-sub-1", &expires))
 	if quotaNum(first) != 4 {
 		t.Fatalf("first grant: %#v", first)
 	}
@@ -203,7 +218,7 @@ func TestIAPSubscriptionRefreshAndPackStaySeparate(t *testing.T) {
 	}
 	later := time.Now().Add(40 * 24 * time.Hour).UTC()
 	secondTxn := orig + "-2"
-	refreshed := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", monthProduct, secondTxn, orig, "receipt-sub-2", &later))
+	refreshed := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", monthProduct, secondTxn, orig, "receipt-sub-2", &later))
 	if refreshed["credit_status"] != "deferred" || quotaNum(refreshed) != 1 {
 		t.Fatalf("early renewal should wait: %#v", refreshed)
 	}
@@ -219,7 +234,7 @@ func TestIAPSubscriptionRefreshAndPackStaySeparate(t *testing.T) {
 	}
 
 	packTxn := fmt.Sprintf("txn-pack-%d", time.Now().UnixNano())
-	pack := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", packProduct, packTxn, packTxn, "receipt-pack", nil))
+	pack := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", packProduct, packTxn, packTxn, "receipt-pack", nil))
 	if pack["sku_kind"] != "quota_pack" || pack["credited_quota"].(float64) != float64(packGrant) {
 		t.Fatalf("pack credit: %#v", pack)
 	}
@@ -229,7 +244,7 @@ func TestIAPSubscriptionRefreshAndPackStaySeparate(t *testing.T) {
 	if pack["subscription"] != nil || pack["period_end"] != nil {
 		t.Fatalf("pack should not gain a subscription term: %#v", pack)
 	}
-	again := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", packProduct, packTxn, packTxn, "receipt-pack", nil))
+	again := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", packProduct, packTxn, packTxn, "receipt-pack", nil))
 	if again["idempotent"] != true || quotaNum(again) != float64(1+packGrant) {
 		t.Fatalf("pack replay: %#v", again)
 	}
@@ -286,7 +301,7 @@ func TestPrepaidPeriodCreditsWhenCurrentEnds(t *testing.T) {
 	insertIAPSKU(t, store, "month_subscription", "subscription", "app_store", product, &grant)
 	firstEnd := time.Now().Add(20 * 24 * time.Hour).UTC()
 	orig := fmt.Sprintf("orig-hold-%d", time.Now().UnixNano())
-	first := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, orig+"-1", orig, "receipt-hold-1", &firstEnd))
+	first := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", product, orig+"-1", orig, "receipt-hold-1", &firstEnd))
 	if quotaNum(first) != float64(grant) {
 		t.Fatalf("first grant: %#v", first)
 	}
@@ -295,7 +310,7 @@ func TestPrepaidPeriodCreditsWhenCurrentEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	nextEnd := time.Now().Add(40 * 24 * time.Hour).UTC()
-	held := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, orig+"-2", orig, "receipt-hold-2", &nextEnd))
+	held := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", product, orig+"-2", orig, "receipt-hold-2", &nextEnd))
 	if held["credit_status"] != "deferred" || quotaNum(held) != float64(grant) {
 		t.Fatalf("held: %#v", held)
 	}
@@ -346,7 +361,7 @@ func TestIAPYearSubscriptionRefreshesSameBucket(t *testing.T) {
 	insertIAPSKU(t, store, "year_subscription", "subscription", "app_store", product, &grant)
 	expires := time.Now().Add(300 * 24 * time.Hour).UTC()
 	txn := fmt.Sprintf("txn-year-%d", time.Now().UnixNano())
-	out := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, txn, txn, "receipt-year", &expires))
+	out := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", product, txn, txn, "receipt-year", &expires))
 	if out["sku_kind"] != "year_subscription" || quotaNum(out) != float64(grant) {
 		t.Fatalf("year credit: %#v", out)
 	}
@@ -395,7 +410,7 @@ func TestIAPRestoreHookUpdatesSubscriptionAndDiamonds(t *testing.T) {
 		t.Fatal("disabled restore wrote an order")
 	}
 	verifyTxn := fmt.Sprintf("txn-while-hook-off-%d", time.Now().UnixNano())
-	verified := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, verifyTxn, verifyTxn, "receipt-verify", &expires))
+	verified := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", product, verifyTxn, verifyTxn, "receipt-verify", &expires))
 	if verified["credit_status"] != "credited" || quotaNum(verified) != float64(grant) {
 		t.Fatalf("verify must stay available when restore is off: %#v", verified)
 	}
@@ -459,7 +474,7 @@ func TestIAPNullGrantDoesNotInventDiamonds(t *testing.T) {
 	insertIAPSKU(t, store, "month_subscription", "subscription", "app_store", product, nil)
 	txn := fmt.Sprintf("txn-empty-%d", time.Now().UnixNano())
 	expires := time.Now().Add(10 * 24 * time.Hour).UTC()
-	out := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, txn, txn, "receipt-empty", &expires))
+	out := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", product, txn, txn, "receipt-empty", &expires))
 	if out["verify_status"] != "verified" || out["credit_status"] != "amount_unconfigured" || out["credited_quota"] != nil {
 		t.Fatalf("unconfigured grant: %#v", out)
 	}
@@ -481,7 +496,7 @@ func TestIAPNullGrantDoesNotInventDiamonds(t *testing.T) {
 	if _, err := store.Exec(t.Context(), `UPDATE iap_skus SET quota_grant=$1 WHERE app_store_product_id=$2`, laterGrant, product); err != nil {
 		t.Fatal(err)
 	}
-	replay := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, txn, txn, "receipt-empty", &expires))
+	replay := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", product, txn, txn, "receipt-empty", &expires))
 	if replay["idempotent"] != true || replay["credit_status"] != "amount_unconfigured" || quotaNum(replay) != 0 {
 		t.Fatalf("later grant must not rewrite a verified order: %#v", replay)
 	}
@@ -499,11 +514,11 @@ func TestIAPTransactionCannotCreditSecondUser(t *testing.T) {
 	insertIAPSKU(t, store, "quota_pack", "", "play", product, &grant)
 	txn := fmt.Sprintf("txn-bind-%d", stamp)
 	body := iapBody("play", product, txn, txn, "receipt-bind", nil)
-	first := create(t, ts, tokenA, "/api/app/v1/iap/verify", body)
+	first := create(t, ts, tokenA, "/api/app/v1/iap/apple/purchase", body)
 	if first["verify_status"] != "failed" || !strings.Contains(fmt.Sprint(first["verify_message"]), "仅会员") {
 		t.Fatalf("non-member pack: %#v", first)
 	}
-	msg, _ := call(t, ts, tokenB, http.MethodPost, "/api/app/v1/iap/verify", body)
+	msg, _ := call(t, ts, tokenB, http.MethodPost, "/api/app/v1/iap/apple/purchase", body)
 	if !strings.Contains(msg, "交易号已使用") {
 		t.Fatalf("second user: %s", msg)
 	}
@@ -526,11 +541,11 @@ func TestIAPVerifyRejectsUnmappedAndMissingExpiry(t *testing.T) {
 	token := register(t, ts, email)
 	uid := userIDByEmail(t, store, email)
 	unknownTxn := fmt.Sprintf("txn-unknown-%d", time.Now().UnixNano())
-	unknown := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", "missing.product", unknownTxn, unknownTxn, "receipt-unknown", nil))
+	unknown := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", "missing.product", unknownTxn, unknownTxn, "receipt-unknown", nil))
 	if unknown["verify_status"] != "failed" || !strings.Contains(unknown["verify_message"].(string), "未映射") {
 		t.Fatalf("unknown product: %#v", unknown)
 	}
-	msg, _ := call(t, ts, token, http.MethodPost, "/api/app/v1/iap/verify", iapBody("app_store", "missing.product", unknownTxn, unknownTxn, "", nil))
+	msg, _ := call(t, ts, token, http.MethodPost, "/api/app/v1/iap/apple/purchase", iapBody("app_store", "missing.product", unknownTxn, unknownTxn, "", nil))
 	if !strings.Contains(msg, "票据为空") {
 		t.Fatalf("empty receipt on replay should fail before rewrite: %s", msg)
 	}
@@ -538,7 +553,7 @@ func TestIAPVerifyRejectsUnmappedAndMissingExpiry(t *testing.T) {
 	product := fmt.Sprintf("test.noexp.%d", time.Now().UnixNano())
 	insertIAPSKU(t, store, "month_subscription", "subscription", "app_store", product, &grant)
 	noExpTxn := fmt.Sprintf("txn-noexp-%d", time.Now().UnixNano())
-	noExp := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, noExpTxn, noExpTxn, "receipt-noexp", nil))
+	noExp := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", product, noExpTxn, noExpTxn, "receipt-noexp", nil))
 	if noExp["verify_status"] != "failed" || !strings.Contains(noExp["verify_message"].(string), "有效期") {
 		t.Fatalf("missing expiry: %#v", noExp)
 	}
@@ -558,7 +573,7 @@ func TestIAPVerifyRejectsUnmappedAndMissingExpiry(t *testing.T) {
 	}
 	past := time.Now().Add(-time.Hour).UTC()
 	expiredTxn := fmt.Sprintf("txn-expired-%d", time.Now().UnixNano())
-	expired := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, expiredTxn, expiredTxn, "receipt-expired", &past))
+	expired := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", product, expiredTxn, expiredTxn, "receipt-expired", &past))
 	if expired["verify_status"] != "verified" || expired["credit_status"] != "skipped_expired" || quotaNum(expired) != 0 {
 		t.Fatalf("expired: %#v", expired)
 	}
@@ -591,7 +606,7 @@ func TestIAPConcurrentVerifyCreditsOnce(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			code, data, msg := postIAP(ts, token, "/api/app/v1/iap/verify", body)
+			code, data, msg := postIAP(ts, token, "/api/app/v1/iap/apple/purchase", body)
 			out[i] = result{code: code, data: data, msg: msg}
 		}(i)
 	}
@@ -829,13 +844,13 @@ func TestIAPReadingPackCreditsFreeCounts(t *testing.T) {
 	product := fmt.Sprintf("test.times.%d", time.Now().UnixNano())
 	insertIAPSKUWithReadings(t, store, product, grant)
 	txn := fmt.Sprintf("txn-times-%d", time.Now().UnixNano())
-	blocked := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, txn, "orig-"+txn, "receipt-"+txn, nil))
+	blocked := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", product, txn, "orig-"+txn, "receipt-"+txn, nil))
 	if blocked["verify_status"] != "failed" || !strings.Contains(fmt.Sprint(blocked["verify_message"]), "仅会员") {
 		t.Fatalf("non-member pack: %#v", blocked)
 	}
 	setMember(t, store, uid, "month")
 	txnOK := fmt.Sprintf("txn-times-ok-%d", time.Now().UnixNano())
-	out := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, txnOK, "orig-"+txnOK, "receipt-"+txnOK, nil))
+	out := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", product, txnOK, "orig-"+txnOK, "receipt-"+txnOK, nil))
 	if out["idempotent"] != false || out["verify_status"] != "verified" || out["credit_status"] != "credited" {
 		t.Fatalf("verify: %#v", out)
 	}
@@ -858,7 +873,7 @@ func TestIAPReadingPackCreditsFreeCounts(t *testing.T) {
 	blank := fmt.Sprintf("test.times.blank.%d", time.Now().UnixNano())
 	insertIAPSKUWithReadings(t, store, blank, 0)
 	txn2 := fmt.Sprintf("txn-times-blank-%d", time.Now().UnixNano())
-	unconfig := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", blank, txn2, "orig-"+txn2, "receipt-"+txn2, nil))
+	unconfig := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", blank, txn2, "orig-"+txn2, "receipt-"+txn2, nil))
 	if unconfig["credit_status"] != "amount_unconfigured" || unconfig["credited_quota"] != nil {
 		t.Fatalf("unconfigured: %#v", unconfig)
 	}

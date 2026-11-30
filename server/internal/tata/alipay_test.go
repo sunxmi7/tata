@@ -282,7 +282,7 @@ func TestAppleNotificationRefund(t *testing.T) {
 	insertIAPSKU(t, store, "month_subscription", "subscription", "app_store", product, &grant)
 	txn := fmt.Sprintf("txn-asn-%d", time.Now().UnixNano())
 	expires := time.Now().Add(30 * 24 * time.Hour).UTC()
-	_ = create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, txn, "orig-"+txn, "receipt-"+txn, &expires))
+	_ = create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", product, txn, "orig-"+txn, "receipt-"+txn, &expires))
 
 	payload := map[string]any{
 		"notificationType": "REFUND",
@@ -334,7 +334,7 @@ func TestRealVerifyUsesAppleProductID(t *testing.T) {
 		"platform": "app_store", "product_id": "wrong.product",
 		"transaction_id": txn, "original_transaction_id": txn, "environment": "Sandbox",
 	}
-	out := create(t, ts, token, "/api/app/v1/iap/verify", body)
+	out := create(t, ts, token, "/api/app/v1/iap/apple/purchase", body)
 	if out["verify_status"] != "verified" || out["product_id"] != product || out["verify_authority"] != "app_store_api" {
 		t.Fatalf("real verify: %#v", out)
 	}

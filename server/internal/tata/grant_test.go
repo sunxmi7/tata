@@ -154,7 +154,7 @@ func TestAdminGrantLeavesIAPOrderAndPaywall(t *testing.T) {
 	insertIAPSKU(t, store, "month_subscription", "subscription", "app_store", product, &grant)
 	txn := fmt.Sprintf("txn-grant-%d", time.Now().UnixNano())
 	expires := time.Now().Add(30 * 24 * time.Hour).UTC()
-	out := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, txn, "orig-"+txn, "receipt-"+txn, &expires))
+	out := create(t, ts, token, "/api/app/v1/iap/apple/purchase", iapBody("app_store", product, txn, "orig-"+txn, "receipt-"+txn, &expires))
 	orderID := int64(out["order_id"].(float64))
 	beforeOrder := orderFingerprint(t, store, orderID)
 	beforeLedger := orderLedgerFingerprint(t, store, orderID)
@@ -198,6 +198,9 @@ func TestAdminGrantLeavesIAPOrderAndPaywall(t *testing.T) {
 		t.Fatalf("subscription row changed: %s %s", afterStatus, afterExp)
 	}
 
+	if _, err := store.Exec(t.Context(), `UPDATE app_users SET reading_trial_used=true WHERE id=$1`, uid); err != nil {
+		t.Fatal(err)
+	}
 	exhaustFree(t, ts, token)
 	setDiamonds(t, store, uid, 1, 0)
 	blocked := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "补发不应续跑", "type": "normal"})

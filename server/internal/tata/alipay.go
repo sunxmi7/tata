@@ -546,7 +546,11 @@ func (a *App) appAlipayPrepay(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		amount = amountAny.(int64)
+		amt, ok := amountAny.(int64)
+		if !ok || amt <= 0 {
+			return biz("订单金额未配置")
+		}
+		amount = amt
 		if currency == "" {
 			currency = "CNY"
 		}
@@ -655,35 +659,40 @@ func (a *App) appAlipayQuery(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// appAlipayNotify 公开回调：成功必须回纯文本 success。
+func writeAlipayNotifyPlain(w http.ResponseWriter, body string, status int) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(body))
+}
+
+// appAlipayNotify 公开回调：成功必须回纯文本 success（无尾随换行），失败回 fail。
 func (a *App) appAlipayNotify(w http.ResponseWriter, r *http.Request) error {
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "fail", http.StatusBadRequest)
+		writeAlipayNotifyPlain(w, "fail", http.StatusBadRequest)
 		return nil
 	}
 	if a.Alipay == nil || !a.Alipay.Ready() {
-		http.Error(w, "fail", http.StatusOK)
+		writeAlipayNotifyPlain(w, "fail", http.StatusOK)
 		return nil
 	}
 	if err := a.Alipay.VerifyNotify(r.Form); err != nil {
-		http.Error(w, "fail", http.StatusOK)
+		writeAlipayNotifyPlain(w, "fail", http.StatusOK)
 		return nil
 	}
 	appID := r.Form.Get("app_id")
 	if want := a.Alipay.AppID(); want != "" && appID != want {
-		http.Error(w, "fail", http.StatusOK)
+		writeAlipayNotifyPlain(w, "fail", http.StatusOK)
 		return nil
 	}
 	if seller := a.Alipay.SellerID(); seller != "" {
 		if got := r.Form.Get("seller_id"); got != "" && got != seller {
-			http.Error(w, "fail", http.StatusOK)
+			writeAlipayNotifyPlain(w, "fail", http.StatusOK)
 			return nil
 		}
 	}
 	status := r.Form.Get("trade_status")
 	if status != "TRADE_SUCCESS" && status != "TRADE_FINISHED" {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write([]byte("success"))
+		writeAlipayNotifyPlain(w, "success", http.StatusOK)
 		return nil
 	}
 	outTradeNo := r.Form.Get("out_trade_no")
@@ -691,15 +700,14 @@ func (a *App) appAlipayNotify(w http.ResponseWriter, r *http.Request) error {
 	totalAmount := r.Form.Get("total_amount")
 	order, err := a.loadAlipayOrder(r.Context(), 0, "", outTradeNo)
 	if err != nil {
-		http.Error(w, "fail", http.StatusOK)
+		writeAlipayNotifyPlain(w, "fail", http.StatusOK)
 		return nil
 	}
 	if _, err := a.markAlipayOrderPaid(r.Context(), order, tradeNo, totalAmount, appID); err != nil {
-		http.Error(w, "fail", http.StatusOK)
+		writeAlipayNotifyPlain(w, "fail", http.StatusOK)
 		return nil
 	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, _ = w.Write([]byte("success"))
+	writeAlipayNotifyPlain(w, "success", http.StatusOK)
 	return nil
 }
 
