@@ -41,9 +41,31 @@ wechat:
 
 # 苹果登录，仅 iOS。clientId 为 Bundle ID。安卓没有苹果三方登录。
 # enabled=false 或 clientId 空时返回「苹果登录未配置」。
+# IAP（App Store 内购，不是 Apple Pay）与登录密钥分离；勿提交真实 .p8。
 apple:
   enabled: false
   clientId: ""
+  iap:
+    enabled: false
+    issuerId: ""          # App Store Connect API Issuer ID
+    keyId: ""             # In-App Purchase Key ID
+    privateKey: ""        # PKCS8 PEM 全文，可用 \n 转义
+    bundleId: ""          # 与客户端 Bundle ID 一致
+    realVerify: true      # 生产建议 true；未配齐密钥时不会生效
+    preferSandbox: false  # true 时优先打 sandbox host（沙箱联调）
+
+# 支付宝 APP 一次性支付（Android）。代扣不在本期。勿提交真实密钥。
+# 沙箱 gateway: https://openapi.alipaydev.com/gateway.do
+alipay:
+  enabled: false
+  appId: ""
+  privateKey: ""          # 商户应用私钥 PEM，可用 \n 转义
+  alipayPublicKey: ""     # 支付宝公钥 PEM 或纯 base64
+  notifyUrl: ""           # 例 https://api.example.com/api/app/v1/payment/alipay/notify
+  gateway: "https://openapi.alipay.com/gateway.do"
+  signType: "RSA2"
+  sellerId: ""
+  timeoutExpress: "30m"
 
 # 图片上传。driver=local 写本机；driver=oss 传到阿里云 OSS。
 upload:

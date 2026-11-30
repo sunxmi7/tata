@@ -38,7 +38,8 @@ info:
 
     ## 未配置的价格、验单与占位
     - 种子 SKU（`sub_month`、`sub_year`、`sub_times`、`pack_consumable`）的 `price_amount_minor`、`price_currency`、`diamond_grant`、`reading_grant`、商店商品号、`period_count` 保持 null。接口不编造价格、钻石数或次卡次数。
-    - `POST /api/app/v1/iap/verify` 与 restore **不调用** App Store / Google Play。只保存票据的 SHA-256，按 `product_id` 映射 `iap_skus`。发放量为 null 时 `credit_status=amount_unconfigured`，不写入账。
+    - `POST /api/app/v1/iap/verify`：生产路径在 `apple.iap.realVerify=true` 且密钥齐全时调用 **App Store Server API**；否则为本地映射（`verify_authority=local_legacy`，仅联调）。Play 仍为本地映射。发放量为 null 时 `credit_status=amount_unconfigured`，不写入账。
+    - 推荐 `POST /iap/orders` 预建单；支付宝一次性：`/iap/alipay/prepay`、公开 `/payment/alipay/notify`、`/iap/alipay/query`。详见 docs/payment-sandbox.md。此为 IAP / 支付宝 APP 支付，**不是** Apple Pay。
     - `quota_settings.diamond_cost` 默认为 null。未配置时扣费走到钻石步会停住：`quota_outcome=diamond_cost_unconfigured`，不猜测单次消耗。
     - IAP 入账只写钻石账本与次卡次数（rewards.admin_grant_remaining），不写次数占位表。
     - 人工补发只加余额和审计，不改 `iap_orders`，也不唤醒 paywall（`resumed_tasks` 恒为空）。
@@ -4931,8 +4932,8 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Authorization"
       description: |
-        必须登录，且账号未注销、未合并。
-        不调用 App Store 或 Google Play。票据非空且商品映射到启用的 SKU 时 verify_status=verified。
+        必须登录，且账号未注销、未合并。可选 order_uuid（推荐先 POST /iap/orders）、environment（Sandbox/Production）。
+        app_store 在 realVerify 开启时调用 App Store Server API，以苹果侧 productId/有效期为准；否则本地映射。
         diamond_grant 为 null：credit_status=amount_unconfigured，不写钻石，不把 null 当成 0。
         订阅缺少 expires_at、商品未映射、商品未启用、交易号已被别人使用，都会失败。
         订阅钻石按周期刷新（替换该桶余额）；消耗型累加 pack。免费次数不会被这次入账改动。

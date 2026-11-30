@@ -74,6 +74,40 @@ var Main = gcmd.Command{
 		} else {
 			g.Log().Info(ctx, "apple login disabled (unconfigured)")
 		}
+		app.AppleStore = tata.NewAppleStoreClient(tata.AppleIAPConfig{
+			Enabled:       g.Cfg().MustGet(ctx, "apple.iap.enabled").Bool(),
+			IssuerID:      g.Cfg().MustGet(ctx, "apple.iap.issuerId").String(),
+			KeyID:         g.Cfg().MustGet(ctx, "apple.iap.keyId").String(),
+			PrivateKey:    g.Cfg().MustGet(ctx, "apple.iap.privateKey").String(),
+			BundleID:      g.Cfg().MustGet(ctx, "apple.iap.bundleId").String(),
+			RealVerify:    g.Cfg().MustGet(ctx, "apple.iap.realVerify").Bool(),
+			PreferSandbox: g.Cfg().MustGet(ctx, "apple.iap.preferSandbox").Bool(),
+		})
+		if app.AppleStore.Ready() {
+			if app.AppleStore.RealVerifyEnabled() {
+				g.Log().Info(ctx, "apple iap real verify enabled")
+			} else {
+				g.Log().Info(ctx, "apple iap credentials present but realVerify=false (local mapping)")
+			}
+		} else {
+			g.Log().Info(ctx, "apple iap server api disabled (unconfigured); local mapping only")
+		}
+		app.Alipay = tata.NewAlipayClient(tata.AlipayConfig{
+			Enabled:         g.Cfg().MustGet(ctx, "alipay.enabled").Bool(),
+			AppID:           g.Cfg().MustGet(ctx, "alipay.appId").String(),
+			PrivateKey:      g.Cfg().MustGet(ctx, "alipay.privateKey").String(),
+			AlipayPublicKey: g.Cfg().MustGet(ctx, "alipay.alipayPublicKey").String(),
+			NotifyURL:       g.Cfg().MustGet(ctx, "alipay.notifyUrl").String(),
+			Gateway:         g.Cfg().MustGet(ctx, "alipay.gateway").String(),
+			SignType:        g.Cfg().MustGet(ctx, "alipay.signType").String(),
+			SellerID:        g.Cfg().MustGet(ctx, "alipay.sellerId").String(),
+			TimeoutExpress:  g.Cfg().MustGet(ctx, "alipay.timeoutExpress").String(),
+		})
+		if app.Alipay.Ready() {
+			g.Log().Info(ctx, "alipay app pay enabled")
+		} else {
+			g.Log().Info(ctx, "alipay disabled (unconfigured)")
+		}
 		app.Push = tata.NewPusher(tata.PushConfig{
 			AppID:        g.Cfg().MustGet(ctx, "getui.appId").String(),
 			AppKey:       g.Cfg().MustGet(ctx, "getui.appKey").String(),

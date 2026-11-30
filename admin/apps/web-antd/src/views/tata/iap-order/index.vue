@@ -41,8 +41,8 @@ onMounted(async () => {
 
 <template>
   <Page
-    description="按用户查看验单状态、有效期和钻石入账。价格与发放数量未配置时为空。订阅钻石和次卡钻石分账。"
-    title="IAP 订单"
+    description="按用户查看支付订单（apple_iap / alipay / play）。兑换码不在此列表。价格与发放数量未配置时为空。"
+    title="支付订单"
   >
     <div class="mb-4 flex flex-wrap gap-2">
       <Input v-model:value="userId" placeholder="用户 ID" style="max-width: 240px" @press-enter="load" />
@@ -55,11 +55,16 @@ onMounted(async () => {
     <Table
       :columns="[
         { title: '订单', dataIndex: 'id' },
+        { title: 'UUID', dataIndex: 'order_uuid' },
         { title: '用户', dataIndex: 'user_id' },
+        { title: '渠道', dataIndex: 'channel' },
+        { title: '状态', dataIndex: 'status' },
         { title: '商品', dataIndex: 'sku_code' },
         { title: '分账', dataIndex: 'ledger_bucket' },
         { title: '平台', dataIndex: 'platform' },
         { title: '验单', dataIndex: 'verify_status' },
+        { title: '权威', dataIndex: 'verify_authority' },
+        { title: '环境', dataIndex: 'environment' },
         { title: '入账', dataIndex: 'credit_status' },
         { title: '钻石', dataIndex: 'credited_diamonds' },
         { title: '有效期', dataIndex: 'period_end' },

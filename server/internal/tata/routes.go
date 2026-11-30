@@ -142,11 +142,18 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/app/v1/yearly-reports/{id}/generate/stream", a.h(a.appYearlyGenerateStream))
 	mux.HandleFunc("GET /api/app/v1/deck-preference", a.h(a.appGetDeckPreference))
 	mux.HandleFunc("PUT /api/app/v1/deck-preference", a.h(a.appPutDeckPreference))
+	mux.HandleFunc("POST /api/app/v1/iap/orders", a.h(a.appIAPCreateOrder))
 	mux.HandleFunc("POST /api/app/v1/iap/verify", a.h(a.appIAPVerify))
+	mux.HandleFunc("POST /api/app/v1/iap/apple/purchase", a.h(a.appIAPVerify)) // 与 verify 同义；对齐 create→purchase
 	mux.HandleFunc("POST /api/app/v1/iap/restore", a.h(a.appIAPRestore))
+	mux.HandleFunc("POST /api/app/v1/iap/alipay/prepay", a.h(a.appAlipayPrepay))
+	mux.HandleFunc("POST /api/app/v1/iap/alipay/query", a.h(a.appAlipayQuery))
 	mux.HandleFunc("GET /api/app/v1/iap/entitlements", a.h(a.appIAPEntitlements))
 	mux.HandleFunc("GET /api/app/v1/iap/skus", a.h(a.appIAPSKUs))
 	mux.HandleFunc("GET /api/app/v1/iap/config", a.h(a.appIAPConfig))
+	// 公开回调：无 Bearer，与登录业务 API 分离
+	mux.HandleFunc("POST /api/app/v1/apple/notifications", a.h(a.appleIAPNotifications))
+	mux.HandleFunc("POST /api/app/v1/payment/alipay/notify", a.h(a.appAlipayNotify))
 	mux.HandleFunc("GET /api/app/v1/explore/topics", a.h(a.appExploreTopics))
 	mux.HandleFunc("POST /api/app/v1/redeem", a.h(a.appRedeem))
 	mux.HandleFunc("GET /api/app/v1/wallet/ledger", a.h(a.appWalletLedger))

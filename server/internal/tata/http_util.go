@@ -79,15 +79,17 @@ func pathID(r *http.Request) (int64, error) {
 }
 
 type App struct {
-	Store     *Store
-	JWTSecret []byte
-	Redis     redisLocker
-	KV        kvStore
-	Mail      Mailer
-	WeChat    wechatExchanger
-	Apple     appleVerifier
-	Upload    *Uploader
-	Push      *Pusher
+	Store      *Store
+	JWTSecret  []byte
+	Redis      redisLocker
+	KV         kvStore
+	Mail       Mailer
+	WeChat     wechatExchanger
+	Apple      appleVerifier
+	AppleStore appleStoreClient
+	Alipay     alipayClient
+	Upload     *Uploader
+	Push       *Pusher
 
 	jobsOnce sync.Once
 	jobsHub  *jobHub
