@@ -191,6 +191,7 @@ components:
             已归类 unauthorized、invalid_request_body、invalid_path_id、reading_not_found、reading_deleted、reading_forbidden、internal；
             其余尚未归类的业务错误为空字符串，仅凭 message。
         data:
+          type: object
           nullable: true
           description: 普通 writeErr 为 null。配额拦截、绑定冲突、今日一牌复用不用这个 schema。
     BoolOK:
@@ -1152,7 +1153,7 @@ components:
           type: boolean
         sort_order:
           type: integer
-    CardCatalog:
+    AdminCardCatalog:
       type: object
       properties:
         items:
@@ -1568,13 +1569,6 @@ components:
         quota_cost_configured:
           type: boolean
           description: quota_cost 是否已配置。false 时会员扣费停住。
-        quota_cost:
-          type: integer
-          nullable: true
-          description: 与 quota_cost 相同，会员单价。
-        quota_cost_configured:
-          type: boolean
-          description: 与 quota_cost_configured 相同。
         display_label:
           type: string
           example: 额度
@@ -1684,10 +1678,6 @@ components:
           type: integer
           nullable: true
           description: 会员每次扣额度的单价。正整数；null 表示未配置，不编造。
-        quota_cost:
-          type: integer
-          nullable: true
-          description: 与 quota_cost 相同。
         registration_grant_delay_minutes:
           type: integer
           nullable: true
@@ -4924,8 +4914,10 @@ components:
         report_status:
           type: string
         report:
+          type: object
           nullable: true
         user_name:
+          type: string
           nullable: true
         brand:
           type: string
@@ -4936,6 +4928,7 @@ components:
         subtitle:
           type: string
         generated_for:
+          type: string
           nullable: true
           description: 有昵称时为「为{name}生成」，否则 null。
         share_hint:
@@ -7837,7 +7830,7 @@ paths:
         - $ref: "#/components/parameters/Authorization"
       responses:
         "200":
-          description: data 为 CardCatalog。
+          description: data 为 AdminCardCatalog。
           content:
             application/json:
               schema:
@@ -7846,7 +7839,7 @@ paths:
                   - type: object
                     properties:
                       data:
-                        $ref: "#/components/schemas/CardCatalog"
+                        $ref: "#/components/schemas/AdminCardCatalog"
         "401":
           $ref: "#/components/responses/Unauthorized"
     post:
@@ -7904,7 +7897,7 @@ paths:
       tags: [管理端内容]
       operationId: adminPutCardSettings
       summary: 保存全套牌图设置
-      description: 需要 role=admin。写 app_config 的 thumbnail_template / thumbnail_default。至少一项。成功返回与 GET /cards 相同的 CardCatalog。
+      description: 需要 role=admin。写 app_config 的 thumbnail_template / thumbnail_default。至少一项。成功返回与 GET /cards 相同的 AdminCardCatalog。
       parameters:
         - $ref: "#/components/parameters/Authorization"
       requestBody:
@@ -7931,7 +7924,7 @@ paths:
                       - type: object
                         properties:
                           data:
-                            $ref: "#/components/schemas/CardCatalog"
+                            $ref: "#/components/schemas/AdminCardCatalog"
                   - $ref: "#/components/schemas/ErrorEnvelope"
         "401":
           $ref: "#/components/responses/Unauthorized"

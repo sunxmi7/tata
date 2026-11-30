@@ -2404,24 +2404,6 @@ paths:
                     properties:
                       data:
                         $ref: '#/components/schemas/IAPConfig'
-  /api/app/v1/explore/topics:
-    get:
-      tags: [探索]
-      operationId: appExploreTopics
-      summary: 探索目录
-      description: 返回分组（此刻抉择 / 主题占卜）及条目。illustration 可空。spread.spread_id 可空，stub=true 表示映射未定。公开，不需要登录或匿名令牌。
-      responses:
-        '200':
-          description: data.groups 非空。
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/SuccessMeta'
-                  - type: object
-                    properties:
-                      data:
-                        $ref: '#/components/schemas/ExploreTopics'
   /api/app/v1/redeem:
     post:
       tags: [兑换码]
@@ -3475,6 +3457,7 @@ components:
             已归类 unauthorized、invalid_request_body、invalid_path_id、reading_not_found、reading_deleted、reading_forbidden、internal；
             其余尚未归类的业务错误为空字符串，仅凭 message。
         data:
+          type: object
           nullable: true
           description: 普通 writeErr 为 null。配额拦截、绑定冲突、今日一牌复用不用这个 schema。
     BoolOK:
@@ -4631,6 +4614,7 @@ components:
         cycle_daily:
           allOf:
             - $ref: '#/components/schemas/CalendarItem'
+          type: object
           nullable: true
           description: |
             运势目标日=cycle 的 daily 记录（含前一日提前抽的明日运势）。按 target_date 复用，不改 days 归天。
@@ -4639,6 +4623,7 @@ components:
         tomorrow_daily:
           allOf:
             - $ref: '#/components/schemas/CalendarItem'
+          type: object
           nullable: true
           description: 运势目标日=tomorrow_date 的 daily 记录；语义同 cycle_daily（含 interpretation 全文）。
         cycle:
@@ -6886,8 +6871,10 @@ components:
         report_status:
           type: string
         report:
+          type: object
           nullable: true
         user_name:
+          type: string
           nullable: true
         brand:
           type: string
@@ -6898,6 +6885,7 @@ components:
         subtitle:
           type: string
         generated_for:
+          type: string
           nullable: true
         share_hint:
           type: string
