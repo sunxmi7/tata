@@ -1256,7 +1256,7 @@ COMMENT ON COLUMN iap_skus.code IS '稳定编码。种子：sub_month/sub_year�
 COMMENT ON COLUMN iap_skus.app_store_product_id IS 'App Store 商品 ID。验单按票据 product_id 映射本列。种子为占位编码，上架前换成 App Store Connect 正式 ID。';
 
 COMMENT ON TABLE iap_settings IS 'IAP 开关单行表 id=1。restore_hook_enabled 控制恢复购买。';
-COMMENT ON TABLE iap_orders IS '支付订单中枢（演进自 IAP）。channel=apple_iap|alipay|play；一期真 IAP 走 App Store Server API。兑换码/补发不写入。对应 POST /iap/orders、/iap/verify、/iap/restore 与 ASN。';
+COMMENT ON TABLE iap_orders IS '支付订单中枢（演进自 IAP）。channel=apple_iap|alipay|play；一期真 IAP 走 App Store Server API。兑换码/补发不写入。对应 POST /iap/orders、/iap/apple/purchase、/iap/restore 与 ASN。';
 COMMENT ON COLUMN iap_orders.sku_kind IS '下单时拷贝的 iap_skus.kind。';
 COMMENT ON COLUMN iap_orders.credited_quota IS '本次入账额度。年运、牌组、未配置额度为 null。';
 COMMENT ON COLUMN iap_orders.credit_status IS 'none/credited/amount_unconfigured/skipped_expired/deferred。deferred 表示下一期尚未开始。';

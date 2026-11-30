@@ -41,7 +41,7 @@
 
 - 解读失败「未绑定供应商」：管理端没绑 interpret 供应商，流程仍应停在可重试。
 - 额度单价 `quota_cost=null`：扣到额度步会停，文案走付费墙 / 未配置，不要当成接口挂了。
-- `POST /iap/verify`：配置 `apple.iap.realVerify` 且密钥齐全时走 App Store Server API；否则本地映射（仅非生产/联调）。商店商品号对不上就是「商品未映射」。
+- `POST /iap/apple/purchase`：配置 `apple.iap.realVerify` 且密钥齐全时走 App Store Server API；否则本地映射（仅非生产/联调）。商店商品号对不上就是「商品未映射」。旧 `/iap/verify` 已废弃。
 - 推荐先 `POST /iap/orders` 建单，再购买验单；支付宝 Android 走 `/iap/alipay/prepay` + notify/query。详见 `docs/payment-sandbox.md`。
 - 活动详情、帮助正文、兑换记录行字段仍是占位。
 - 发码同一邮箱同一 scene 60 秒内只能发一次。
@@ -330,8 +330,9 @@
 - [ ] `GET /api/app/v1/wallet/ledger`：没流水就是空数组
 - [ ] `GET /api/app/v1/quota`：display_label=塔塔币，quota_cost 未配则为 null
 - [ ] `POST /api/app/v1/iap/orders`：返回 `order_uuid` + `product_id`
-- [ ] `POST /api/app/v1/iap/verify`（或 `/iap/apple/purchase`）：带 `order_uuid`；真实验单需沙箱交易号
-- [ ] `POST /api/app/v1/iap/verify`：用未映射商品号，应「商品未映射」
+- [ ] `POST /api/app/v1/iap/apple/purchase`：带 `order_uuid`；真实验单需沙箱交易号
+- [ ] `POST /api/app/v1/iap/apple/purchase`：用未映射商品号，应「商品未映射」
+- [ ] `POST /api/app/v1/iap/verify`：应返回已废弃提示，引导改用 `/iap/apple/purchase`
 - [ ] `POST /api/app/v1/iap/alipay/prepay`：返回 `order_str`（需配置支付宝）
 - [ ] `POST /api/app/v1/payment/alipay/notify`：合法通知回 `success`
 
