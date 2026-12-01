@@ -83,11 +83,14 @@ alipay:
   cyclePayPersonalProductCode: "CYCLE_PAY_AUTH_P"
   cyclePaySignScene: "INDUSTRY|DIGITAL_MEDIA"
 
-# 购买结果自签 JWT（对齐 lumi jwt.purchase；一期未签发，会员态以 entitlements 为准）
+# jwt.purchase：购买结果自签 JWT（键名对齐 lumi）。
+# 【一期未启用】请保持 keyId / privateKey 为空，不要填写。
+# 会员与权益以 GET /api/app/v1/iap/entitlements 为准，不以本 JWT 为准。
+# 勿把 Apple IAP 或支付宝私钥填到这里。
 jwt:
   purchase:
-    keyId: ""             # 后端自有 ES256 kid；空则未启用
-    privateKey: ""        # 后端自有私钥 PEM；勿填 Apple/支付宝密钥
+    keyId: ""             # 一期勿填；空 = 未启用
+    privateKey: ""        # 一期勿填；勿填 Apple/支付宝密钥
 
 # 月报/年报演示数据。true 时 GET monthly-reports、yearly-reports、share 直接返回展示用假数据，方便 App 画页。也可用 ?demo=1|ready|empty|locked。
 reports:
