@@ -44,11 +44,11 @@
 | `cyclePayPersonalProductCode` | 默认 `CYCLE_PAY_AUTH_P` |
 | `cyclePaySignScene` | 默认 `INDUSTRY\|DIGITAL_MEDIA` |
 
-### `jwt.purchase`（空占位，一期未签发）
+### `jwt.purchase`（一期未启用，勿填）
 
 | 字段 | 说明 |
 |------|------|
-| `jwt.purchase.keyId` / `privateKey` | 购买结果自签 JWT；空则未启用；会员态以 `/iap/entitlements` 为准 |
+| `jwt.purchase.keyId` / `privateKey` | 购买结果自签 JWT（对齐 lumi）。**一期未启用：保持空，不要填写。** 会员/权益看 `GET /iap/entitlements`，不以本 JWT 为准；勿把 Apple/支付宝私钥填到这里。 |
 
 ## 客户端契约（登录业务 API）
 
