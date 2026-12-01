@@ -2957,7 +2957,7 @@ components:
             不传则不会自动绑上该设备的新人引导草稿。
         invite_code:
           type: string
-          description: 选填。邀请人 6 位 public_id。校验失败不挡登录；成功则给邀请人 +3 次并写入奖励记录。同一账号只能绑定一次。
+          description: 选填。邀请人 6 位 public_id（也兼容旧的数字账号 id）。校验失败不挡登录；成功则给邀请人 +3 次并写入奖励记录。同一账号只能绑定一次。
         invite_source:
           type: string
           description: 选填。link 表示从邀请链接来，其他值按手填邀请码。
@@ -2976,7 +2976,7 @@ components:
             不传则不会自动绑上该设备的新人引导草稿。
         invite_code:
           type: string
-          description: 选填。邀请人 6 位 public_id。校验失败不挡登录。
+          description: 选填。邀请人 6 位 public_id（也兼容旧的数字账号 id）。校验失败不挡登录。
         invite_source:
           type: string
           description: 选填。link 表示从邀请链接来，其他值按手填邀请码。
@@ -3004,7 +3004,7 @@ components:
             不传则不会自动绑上该设备的新人引导草稿。
         invite_code:
           type: string
-          description: 选填。邀请人 6 位 public_id。校验失败不挡登录。
+          description: 选填。邀请人 6 位 public_id（也兼容旧的数字账号 id）。校验失败不挡登录。
         invite_source:
           type: string
           description: 选填。link 表示从邀请链接来，其他值按手填邀请码。
@@ -4676,7 +4676,7 @@ components:
       properties:
         code:
           type: string
-          description: 邀请人 public_id。自己的码、不存在、或已经绑定过会失败。
+          description: 邀请人 public_id（也兼容旧的数字账号 id）。自己的码、不存在、或已经绑定过会失败。
     LegalDocs:
       type: object
       properties:
@@ -5442,7 +5442,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Authorization"
       description: |
-        必须登录。code 为邀请人 public_id。成功给邀请人 +3 次（admin_grant_remaining），并写奖励记录。
+        必须登录。code 为邀请人 public_id（也兼容旧的数字账号 id）。成功给邀请人 +3 次（admin_grant_remaining），并写奖励记录。
         自己的码「不能填写自己的邀请码」；不存在「邀请码不正确」；已绑定「已经绑定过邀请人」。
         登录接口也可带 invite_code，失败不挡登录。
       requestBody:

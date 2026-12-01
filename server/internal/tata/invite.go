@@ -29,7 +29,14 @@ func (a *App) appGetInvites(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	code := strconv.FormatInt(uid, 10)
+	var publicID string
+	if err := a.Store.QueryRow(r.Context(), `SELECT COALESCE(public_id,'') FROM app_users WHERE id=$1`, uid).Scan(&publicID); err != nil {
+		return err
+	}
+	code, err := a.ensurePublicID(r.Context(), uid, publicID)
+	if err != nil {
+		return err
+	}
 	writeOK(w, map[string]any{
 		"code": code, "link": "/invite/" + code, "reward_amount": inviteRewardAmount, "reward_unit": "count",
 		"invited_count": invited, "max_invites": inviteMaxPeople,
@@ -77,11 +84,15 @@ func (a *App) appOpenInvite(w http.ResponseWriter, r *http.Request) error {
 	if !validDeviceID(deviceID) {
 		return biz("缺少设备标识")
 	}
-	if _, ok := inviteAccountID(req.Code); !ok {
+	_, publicID, ok, err := a.resolveInviter(r.Context(), req.Code)
+	if err != nil {
+		return err
+	}
+	if !ok {
 		return biz("邀请码不正确")
 	}
 	if _, err := a.Store.Exec(r.Context(), `INSERT INTO invite_attributions(device_id, invite_code) VALUES ($1,$2)
-		ON CONFLICT (device_id) DO UPDATE SET invite_code=EXCLUDED.invite_code, created_at=now()`, deviceID, strings.TrimSpace(req.Code)); err != nil {
+		ON CONFLICT (device_id) DO UPDATE SET invite_code=EXCLUDED.invite_code, created_at=now()`, deviceID, publicID); err != nil {
 		return err
 	}
 	writeOK(w, map[string]any{"source": "link"})
@@ -132,16 +143,12 @@ func (a *App) applyInvite(ctx context.Context, inviteeID int64, code, source str
 	if code == "" {
 		return biz("邀请码不正确")
 	}
-	inviterID, ok := inviteAccountID(code)
-	if !ok {
-		return biz("邀请码不正确")
-	}
-	err := a.Store.QueryRow(ctx, `SELECT id FROM app_users WHERE id=$1 AND merged_into IS NULL AND cancelled_at IS NULL`, inviterID).Scan(&inviterID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return biz("邀请码不正确")
-	}
+	inviterID, publicID, ok, err := a.resolveInviter(ctx, code)
 	if err != nil {
 		return err
+	}
+	if !ok {
+		return biz("邀请码不正确")
 	}
 	if inviterID == inviteeID {
 		return biz("不能填写自己的邀请码")
@@ -179,7 +186,7 @@ func (a *App) applyInvite(ctx context.Context, inviteeID int64, code, source str
 	}
 	var relationshipID int64
 	err = tx.QueryRow(ctx, `INSERT INTO invite_rewards(inviter_id, invitee_id, invite_code, invitee_name, invitee_avatar, amount, source)
-		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, inviterID, inviteeID, strconv.FormatInt(inviterID, 10), strings.TrimSpace(name), strings.TrimSpace(avatar), inviteRewardAmount, normalizeInviteSource(source)).Scan(&relationshipID)
+		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, inviterID, inviteeID, publicID, strings.TrimSpace(name), strings.TrimSpace(avatar), inviteRewardAmount, normalizeInviteSource(source)).Scan(&relationshipID)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(strings.ToLower(err.Error()), "duplicate") {
 			return biz("已经绑定过邀请人")
@@ -202,13 +209,71 @@ func (a *App) applyInvite(ctx context.Context, inviteeID int64, code, source str
 	return tx.Commit(ctx)
 }
 
-func inviteAccountID(code string) (int64, bool) {
+func looksLikeInviteCode(code string) bool {
+	code = strings.TrimSpace(code)
+	if legacyInviteAccountID(code) {
+		return true
+	}
+	if len(code) != 6 {
+		return false
+	}
+	for i := 0; i < len(code); i++ {
+		if !strings.ContainsRune(publicIDAlphabet, rune(code[i])) {
+			return false
+		}
+	}
+	return true
+}
+
+func legacyInviteAccountID(code string) bool {
 	code = strings.TrimSpace(code)
 	id, err := strconv.ParseInt(code, 10, 64)
-	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != code {
-		return 0, false
+	return err == nil && id > 0 && strconv.FormatInt(id, 10) == code
+}
+
+// resolveInviter maps an invite code to the inviter. Prefer public_id; still accept
+// legacy decimal app_users.id so old shared codes keep working, and always return
+// the inviter's canonical public_id for storage/display.
+func (a *App) resolveInviter(ctx context.Context, code string) (int64, string, bool, error) {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return 0, "", false, nil
 	}
-	return id, true
+	var uid int64
+	var publicID string
+	err := a.Store.QueryRow(ctx, `SELECT id, COALESCE(public_id,'') FROM app_users
+		WHERE public_id=$1 AND merged_into IS NULL AND cancelled_at IS NULL`, code).Scan(&uid, &publicID)
+	if err == nil {
+		if publicID == "" {
+			publicID, err = a.ensurePublicID(ctx, uid, "")
+			if err != nil {
+				return 0, "", false, err
+			}
+		}
+		return uid, publicID, true, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, "", false, err
+	}
+	if !legacyInviteAccountID(code) {
+		return 0, "", false, nil
+	}
+	legacyID, _ := strconv.ParseInt(code, 10, 64)
+	err = a.Store.QueryRow(ctx, `SELECT id, COALESCE(public_id,'') FROM app_users
+		WHERE id=$1 AND merged_into IS NULL AND cancelled_at IS NULL`, legacyID).Scan(&uid, &publicID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", false, nil
+	}
+	if err != nil {
+		return 0, "", false, err
+	}
+	if publicID == "" {
+		publicID, err = a.ensurePublicID(ctx, uid, "")
+		if err != nil {
+			return 0, "", false, err
+		}
+	}
+	return uid, publicID, true, nil
 }
 
 func (a *App) adminListInvites(w http.ResponseWriter, r *http.Request) error {

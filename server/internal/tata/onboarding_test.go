@@ -288,20 +288,34 @@ func TestInviteLinkAttributesOnLogin(t *testing.T) {
 	store, ts := newMergeServer(t)
 	inviterToken, inviterID := registerUser(t, ts, store, "inviter")
 	view := listOne(t, ts, inviterToken, "/api/app/v1/invites")
-	if view["link"] != "/invite/"+fmt.Sprint(inviterID) {
-		t.Fatalf("link: %#v", view["link"])
+	code, _ := view["code"].(string)
+	if code == "" || len(code) != 6 || view["link"] != "/invite/"+code {
+		t.Fatalf("link: %#v", view)
 	}
 	deviceID := fmt.Sprintf("device-invite-%d", time.Now().UnixNano())
-	must(t, ts, "", http.MethodPost, "/api/app/v1/invites/open", map[string]any{"device_id": deviceID, "code": fmt.Sprint(inviterID)})
+	must(t, ts, "", http.MethodPost, "/api/app/v1/invites/open", map[string]any{"device_id": deviceID, "code": code})
 	email := uniqueEmail("invited")
 	otp := sendEmailCode(t, ts, "", email, "login")
 	session := create(t, ts, "", "/api/app/v1/auth/login", map[string]any{"email": email, "code": otp, "device_id": deviceID})
-	var source string
-	if err := store.QueryRow(t.Context(), `SELECT source FROM invite_rewards WHERE invitee_id=$1`, asID(session["id"])).Scan(&source); err != nil {
+	var source, storedCode string
+	if err := store.QueryRow(t.Context(), `SELECT source, invite_code FROM invite_rewards WHERE invitee_id=$1`, asID(session["id"])).Scan(&source, &storedCode); err != nil {
 		t.Fatal(err)
 	}
-	if source != "link" {
-		t.Fatalf("source: %s", source)
+	if source != "link" || storedCode != code {
+		t.Fatalf("source=%s code=%s want %s", source, storedCode, code)
+	}
+
+	// Legacy decimal app_users.id still resolves to the same public_id.
+	legacyDevice := fmt.Sprintf("device-invite-legacy-%d", time.Now().UnixNano())
+	must(t, ts, "", http.MethodPost, "/api/app/v1/invites/open", map[string]any{"device_id": legacyDevice, "code": fmt.Sprint(inviterID)})
+	legacyEmail := uniqueEmail("invited-legacy")
+	legacyOTP := sendEmailCode(t, ts, "", legacyEmail, "login")
+	legacySession := create(t, ts, "", "/api/app/v1/auth/login", map[string]any{"email": legacyEmail, "code": legacyOTP, "device_id": legacyDevice})
+	if err := store.QueryRow(t.Context(), `SELECT invite_code FROM invite_rewards WHERE invitee_id=$1`, asID(legacySession["id"])).Scan(&storedCode); err != nil {
+		t.Fatal(err)
+	}
+	if storedCode != code {
+		t.Fatalf("legacy invite_code=%s want %s", storedCode, code)
 	}
 }
 
