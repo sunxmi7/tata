@@ -407,6 +407,8 @@ export interface YearlyQualification {
   unlocked_at?: string | null;
   report_status: string;
   generated_at?: string | null;
+  /** locked | pending | generating | ready | failed — mirrors unlocked + report_status */
+  usage_status?: string;
 }
 
 export interface DeviceGuide {

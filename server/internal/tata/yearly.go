@@ -39,6 +39,7 @@ var yearlySeasonPositions = []position{
 type yearlyRow struct {
 	unlocked     bool
 	source       string
+	unlockedAt   sql.NullTime
 	birthDate    string
 	birthTime    string
 	birthPlace   string
@@ -50,6 +51,20 @@ type yearlyRow struct {
 	reportStatus string
 	failReason   sql.NullString
 	generatedAt  sql.NullTime
+}
+
+// yearlyUsageStatus is the App/Admin unified usage field for the yearly entitlement record.
+// locked = not yet accepted; otherwise mirrors report_status (pending/generating/ready/failed).
+func yearlyUsageStatus(unlocked bool, reportStatus string) string {
+	if !unlocked {
+		return "locked"
+	}
+	switch reportStatus {
+	case "generating", "ready", "failed":
+		return reportStatus
+	default:
+		return "pending"
+	}
 }
 
 func (a *App) appYearlyProfile(w http.ResponseWriter, r *http.Request) error {
@@ -344,27 +359,35 @@ func (a *App) ensureYearlyRow(ctx context.Context, uid int64, year int, source s
 		return err
 	}
 	if source == "" {
-		if yearSub {
+		member, err := hasActiveMembership(ctx, a.Store, uid)
+		if err != nil {
+			return err
+		}
+		switch {
+		case yearSub:
 			source = "year_subscription"
-		} else {
+		case member:
+			source = "membership"
+		default:
 			source = "purchase"
 		}
 	}
+	// unlocked_at is formal acceptance time; COALESCE keeps the first write.
 	_, err = a.Store.Exec(ctx, `INSERT INTO yearly_reports(user_id, year, unlocked, unlock_source, unlocked_at)
 		VALUES ($1,$2,TRUE,$3,now())
 		ON CONFLICT (user_id, year) DO UPDATE SET
 			unlocked=TRUE,
-			unlock_source=CASE WHEN yearly_reports.unlock_source='' THEN EXCLUDED.unlock_source ELSE yearly_reports.unlock_source END,
+			unlock_source=CASE WHEN yearly_reports.unlock_source IN ('','membership') THEN EXCLUDED.unlock_source ELSE yearly_reports.unlock_source END,
 			unlocked_at=COALESCE(yearly_reports.unlocked_at, now())`, uid, year, source)
 	return err
 }
 
 func (a *App) loadYearlyRow(ctx context.Context, uid int64, year int) (yearlyRow, error) {
 	var row yearlyRow
-	err := a.Store.QueryRow(ctx, `SELECT unlocked, unlock_source, COALESCE(birth_date,''), COALESCE(birth_time,''), COALESCE(birth_place,''), COALESCE(gender,''), profile_at,
+	err := a.Store.QueryRow(ctx, `SELECT unlocked, unlock_source, unlocked_at, COALESCE(birth_date,''), COALESCE(birth_time,''), COALESCE(birth_place,''), COALESCE(gender,''), profile_at,
 		COALESCE(rhythm_cards,''), COALESCE(domain_cards,''), COALESCE(report,''), COALESCE(report_status,'pending'), fail_reason, generated_at
 		FROM yearly_reports WHERE user_id=$1 AND year=$2`, uid, year).Scan(
-		&row.unlocked, &row.source, &row.birthDate, &row.birthTime, &row.birthPlace, &row.gender, &row.profileAt,
+		&row.unlocked, &row.source, &row.unlockedAt, &row.birthDate, &row.birthTime, &row.birthPlace, &row.gender, &row.profileAt,
 		&row.rhythmJSON, &row.domainJSON, &row.report, &row.reportStatus, &row.failReason, &row.generatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return yearlyRow{reportStatus: "pending"}, nil
@@ -399,8 +422,14 @@ func (a *App) attachYearlyFlow(ctx context.Context, r *http.Request, uid int64, 
 	houses := a.yearlyCardsView(ctx, r, row.rhythmJSON)
 	seasons := a.yearlyCardsView(ctx, r, row.domainJSON)
 	unlocked, _ := view["unlocked"].(bool)
+	if unlocked && !row.unlocked {
+		// Member virtual unlock must still have been persisted by buildYearlyReport.
+		row.unlocked = true
+	}
 	step := yearlyStep(unlocked, profileDone, len(houses), len(seasons), row.reportStatus)
 	view["step"] = step
+	view["usage_status"] = yearlyUsageStatus(unlocked, row.reportStatus)
+	view["unlocked_at"] = nullTime(row.unlockedAt)
 	view["profile"] = map[string]any{
 		"birth_date":  nullableConfig(birth),
 		"birth_time":  nullableConfig(birthTime),

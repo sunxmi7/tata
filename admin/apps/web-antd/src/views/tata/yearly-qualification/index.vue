@@ -34,6 +34,7 @@ onMounted(async () => {
         { title: '用户', dataIndex: 'user_id', width: 100 },
         { title: '年份', dataIndex: 'year', width: 90 },
         { title: '已解锁', dataIndex: 'unlocked', width: 90 },
+        { title: '使用状态', dataIndex: 'usage_status', width: 110 },
         { title: '来源', dataIndex: 'unlock_source', width: 110 },
         { title: '解锁时间', dataIndex: 'unlocked_at' },
         { title: '报告状态', dataIndex: 'report_status', width: 110 },

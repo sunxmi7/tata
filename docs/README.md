@@ -31,7 +31,7 @@ App 路由现为 **76** 条（含公开 `GET /uploads/{name}`）、完整契约 
 
 2026-11-06 对照定稿 UI 补接口（对齐项已确认，见 [design/ui-gap-vs-api-2026-11-06.md](./design/ui-gap-vs-api-2026-11-06.md)）：
 - **月度报告**：`GET /api/app/v1/monthly-reports`、`POST /api/app/v1/monthly-reports/save`。统计来自当月 readings；寄语截取已完成解读，不编造。
-- **年度运势**：`GET /yearly-reports/{id}`、`POST .../unlock`、`PUT .../profile`（`birth_date` / `birth_time` / `birth_place` 必填）、`POST .../rhythm`（十二宫 12 张：自我到潜意识）、`POST .../domains`（四季 4 张：春夏秋冬）、`POST .../generate`。路径仍用 rhythm/domains，响应同时给 `house_cards` / `season_cards`。年卡免费解锁；单独购买价取 `yearly_unlock` SKU。生成走 interpret 供应商，不编造。
+- **年度运势**：`GET /yearly-reports/{id}`、`POST .../unlock`、`PUT .../profile`（`birth_date` / `birth_time` / `birth_place` 必填）、`POST .../rhythm`（十二宫 12 张：自我到潜意识）、`POST .../domains`（四季 4 张：春夏秋冬）、`POST .../generate`。路径仍用 rhythm/domains，响应同时给 `house_cards` / `season_cards`。`yearly_reports` 按账号+年唯一；响应含 `usage_status`（locked 或与 `report_status` 对齐）与正式受理时间 `unlocked_at`。有效会员 GET 即落行写入 `unlocked_at`（不覆盖）。删占卜历史不恢复资格。年卡/会员可解锁；单独购买价取 `yearly_unlock` SKU。生成走 interpret 供应商，不编造。
 - **灵数抽牌**：无 `/draw`。选阵时 `draw_mode=numerology`。主路径与普通相同：客户端抽牌后 `POST /interpret` 交 `{spread_id,cards}`（张数=牌阵张数）。`POST /numerology` 交 `numbers` 映射落牌为可选兼容。未落牌时 `GET /readings/{id}` 含类型八，`continue=numerology` / `stage=pending_numerology`。
 - **账号**：`account_display` 脱敏邮箱，无则微信/Apple；新增 6 位 `public_id`。App 不绑、不展示手机号。
 - **会员/额度**：订阅 SKU 带 `benefits`（`followup.count` 取 `quota_settings.followup_limit`，种子 5）。塔塔币 6 档已下线，改为额度补充包 `pack_quota_20/60/100`。追问上限管理端 `PUT /quota-params` 可改，null 不限制。免费用户每日免费全局 1 次；会员扣 `quota_balance`。邀请独立账本，最多 5 人、每人 +3。

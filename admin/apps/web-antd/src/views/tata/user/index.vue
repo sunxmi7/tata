@@ -366,9 +366,12 @@ load();
       <Table
         :columns="[
           { title: '年份', dataIndex: 'year', width: 80 },
-          { title: '已解锁', dataIndex: 'unlocked', width: 90 },
+          { title: '已解锁', dataIndex: 'unlocked', width: 80 },
+          { title: '使用状态', dataIndex: 'usage_status', width: 100 },
           { title: '来源', dataIndex: 'unlock_source', width: 90 },
-          { title: '报告状态', dataIndex: 'report_status' },
+          { title: '解锁时间', dataIndex: 'unlocked_at', width: 170 },
+          { title: '报告状态', dataIndex: 'report_status', width: 100 },
+          { title: '生成时间', dataIndex: 'generated_at', width: 170 },
         ]"
         :data-source="years"
         :loading="loading"
