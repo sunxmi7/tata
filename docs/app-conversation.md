@@ -217,10 +217,16 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
 `POST /api/app/v1/question-suggestions`
 
 ```json
-{ "question": "这是我自己输入的问题" }
+{ "question": "我最近的工作怎么样？" }
 ```
 
-登录 data 另含 `reading_id`、`continue=detect`、`skip_detect=false`（检测草稿）。宽泛时 `messages` 顺序是类型六、十二、十四、四、五；无效/具体通常只有类型六。推荐句子来自预设题库。用户点选推荐句或保留原句后，再用最终文案 `POST /readings` 确认开局（见上文流程 B）。
+探索手输可再带 `theme_key`，只在该主题里推荐。事业题留在事业，不出现感情句。`question` 非空时带上 `theme_key` 会正常检测。`question` 为空返回「问题不能为空」。未知 `theme_key` 返回「探索主题不存在」。`yes_or_no` / `either_or` 不锁定六类场景。
+
+```json
+{ "question": "我和他最近怎么样？", "theme_key": "career" }
+```
+
+登录 data 另含 `reading_id`、`continue=detect`、`skip_detect=false`（检测草稿）。宽泛时 `messages` 顺序是类型六、十二、十四、四、五；无效/具体通常只有类型六。推荐句子来自预设题库。用户点选推荐句或保留原句后，再用最终文案 `POST /readings` 确认开局（见上文流程 B）。确认后的记录是 `continue=spread`、`stage=pending_spread`。
 
 ```json
 {
@@ -613,3 +619,9 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
    **可选：** `POST /numerology` 交齐数字 → `continue=interpret` → `POST /interpret`（空 body）
 
 `POST /numerology` 任意 numbers（含空数组、校验失败）都会在 data 里带上 `status` / `continue` / `stage` / `draw_mode` / `reading`，不要因缺这些字段把 200 当成失败。若反复 `GET`→空 body `interpret` 且无 cards，会「当前状态不能生成解读」——灵数也要像普通一样交牌，或走可选 `/numerology`。
+
+## 会员权益与邀请码
+
+`GET /api/app/v1/iap/entitlements` 已注册。未登录返回 JSON `401`，`message` 为「未登录或令牌无效」。登录后 `code=0`：`is_member`、`unit=quota`、`display_label=额度`、`can_buy_pack`、`membership`、`subscription`。非会员后两项为 null，不带余额。会员时这两项是同一个对象，并带 `quota_remaining` / `balance`。
+
+`GET /api/app/v1/invites` 的 `code` 是 6 位 `public_id`，与 `GET /profile` 的 `public_id` 相同。打开链接和绑定只认这 6 位短码。纯数字账号 id 返回「邀请码不正确」。

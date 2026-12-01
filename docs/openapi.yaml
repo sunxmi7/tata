@@ -388,7 +388,9 @@ components:
         continue:
           type: string
           description: |
-            建议下一步动作名。例如 detect、shuffle、cut、draw、interpret；完成时为空字符串。
+            建议下一步动作名，随 skip_detect / draw_mode 变化：
+            detect（手输检测草稿，尚未 POST /readings 确认）、spread（直接提问确认后，以及 preset/explore，待选阵）、
+            shuffle / cut / draw（常规抽牌）、numerology（灵数抽牌）、interpret；完成时为空字符串。
         card_name:
           type: string
           description: 第一张牌名。无牌时为空字符串。
@@ -418,7 +420,11 @@ components:
           description: 仅 daily 有意义。today=今日运势，tomorrow=明日运势。非 daily 可为空或不使用。
         business_date:
           type: string
-          description: 业务日 YYYY-MM-DD。daily 用来算 target；其它类型也可能有值。
+          description: 抽牌归天日 YYYY-MM-DD。日历/历史按此打点。daily 的运势日看 target_date，不要用本字段对齐 tomorrow_date。
+        target_date:
+          type: string
+          description: |
+            仅 daily。运势目标日 YYYY-MM-DD。今日等于日历 cycle；明日等于日历 tomorrow_date，此时 business_date 仍是抽牌当日。
         has_result:
           type: boolean
           description: 已有牌名时为 true（今日一牌首页卡常用）。列表项也可能带。
@@ -2229,7 +2235,10 @@ components:
           description: COMPLETED 为「已解读」，其余为「待继续」。与历史列表相同。
         business_date:
           type: string
-          description: YYYY-MM-DD。日历按此字段归天、打点。
+          description: YYYY-MM-DD。日历按此字段归天、打点（daily 为抽牌日）。
+        target_date:
+          type: string
+          description: 仅 daily。运势目标日。今日等于 cycle，明日等于 tomorrow_date。
         progress:
           type: string
           description: 进度文案。
@@ -2821,8 +2830,31 @@ components:
           type: string
           description: |
             选填。探索手输时可传，须为已知探索主题键。
-            映射到问题推荐场景后只在该主题内出建议，不再按原文重猜场景。
+            映射到问题推荐场景后只在该主题内出建议，不再按原文重猜场景。事业题留在事业，不推荐感情句。
             yes_or_no / either_or 无对应六类 scene，不锁定。
+            question 非空时带上本字段会正常检测，不会返回「问题不能为空」。未知键返回「探索主题不存在」。question 为空仍是「问题不能为空」。
+    SuggestionMessages:
+      type: object
+      required: [has_more, messages, continue, skip_detect]
+      properties:
+        has_more:
+          type: boolean
+        messages:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        continue:
+          type: string
+          description: 检测接口恒为 detect。确认开局后的占卜记录才是 spread。
+          example: detect
+        skip_detect:
+          type: boolean
+          description: 检测接口恒为 false。
+        reading_id:
+          type: integer
+          format: int64
+          description: 仅登录且令牌有效时出现。确认开局仍须 POST /readings，并复用此 id。
     SpreadSelectBody:
       type: object
       additionalProperties: false
@@ -3470,6 +3502,37 @@ components:
         restore_required_first_pack:
           type: boolean
           description: 种子默认 false。只回传，当前恢复逻辑不检查这个开关。
+    IAPEntitlementsView:
+      type: object
+      description: |
+        GET /api/app/v1/iap/entitlements 的 data。与 GET /quota 的会员字段同源。
+        非会员不返回 quota_remaining / balance。
+      properties:
+        is_member:
+          type: boolean
+        can_buy_pack:
+          type: boolean
+          description: 仅会员为 true。
+        unit:
+          type: string
+          example: quota
+        display_label:
+          type: string
+          example: 额度
+        quota_remaining:
+          type: integer
+          description: 仅会员返回。
+        balance:
+          type: integer
+          description: 同 quota_remaining。仅会员返回。
+        membership:
+          type: object
+          nullable: true
+          description: 非会员为 null。会员含 sku_kind（month|year）、status=active、expires_at、type_label、auto_renew。
+        subscription:
+          type: object
+          nullable: true
+          description: 与 membership 同一对象。非会员为 null。
     DiamondView:
       type: object
       properties:
@@ -4662,7 +4725,7 @@ components:
       properties:
         code:
           type: string
-          description: 当前用户 public_id，6 位，作邀请码。
+          description: 当前用户 public_id，6 位，作邀请码。与 GET /profile 的 public_id 相同。不是数字账号 id。
         reward_amount:
           type: integer
           description: 每成功邀请一人给邀请人的次数，固定 3。
@@ -4682,7 +4745,7 @@ components:
       properties:
         code:
           type: string
-          description: 邀请人 public_id。自己的码、不存在、或已经绑定过会失败。
+          description: 邀请人 6 位 public_id。纯数字账号 id 无效。自己的码、不存在、或已经绑定过会失败。
     LegalDocs:
       type: object
       properties:
@@ -5423,7 +5486,10 @@ paths:
       summary: 我的邀请码
       parameters:
         - $ref: "#/components/parameters/Authorization"
-      description: 必须登录。返回 6 位 public_id 作为邀请码，以及每成功邀请一人 +3 次。
+      description: |
+        必须登录。code 是当前用户 6 位 public_id，与 GET /profile 的 public_id 相同。
+        只认这 6 位短码。纯数字账号 id 已作废，打开或绑定都会返回「邀请码不正确」。
+        每成功邀请一人 +3 次。
       responses:
         "200":
           description: data 为 InviteInfo。
@@ -5440,6 +5506,37 @@ paths:
                   - $ref: "#/components/schemas/ErrorEnvelope"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/app/v1/invites/open:
+    post:
+      tags: [活动]
+      operationId: appOpenInvite
+      summary: 打开邀请链接
+      description: |
+        不需要登录。把邀请码记在这台设备上，等这个设备首次登录创建账号时再入账。
+        code 是邀请人 6 位 public_id。纯数字账号 id 返回「邀请码不正确」。device_id 必填。成功 data.source 为 link。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [device_id, code]
+              properties:
+                device_id:
+                  type: string
+                code:
+                  type: string
+                  description: 邀请人 6 位 public_id。纯数字账号 id 无效。
+      responses:
+        "200":
+          description: 成功 data 含 source=link。邀请码不正确时 code=1。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/SuccessMeta"
+                  - $ref: "#/components/schemas/ErrorEnvelope"
   /api/app/v1/invites/accept:
     post:
       tags: [活动]
@@ -5448,7 +5545,8 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Authorization"
       description: |
-        必须登录。code 为邀请人 public_id。成功给邀请人 +3 次（admin_grant_remaining），并写奖励记录。
+        必须登录。code 为邀请人 6 位 public_id。纯数字账号 id 返回「邀请码不正确」。
+        成功给邀请人 +3 次（admin_grant_remaining），并写奖励记录。
         自己的码「不能填写自己的邀请码」；不存在「邀请码不正确」；已绑定「已经绑定过邀请人」。
         登录接口也可带 invite_code，失败不挡登录。
       requestBody:
@@ -5634,6 +5732,45 @@ paths:
                         $ref: "#/components/schemas/QuotaView"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/app/v1/question-suggestions:
+    post:
+      tags: [占卜解读]
+      operationId: appQuestionSuggestions
+      summary: 按用户输入做问题检测并推荐问法
+      description: |
+        用户手输问题后调用。预设问题直接 POST /readings 且 source=preset。
+        本地词库先分流：无效 / 具体 / 宽泛。事业类只在事业场景内推荐，不串到感情。
+        可带 theme_key。question 非空时按该主题锁定推荐，不会因为多了 theme_key 返回「问题不能为空」。
+        question 为空仍返回「问题不能为空」。未知 theme_key 返回「探索主题不存在」。
+        yes_or_no / either_or 不锁定六类 scene。场景拿不准时才走 AI；失败回退词库。
+        登录用户写入 skip_detect=false 的检测草稿，data 含 reading_id、continue=detect。
+        确认开局须再 POST /readings（不要 source=preset）。登录时复用该草稿，响应 continue=spread、stage=pending_spread。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QuestionBody"
+            examples:
+              手输:
+                value:
+                  question: 我最近的工作怎么样？
+              探索锁主题:
+                value:
+                  question: 我和他最近怎么样？
+                  theme_key: career
+      responses:
+        "200":
+          description: data 为 SuggestionMessages。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMeta"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/SuggestionMessages"
   /api/app/v1/readings:
     get:
       tags: [占卜解读]
@@ -5643,7 +5780,7 @@ paths:
         已登录按 user_id。未登录用 device_id。不含已删除。按 id 降序。
         游标分页：limit 默认 20、上限 100；用 next_cursor 作为下一页的 before_id。可按 type 过滤。
         每条带 conversation_type（daily / moment / theme）与 conversation_label，以及按对话类型区分的 stage / stage_label；
-        同时保留原 status / progress / continue / status_label。daily 另带 target（today/tomorrow）与 business_date。
+        同时保留原 status / progress / continue / status_label。daily 另带 target（today/tomorrow）、business_date（抽牌日）与 target_date（运势日）。
 
         App 区分入口（必读）：
         - type 只有 normal / tarotist / explore / daily 四种；explore 一种 type 覆盖两个探索入口。
@@ -5697,6 +5834,9 @@ paths:
       summary: 创建占卜
       description: |
         状态从 QUESTION_CREATED 开始。问题最长 200 个码点。
+        手输确认：登录用户在 POST /question-suggestions 之后再调本接口（不要 source=preset，也不必传 skip_detect）时，
+        复用检测草稿 id，把 skip_detect 置为 true；响应 continue=spread、stage=pending_spread。
+        预设 source=preset 同样 skip_detect=true、continue=spread。
         登录用户的 normal / tarotist 在此按共享优先级扣 play；塔罗师首次可走 ai_trial。
         explore 不在此扣费（quota_outcome=deferred）。未登录不预扣（quota_outcome=anonymous）。
         额度不足时仍 code=0，记录保留，paywall 或 quota_cost_unconfigured 在 data 里，不编造单价。
@@ -6214,13 +6354,17 @@ paths:
     get:
       tags: [内购]
       operationId: appIAPEntitlements
-      summary: 钻石余额
+      summary: 当前会员权益
       parameters:
         - $ref: "#/components/parameters/Authorization"
-      description: 必须登录。没有余额行时两个桶为 0。不返回价格。display_label 为「塔塔币」，balance 为两桶合计。
+      description: |
+        已注册路由。必须登录。未登录返回 JSON 401，message 为「未登录或令牌无效」，不是纯文本 404 page not found。
+        返回当前会员摘要，与 GET /quota 的 is_member / membership 同源。
+        非会员：is_member=false，membership / subscription 为 null，不返回额度余额。
+        会员：membership 与 subscription 为同一对象；含 sku_kind（month|year）、status=active、expires_at、type_label、auto_renew，以及 quota_remaining / balance。
       responses:
         "200":
-          description: data 为 DiamondView，不含 ledger。
+          description: data 为 IAPEntitlementsView。
           content:
             application/json:
               schema:
@@ -6230,7 +6374,7 @@ paths:
                       - type: object
                         properties:
                           data:
-                            $ref: "#/components/schemas/DiamondView"
+                            $ref: "#/components/schemas/IAPEntitlementsView"
                   - $ref: "#/components/schemas/ErrorEnvelope"
         "401":
           $ref: "#/components/responses/Unauthorized"

@@ -527,7 +527,10 @@ paths:
       summary: 我的邀请码
       parameters:
         - $ref: '#/components/parameters/Authorization'
-      description: 必须登录。返回 6 位 public_id 作为邀请码。每成功邀请一人，双方各 +3 次，上限 5 人。
+      description: |
+        必须登录。code 是当前用户 6 位 public_id，与 GET /profile 的 public_id 相同。
+        只认这 6 位短码。纯数字账号 id 已作废，打开或绑定都会返回「邀请码不正确」。
+        每成功邀请一人，双方各 +3 次，上限 5 人。
       responses:
         '200':
           description: data 为 InviteInfo。
@@ -551,7 +554,7 @@ paths:
       summary: 打开邀请链接
       description: |
         不需要登录。把邀请码记在这台设备上，等这个设备首次登录创建账号时再入账。
-        code 是邀请人 6 位 public_id。device_id 必填。成功 data.source 为 link。
+        code 是邀请人 6 位 public_id。纯数字账号 id 返回「邀请码不正确」。device_id 必填。成功 data.source 为 link。
       requestBody:
         required: true
         content:
@@ -579,6 +582,9 @@ paths:
       tags: [兑换码]
       operationId: appAcceptInvite
       summary: 绑定邀请人
+      description: |
+        必须登录。code 为邀请人 6 位 public_id。纯数字账号 id 返回「邀请码不正确」。
+        自己的码「不能填写自己的邀请码」；不存在「邀请码不正确」；已绑定「已经绑定过邀请人」。
       parameters:
         - $ref: '#/components/parameters/Authorization'
       requestBody:
@@ -978,8 +984,9 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Authorization'
       description: |
-        必须登录。返回当前有效会员权益摘要，与 GET /quota 的 is_member / membership 同源（loadActiveMembership）。
-        兑换月卡/年卡或商店入账后，「我的」页应以此接口取 sku_kind、type_label、expires_at；勿在 404/失败时强制当非会员。
+        已注册路由。必须登录。未登录返回 JSON 401，message 为「未登录或令牌无效」，不是纯文本 404 page not found。
+        返回当前有效会员权益摘要，与 GET /quota 的 is_member / membership 同源（loadActiveMembership）。
+        兑换月卡/年卡或商店入账后，「我的」页应以此接口取 sku_kind、type_label、expires_at。请求失败时不要把用户当成非会员。
         非会员：is_member=false，membership / subscription 为 null，不返回额度余额。
         会员：membership 与 subscription 为同一对象；含 sku_kind（month|year）、status=active、expires_at、type_label、auto_renew。
       responses:
@@ -1042,7 +1049,7 @@ paths:
         已登录按 user_id。未登录不带令牌，用 query device_id，只返回这台设备上尚未归属账号的记录。不含已删除。按 id 降序。
         游标分页：limit 默认 20、上限 100；用上一页的 next_cursor 作为下一页的 before_id。可按 type 过滤。
         每条带 conversation_type（daily / moment / theme）与 conversation_label，以及按对话类型区分的 stage / stage_label；
-        同时保留原 status / progress / continue / status_label。daily 另带 target（today/tomorrow）与 business_date。
+        同时保留原 status / progress / continue / status_label。daily 另带 target（today/tomorrow）、business_date（抽牌日）与 target_date（运势日）。
 
         App 区分入口（必读）：
         - type 只有 normal / tarotist / explore / daily 四种；explore 一种 type 覆盖两个探索入口。
@@ -1136,6 +1143,7 @@ paths:
                           card_message: 保持好奇
                           target: today
                           business_date: '2026-03-25'
+                          target_date: '2026-03-25'
                           has_result: true
                           redraw_pending: false
                         - id: 1202
@@ -1144,8 +1152,8 @@ paths:
                           theme_key: yes_or_no
                           conversation_type: moment
                           conversation_label: 此刻抉择
-                          stage: question_submitted
-                          stage_label: 问题已提交
+                          stage: pending_spread
+                          stage_label: 待选牌阵
                           question: 今晚要不要赴约？
                           spread_id: null
                           tarotist_id: null
@@ -1162,7 +1170,7 @@ paths:
                           updated_at: '2026-03-25T07:50:00Z'
                           deleted_at: null
                           progress: 问题已提交
-                          continue: detect
+                          continue: spread
                           card_name: ''
                           short_text: ''
                           status_label: 待继续
@@ -1197,7 +1205,7 @@ paths:
                           updated_at: '2026-03-25T07:40:00Z'
                           deleted_at: null
                           progress: 问题已提交
-                          continue: ''
+                          continue: spread
                           card_name: ''
                           short_text: ''
                           status_label: 待继续
@@ -2150,30 +2158,6 @@ paths:
                                     type: array
                                     items:
                                       $ref: '#/components/schemas/ResumedTask'
-                  - $ref: '#/components/schemas/ErrorEnvelope'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-  /api/app/v1/iap/entitlements:
-    get:
-      tags: [塔塔币购买, 会员中心, 我的中心]
-      operationId: appIAPEntitlements
-      summary: 钻石余额
-      parameters:
-        - $ref: '#/components/parameters/Authorization'
-      description: 必须登录。没有余额行时两个桶为 0。不返回价格。display_label 为「塔塔币」，balance 为两桶合计。
-      responses:
-        '200':
-          description: data 为 DiamondView，不含 ledger。
-          content:
-            application/json:
-              schema:
-                oneOf:
-                  - allOf:
-                      - $ref: '#/components/schemas/SuccessMeta'
-                      - type: object
-                        properties:
-                          data:
-                            $ref: '#/components/schemas/DiamondView'
                   - $ref: '#/components/schemas/ErrorEnvelope'
         '401':
           $ref: '#/components/responses/Unauthorized'
@@ -3486,7 +3470,7 @@ components:
           type: string
           description: |
             建议下一步动作名，随 skip_detect / draw_mode 变化：
-            detect（手输待检测）、spread（preset/explore 待选阵）、
+            detect（手输检测草稿，尚未 POST /readings 确认）、spread（直接提问确认后，以及 preset/explore，待选阵）、
             shuffle / cut / draw（常规抽牌）、numerology（灵数抽牌）、interpret；完成时为空字符串。
         skip_detect:
           type: boolean
@@ -5108,8 +5092,9 @@ components:
           type: string
           description: |
             选填。探索手输时可传，须为已知探索主题键。
-            映射到问题推荐场景后只在该主题内出建议，不再按原文重猜场景。
+            映射到问题推荐场景后只在该主题内出建议，不再按原文重猜场景。事业题留在事业，不推荐感情句。
             yes_or_no / either_or 无对应六类 scene，不锁定。
+            question 非空时带上本字段会正常检测，不会返回「问题不能为空」。未知键返回「探索主题不存在」。question 为空仍是「问题不能为空」。
     SpreadSelectBody:
       type: object
       additionalProperties: false
@@ -6464,7 +6449,7 @@ components:
       properties:
         code:
           type: string
-          description: 当前用户 public_id，6 位，作邀请码。
+          description: 当前用户 public_id，6 位，作邀请码。与 GET /profile 的 public_id 相同。不是数字账号 id。
         reward_amount:
           type: integer
         reward_unit:
@@ -6480,7 +6465,7 @@ components:
       properties:
         code:
           type: string
-          description: 邀请人 public_id。
+          description: 邀请人 6 位 public_id。纯数字账号 id 无效。
     LegalDocs:
       type: object
       properties:
