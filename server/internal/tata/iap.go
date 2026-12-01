@@ -547,6 +547,7 @@ type iapSKUBody struct {
 	QuotaGrant        *int   `json:"quota_grant"`
 	PeriodCount       *int   `json:"period_count"`
 	Copy              string `json:"copy"`
+	IsRecommended     *bool  `json:"is_recommended"`
 	Enabled           *bool  `json:"enabled"`
 }
 
@@ -566,10 +567,10 @@ func (a *App) adminCreateIAPSKU(w http.ResponseWriter, r *http.Request) error {
 	var id int64
 	err = a.Store.QueryRow(r.Context(), `INSERT INTO iap_skus(
 		code, kind, display_name, app_store_product_id, play_product_id,
-		price_amount_minor, price_currency, quota_grant, period_unit, period_count, copy, enabled)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+		price_amount_minor, price_currency, quota_grant, period_unit, period_count, copy, is_recommended, enabled)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
 		row.code, row.kind, row.name, row.appID, row.playID,
-		row.price, row.currency, row.grant, row.periodUnit, row.periodCount, row.copy, row.enabled).Scan(&id)
+		row.price, row.currency, row.grant, row.periodUnit, row.periodCount, row.copy, row.recommended, row.enabled).Scan(&id)
 	if err != nil {
 		return mapIAPSKUWriteErr(err)
 	}
@@ -614,9 +615,9 @@ func (a *App) adminUpdateIAPSKU(w http.ResponseWriter, r *http.Request) error {
 	tag, err := a.Store.Exec(r.Context(), `UPDATE iap_skus SET
 		display_name=$1, app_store_product_id=$2, play_product_id=$3,
 		price_amount_minor=$4, price_currency=$5, quota_grant=$6,
-		period_count=$7, copy=$8, enabled=$9, updated_at=now()
-		WHERE id=$10`,
-		row.name, row.appID, row.playID, row.price, row.currency, row.grant, row.periodCount, row.copy, row.enabled, id)
+		period_count=$7, copy=$8, is_recommended=$9, enabled=$10, updated_at=now()
+		WHERE id=$11`,
+		row.name, row.appID, row.playID, row.price, row.currency, row.grant, row.periodCount, row.copy, row.recommended, row.enabled, id)
 	if err != nil {
 		return mapIAPSKUWriteErr(err)
 	}
@@ -635,7 +636,7 @@ func (a *App) adminUpdateIAPSKU(w http.ResponseWriter, r *http.Request) error {
 type iapSKUWrite struct {
 	code, kind, name, periodUnit, copy                 string
 	appID, playID, currency, price, grant, periodCount any
-	enabled                                            bool
+	recommended, enabled                               bool
 }
 
 func validateIAPSKUBody(req iapSKUBody, creating bool) (iapSKUWrite, error) {
@@ -651,7 +652,11 @@ func validateIAPSKUBody(req iapSKUBody, creating bool) (iapSKUWrite, error) {
 	if runeLen(copyText) > 2000 {
 		return iapSKUWrite{}, biz("商品文案过长")
 	}
-	out := iapSKUWrite{kind: kind, name: name, copy: copyText, enabled: req.Enabled == nil || *req.Enabled}
+	out := iapSKUWrite{
+		kind: kind, name: name, copy: copyText,
+		recommended: req.IsRecommended != nil && *req.IsRecommended,
+		enabled:     req.Enabled == nil || *req.Enabled,
+	}
 	if creating {
 		code := strings.TrimSpace(req.Code)
 		if !validIAPCode(code) {
@@ -1464,7 +1469,7 @@ func quotaView(ctx context.Context, q rowQuery, uid int64) (map[string]any, erro
 
 func (a *App) listIAPSKUs(ctx context.Context, enabledOnly bool, kind string) ([]map[string]any, error) {
 	query := `SELECT id, code, kind, display_name, app_store_product_id, play_product_id,
-		price_amount_minor, price_currency, quota_grant, period_unit, period_count, copy, note, deck_codes, covers_future, enabled
+		price_amount_minor, price_currency, quota_grant, period_unit, period_count, copy, note, deck_codes, covers_future, is_recommended, enabled
 		FROM iap_skus`
 	where := []string{}
 	args := []any{}
@@ -1502,8 +1507,8 @@ func (a *App) listIAPSKUs(ctx context.Context, enabledOnly bool, kind string) ([
 		var code, kind, name, periodUnit, copyText, note, deckCodes string
 		var appID, playID, currency sql.NullString
 		var price, grant, periodCount sql.NullInt64
-		var coversFuture, enabled bool
-		if err := rows.Scan(&id, &code, &kind, &name, &appID, &playID, &price, &currency, &grant, &periodUnit, &periodCount, &copyText, &note, &deckCodes, &coversFuture, &enabled); err != nil {
+		var coversFuture, recommended, enabled bool
+		if err := rows.Scan(&id, &code, &kind, &name, &appID, &playID, &price, &currency, &grant, &periodUnit, &periodCount, &copyText, &note, &deckCodes, &coversFuture, &recommended, &enabled); err != nil {
 			return nil, err
 		}
 		list = append(list, map[string]any{
@@ -1513,7 +1518,8 @@ func (a *App) listIAPSKUs(ctx context.Context, enabledOnly bool, kind string) ([
 			"quota_grant": nullInt(grant),
 			"period_unit": periodUnit, "period_count": nullInt(periodCount),
 			"copy": copyText, "note": note, "deck_codes": deckCodeList(deckCodes), "covers_future": coversFuture,
-			"enabled": enabled, "unit": "quota", "display_label": T(ctx, displayLabelQuota),
+			"is_recommended": recommended,
+			"enabled":        enabled, "unit": "quota", "display_label": T(ctx, displayLabelQuota),
 			"benefits": skuBenefits(ctx, kind, tarotistCount, followupLimit, followupReady, copyText),
 		})
 	}
@@ -1545,20 +1551,21 @@ func skuBenefits(ctx context.Context, kind string, tarotistCount, followupLimit 
 		followup["count"] = followupLimit
 		followup["copy_status"] = "ready"
 	}
-	perk := map[string]any{"key": "campaign_perk", "title": T(ctx, "专属活动权益"), "count": nil, "included": year, "body": nil, "copy_status": "pending"}
-	if year {
-		if body := strings.TrimSpace(skuCopy); body != "" {
-			perk["body"] = body
-			perk["copy_status"] = "ready"
-		}
-	}
-	return []map[string]any{
+	out := []map[string]any{
 		{"key": "daily_reading", "title": T(ctx, "每日塔罗解读"), "count": 1, "included": true},
 		followup,
 		{"key": "tarotists", "title": T(ctx, "塔罗师"), "count": tarotistCount, "included": true},
 		{"key": "yearly_report", "title": T(ctx, "年度运势解锁"), "count": nil, "included": year},
-		perk,
 	}
+	if year {
+		perk := map[string]any{"key": "campaign_perk", "title": T(ctx, "专属活动权益"), "count": nil, "included": true, "body": nil, "copy_status": "pending"}
+		if body := strings.TrimSpace(skuCopy); body != "" {
+			perk["body"] = body
+			perk["copy_status"] = "ready"
+		}
+		out = append(out, perk)
+	}
+	return out
 }
 
 func iapConfigView(ctx context.Context, q rowQuery, a *App) (map[string]any, error) {

@@ -81,6 +81,7 @@ function emptyForm() {
     app_store_product_id: '',
     play_product_id: '',
     copy: '',
+    is_recommended: false,
     enabled: true,
   };
 }
@@ -111,6 +112,7 @@ function showEdit(row: IAPSku) {
     app_store_product_id: String(row.app_store_product_id ?? ''),
     play_product_id: String(row.play_product_id ?? ''),
     copy: String(row.copy ?? ''),
+    is_recommended: row.is_recommended === true,
     enabled: row.enabled !== false,
   };
   open.value = true;
@@ -136,6 +138,7 @@ function payload() {
     play_product_id: form.value.play_product_id,
     price_currency: form.value.price_currency,
     copy: form.value.copy,
+    is_recommended: form.value.is_recommended,
     enabled: form.value.enabled,
   };
   if (!editing.value) {
@@ -193,6 +196,7 @@ onMounted(load);
         { title: '名称', dataIndex: 'display_name' },
         { title: '价格', dataIndex: 'price_amount_minor' },
         { title: '入账额度', dataIndex: 'quota_grant' },
+        { title: '推荐', dataIndex: 'is_recommended' },
         { title: '说明', dataIndex: 'note', ellipsis: true },
         { title: 'App Store 商品号', dataIndex: 'app_store_product_id' },
         { title: '启用', dataIndex: 'enabled' },
@@ -212,6 +216,9 @@ onMounted(load);
         </template>
         <template v-else-if="column.dataIndex === 'quota_grant'">
           {{ record.quota_grant ?? '—' }}
+        </template>
+        <template v-else-if="column.dataIndex === 'is_recommended'">
+          {{ record.is_recommended ? '是' : '—' }}
         </template>
         <template v-else-if="column.dataIndex === 'note'">
           {{ noteText(record as IAPSku) }}
@@ -260,6 +267,12 @@ onMounted(load);
           :label="form.kind === 'year_subscription' ? '专属活动权益文案' : '展示文案'"
         >
           <Input.TextArea v-model:value="form.copy" :rows="3" placeholder="空表示未定稿" />
+        </Form.Item>
+        <Form.Item
+          v-if="form.kind === 'month_subscription' || form.kind === 'year_subscription'"
+          label="推荐角标"
+        >
+          <Switch v-model:checked="form.is_recommended" />
         </Form.Item>
         <Form.Item label="启用">
           <Switch v-model:checked="form.enabled" />

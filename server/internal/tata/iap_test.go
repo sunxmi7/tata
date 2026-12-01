@@ -32,8 +32,8 @@ func TestIAPSeedPricesAndAppleProductIDs(t *testing.T) {
 		grant       any
 	}
 	want := map[string]spec{
-		"sub_month":      {"month_subscription", "tata.membership.month", 3900, nil},
-		"sub_year":       {"year_subscription", "tata.membership.year", 19800, nil},
+		"sub_month":      {"month_subscription", "tata.membership.month", 3900, float64(100)},
+		"sub_year":       {"year_subscription", "tata.membership.year", 19800, float64(1500)},
 		"pack_quota_20":  {"quota_pack", "tata.quota.20", 2000, float64(50)},
 		"pack_quota_60":  {"quota_pack", "tata.quota.60", 6000, float64(160)},
 		"pack_quota_100": {"quota_pack", "tata.quota.100", 10000, float64(300)},
@@ -67,6 +67,53 @@ func TestIAPSeedPricesAndAppleProductIDs(t *testing.T) {
 	cfg := listOne(t, ts, admin.access, "/api/admin/v1/iap/config")
 	if cfg["restore_hook_enabled"] != true || cfg["restore_required_first_pack"] != false {
 		t.Fatalf("restore switch: %#v", cfg)
+	}
+}
+
+func TestAppMembershipSKUFields(t *testing.T) {
+	store, ts := newMergeServer(t)
+	token, _ := registerUser(t, ts, store, "memsku")
+	skus := list(t, ts, token, "/api/app/v1/iap/skus")
+	var month, year map[string]any
+	for _, row := range skus {
+		switch row["code"] {
+		case "sub_month":
+			month = row
+		case "sub_year":
+			year = row
+		}
+	}
+	if month == nil || year == nil {
+		t.Fatalf("membership skus missing: month=%v year=%v", month != nil, year != nil)
+	}
+	if month["quota_grant"].(float64) != 100 || month["is_recommended"] != false {
+		t.Fatalf("month fields: %#v", month)
+	}
+	if year["quota_grant"].(float64) != 1500 || year["is_recommended"] != true {
+		t.Fatalf("year fields: %#v", year)
+	}
+	const wantCopy = "年卡会员可优先参与限定主题活动与线下沙龙，具体场次与名额以活动页公告为准。"
+	if year["copy"] != wantCopy {
+		t.Fatalf("year copy: %#v", year["copy"])
+	}
+	monthHasPerk, yearPerk := false, map[string]any{}
+	for _, raw := range month["benefits"].([]any) {
+		b := raw.(map[string]any)
+		if b["key"] == "campaign_perk" {
+			monthHasPerk = true
+		}
+	}
+	for _, raw := range year["benefits"].([]any) {
+		b := raw.(map[string]any)
+		if b["key"] == "campaign_perk" {
+			yearPerk = b
+		}
+	}
+	if monthHasPerk {
+		t.Fatalf("month should omit campaign_perk: %#v", month["benefits"])
+	}
+	if yearPerk["included"] != true || yearPerk["copy_status"] != "ready" || yearPerk["body"] != wantCopy {
+		t.Fatalf("year campaign_perk: %#v", yearPerk)
 	}
 }
 

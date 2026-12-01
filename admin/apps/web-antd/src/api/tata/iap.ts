@@ -8,6 +8,7 @@ export interface IAPSku {
   price_amount_minor?: number | null;
   price_currency?: string | null;
   quota_grant?: number | null;
+  is_recommended?: boolean;
   period_count?: number | null;
   app_store_product_id?: string | null;
   play_product_id?: string | null;
