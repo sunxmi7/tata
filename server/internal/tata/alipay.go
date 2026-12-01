@@ -44,9 +44,7 @@ type AlipayConfig struct {
 	PrivateKey                  string // 商户应用私钥 PEM
 	AlipayPublicKey             string // 支付宝公钥 PEM（验签）
 	NotifyURL                   string
-	Gateway                     string // 生产 gateway
-	SandboxGateway              string // 沙箱默认 https://openapi.alipaydev.com/gateway.do
-	UseSandbox                  bool   // true 时用 SandboxGateway
+	Gateway                     string // 实际请求网关；测环境直接改此值为沙箱 URL（不以 useSandbox 切换）
 	SignType                    string
 	SellerID                    string
 	TimeoutExpress              string
@@ -89,12 +87,6 @@ func NewAlipayClient(cfg AlipayConfig) *AlipayClient {
 	}
 	if strings.TrimSpace(cfg.Gateway) == "" {
 		cfg.Gateway = "https://openapi.alipay.com/gateway.do"
-	}
-	if strings.TrimSpace(cfg.SandboxGateway) == "" {
-		cfg.SandboxGateway = "https://openapi.alipaydev.com/gateway.do"
-	}
-	if cfg.UseSandbox {
-		cfg.Gateway = cfg.SandboxGateway
 	}
 	if strings.TrimSpace(cfg.TimeoutExpress) == "" {
 		cfg.TimeoutExpress = "30m"

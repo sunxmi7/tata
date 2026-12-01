@@ -36,9 +36,8 @@
 |------|------|
 | `enabled` / `appId` / `privateKey` / `alipayPublicKey` | 开放平台应用；RSA2（仓库内保持空，勿提交真实值） |
 | `notifyUrl` | 公网可达路径形态；**勿提交** lumi/生产主机名 |
-| `gateway` | 生产默认 `https://openapi.alipay.com/gateway.do` |
-| `sandboxGateway` | 沙箱默认 `https://openapi.alipaydev.com/gateway.do` |
-| `useSandbox` | **沙箱联调改为 `true`**（自动改用 sandboxGateway） |
+| `gateway` | **以 gateway 为准**。生产默认 `https://openapi.alipay.com/gateway.do`；测环境直接改为沙箱网关（如 `https://openapi-sandbox.dl.alipaydev.com/gateway.do`） |
+| `useSandbox` / `sandboxGateway` | **已废弃，代码不再读取**；历史配置可删 |
 | `sellerId` / `timeoutExpress` / `signType` | 可选；`signType` 默认 RSA2 |
 | `cyclePayProductCode` | 默认 `CYCLE_PAY_AUTH`（代扣预留，一期不启用） |
 | `cyclePayPersonalProductCode` | 默认 `CYCLE_PAY_AUTH_P` |
@@ -81,7 +80,7 @@
 
 ### 支付宝
 
-1. 开放平台沙箱应用与买家账号；`alipay.useSandbox=true`（或手动改 `gateway` 为 sandboxGateway）。  
+1. 开放平台沙箱应用与买家账号；直接把 `alipay.gateway` 改为沙箱网关（勿再依赖 `useSandbox`）。  
 2. `POST /iap/alipay/prepay` 得 `order_str` → Android SDK。  
 3. 以 notify 和/或 `POST /iap/alipay/query` 开通权益；伪造签名或改金额不得入账。  
 4. 管理端订单列表按 `channel=alipay` 可见；兑换记录仍在独立入口。

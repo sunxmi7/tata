@@ -65,16 +65,16 @@ apple:
     # products: lumi 已废弃；tata 以 iap_skus.app_store_product_id 为准，不在此写死
 
 # 支付宝 APP 支付（Android）。一期一次性；代扣键对齐 lumi 默认字符串，业务未接。
-# 勿提交真实 appId/密钥/notifyUrl 主机名。沙箱见 sandboxGateway / useSandbox。
+# 勿提交真实 appId/密钥/notifyUrl 主机名。
+# 沙箱：直接改 gateway（以 gateway 为准）。useSandbox / sandboxGateway 已废弃，代码不再读取。
 alipay:
   enabled: false
   appId: ""
   privateKey: ""          # 商户应用私钥 PEM，可用 \n 转义
   alipayPublicKey: ""     # 支付宝公钥 PEM 或纯 base64
   notifyUrl: ""           # 例 https://<your-host>/api/app/v1/payment/alipay/notify（勿提交生产主机名）
+  # 生产默认如下；测环境改为沙箱网关，例如 https://openapi-sandbox.dl.alipaydev.com/gateway.do
   gateway: "https://openapi.alipay.com/gateway.do"
-  sandboxGateway: "https://openapi.alipaydev.com/gateway.do"
-  useSandbox: false       # true 时用 sandboxGateway（沙箱联调）
   signType: "RSA2"
   sellerId: ""
   timeoutExpress: "30m"

@@ -104,8 +104,6 @@ var Main = gcmd.Command{
 			AlipayPublicKey:             g.Cfg().MustGet(ctx, "alipay.alipayPublicKey").String(),
 			NotifyURL:                   g.Cfg().MustGet(ctx, "alipay.notifyUrl").String(),
 			Gateway:                     g.Cfg().MustGet(ctx, "alipay.gateway").String(),
-			SandboxGateway:              g.Cfg().MustGet(ctx, "alipay.sandboxGateway").String(),
-			UseSandbox:                  g.Cfg().MustGet(ctx, "alipay.useSandbox").Bool(),
 			SignType:                    g.Cfg().MustGet(ctx, "alipay.signType").String(),
 			SellerID:                    g.Cfg().MustGet(ctx, "alipay.sellerId").String(),
 			TimeoutExpress:              g.Cfg().MustGet(ctx, "alipay.timeoutExpress").String(),
