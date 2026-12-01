@@ -37,7 +37,7 @@ info:
     语言偏好**不上云**（无 `profile.locale`）。客户端本地保存；App 请求携带 **`Accept-Language`**（推荐 `zh-Hans`、`zh-Hant`、`en`、`ja`、`ko`），亦可传 **`X-Language`**。未带头或无法识别时按 **`zh-Hans`**。服务端用该头查 `server/internal/tata/i18n/*.json`（简体原文为 key），本地化错误 `message`、额度提示、状态/类型标签、牌名、牌组名、预设问题和固定空状态文案。运营 CMS（帮助正文、活动详情、占卜师文案）和 AI 解读原文仍按入库语言返回。`error_code` 不随语言变化。
 
     ## 未配置的价格、验单与占位
-    - 种子 SKU：`sub_month` / `sub_year` 已填会员价；`pack_quota_20/60/100` 为额度补充包（20/60/100 元），`quota_grant` 未配置为 null；`unlock_yearly` 年运解锁；牌组是 `deck_year` / `deck_bundle` / `deck_single` / `deck_addon`。接口不编造会员开通赠送额度或补充包额度。
+    - 种子 SKU：`sub_month` / `sub_year` 已填会员价与开通赠送额度（`quota_grant` 100/1500）、年卡 `is_recommended=true` 与专属活动文案；`pack_quota_20/60/100` 为额度补充包（20/60/100 元，额度 50/160/300）；`unlock_yearly` 年运解锁；牌组是 `deck_year` / `deck_bundle` / `deck_single` / `deck_addon`。未配置字段保持 null，不编造。
     - `POST /api/app/v1/iap/verify` 与 restore：**优先** App Store Server API（`apple.iap.realVerify`）；未配齐密钥时本地映射。发放量为 null 时 `credit_status=amount_unconfigured`，不写入账。
     - `quota_settings.quota_cost` 现为会员每次扣额度的单价，默认为 null。未配置时会员扣费停住：`quota_outcome=quota_cost_unconfigured`，不猜测单次消耗。
     - IAP：订阅发放写入统一 `quota_balance`（累加，不替换）；`quota_pack` 仅会员可买，入账 `quota_balance`；`consumable_pack` 验单失败「塔塔币已下线」。
@@ -3371,7 +3371,10 @@ components:
         quota_grant:
           type: integer
           nullable: true
-          description: 会员开通赠送和额度补充包入账的额度，都进 quota_balance。未配置为 null，不编造。年运和牌组必须为 null。
+          description: 会员开通赠送和额度补充包入账的额度，都进 quota_balance。种子月卡 100、年卡 1500。未配置为 null。年运和牌组必须为 null。
+        is_recommended:
+          type: boolean
+          description: true 展示「推荐」角标；false 或不返回则不展示。种子年卡 true。
         period_unit:
           type: string
           description: 订阅周期单位，如 month、year。消耗型为空。
@@ -3395,7 +3398,7 @@ components:
           description: UI 展示名。
         benefits:
           type: array
-          description: 订阅 SKU 的权益结构。followup.count 取 quota_settings.followup_limit（种子 5）。年卡 campaign_perk.body 取本行 copy。消耗包为空数组。
+          description: 订阅 SKU 的权益结构。followup.count 取 quota_settings.followup_limit（种子 5）。年卡含 campaign_perk（body 取本行 copy，种子已 ready）；月卡不含该权益。消耗包为空数组。
           items:
             $ref: "#/components/schemas/SKUBenefit"
     IAPSKUBody:
@@ -3433,6 +3436,9 @@ components:
         copy:
           type: string
           description: 价位附带运营文案。年卡用于专属活动权益。
+        is_recommended:
+          type: boolean
+          description: 是否展示推荐角标。省略视为 false。
         enabled:
           type: boolean
     IAPConfig:
@@ -6215,15 +6221,18 @@ paths:
       summary: 已启用的 SKU
       description: |
         公开，不需要登录或匿名令牌。
-        只返回 enabled=true。kind 可按类型过滤：month_subscription、year_subscription、reading_pack、consumable_pack、yearly_unlock。
-        种子已填设计价与 App Store 占位商品号；管理员可改。订阅 SKU 带 benefits。
+        只返回 enabled=true。kind 可按类型过滤：month_subscription、year_subscription、quota_pack、yearly_unlock、deck_*。
+        非会员隐藏 `quota_pack`；会员隐藏 `yearly_unlock`；牌组不在此目录（走 `/deck-shop`）。
+        会员字段要点：`is_recommended`（年卡种子 true）、`quota_grant`（月 100 / 年 1500，null 前端不展示且验单不入账）、
+        年卡 `benefits` 含 `campaign_perk`（`body` 取 `copy`，种子 `copy_status=ready`）；月卡不含 `campaign_perk`。
+        种子已填设计价与 App Store 占位商品号；管理员可改。
       parameters:
         - name: kind
           in: query
           required: false
           schema:
             type: string
-            enum: [month_subscription, year_subscription, reading_pack, consumable_pack, yearly_unlock]
+            enum: [month_subscription, year_subscription, quota_pack, yearly_unlock, deck_year, deck_bundle, deck_single, deck_addon]
       responses:
         "200":
           description: data 为 IAPSKU 数组。

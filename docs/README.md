@@ -27,7 +27,7 @@ App 路由现为 **76** 条（含公开 `GET /uploads/{name}`）、完整契约 
 
 首屏 15 条（`featured`，文档《塔塔_预设问题库_V1》02 节）：最近的我最需要关注什么；TA 对这段关系的真实态度；三个月事业新机会；情绪困扰背后隐藏着什么；和 TA 接下来一个月；为了实现这个愿望可以做些什么；最近值得留意的新机会；职业方向是否继续坚持；这段关系还没看清的事；三个月财务变化；如何改善人际关系；主动迈出一步会怎样；尚未被发现的优势；一个月生活新可能；最需要听见什么样的提醒。详细 id/scene 见 `docs/openapi-app.yaml` 该接口说明。
 
-管理端价位在同一张 `iap_skus`：会员月/年卡、额度补充包（`quota_pack`，仅会员可买，种子 `pack_quota_20/60/100`）、年运解锁、牌组（`deck_year` / `deck_bundle` / `deck_single` / `deck_addon`）。种子已填设计价（分）和 App Store 占位商品号。补充包测试额度按设计图写入 50 / 160 / 300。会员开通赠送没有总数，`quota_grant` 仍为 null。App `GET /iap/skus` 对非会员隐藏补充包，也不返回牌组。牌组目录走 `GET /deck-shop`。年运解锁价取已启用且已定价的 `yearly_unlock` SKU。
+管理端价位在同一张 `iap_skus`：会员月/年卡、额度补充包（`quota_pack`，仅会员可买，种子 `pack_quota_20/60/100`）、年运解锁、牌组（`deck_year` / `deck_bundle` / `deck_single` / `deck_addon`）。种子已填设计价（分）和 App Store 占位商品号。补充包测试额度 50 / 160 / 300；会员开通赠送额度种子为月卡 100、年卡 1500（进 `quota_balance`，亦供 App 展示）。年卡种子 `is_recommended=true`，并带专属活动权益文案。App `GET /iap/skus` 对非会员隐藏补充包，也不返回牌组。牌组目录走 `GET /deck-shop`。年运解锁价取已启用且已定价的 `yearly_unlock` SKU。
 
 2026-11-06 对照定稿 UI 补接口（对齐项已确认，见 [design/ui-gap-vs-api-2026-11-06.md](./design/ui-gap-vs-api-2026-11-06.md)）：
 - **月度报告**：`GET /api/app/v1/monthly-reports`、`POST /api/app/v1/monthly-reports/save`。统计来自当月 readings；寄语截取已完成解读，不编造。
@@ -74,7 +74,7 @@ PRD 1.0.4 对照（2026-11-21）：权益差最大，年运 12+4 已对齐。接
 - 免费：全局每日 1 次（普通 ≤3 张 + 今日/明日）；探索 / 年运 / AI / 超过三张需会员。邀请独立次数，最多 5×3，不过日清。
 - 会员：不享受每日免费，统一扣 `quota_balance`。补充包仅会员可买并入额度；会员过期后额度冻结不扣。
 - 新人：设备引导体验与 AI 试用（仅提问，禁止追问）独立，不扣每日/额度。
-- 待确认数字未编造：会员开通赠送、每次扣额度、补充包发放额度、剩余百分比分母。`quota_cost` / `quota_grant` 为 null 时停住。
+- 待确认数字：每次扣额度、剩余百分比分母等未配齐的仍不编造。`quota_cost` 为 null 时会员扣费停住；SKU `quota_grant` 为 null 时验单 `amount_unconfigured`。
 
 ## 导入 Apifox
 

@@ -319,16 +319,16 @@
 
 ---
 
-## 10. 塔塔币购买
+## 10. 额度 / 内购目录
 
-登录。价格以管理端/种子为准，接口不会编造。
+登录。价格与 `quota_grant` 以管理端/种子为准，接口不会编造。
 
-- [ ] `GET /api/app/v1/iap/skus`：有月卡/年卡/次卡/消耗包/年运解锁
-- [ ] `GET /api/app/v1/iap/skus?kind=consumable_pack`：只出消耗包
+- [ ] `GET /api/app/v1/iap/skus`：有月卡/年卡；非会员不见额度补充包；会员不见年运单买；无牌组
+- [ ] `GET /api/app/v1/iap/skus?kind=quota_pack`：会员可见补充包；非会员列表为空
 - [ ] `GET /api/app/v1/iap/entitlements`
-- [ ] `GET /api/app/v1/iap/config`：恢复购买开关
+- [ ] `GET /api/app/v1/iap/config`：恢复购买开关 / channels
 - [ ] `GET /api/app/v1/wallet/ledger`：没流水就是空数组
-- [ ] `GET /api/app/v1/quota`：display_label=塔塔币，quota_cost 未配则为 null
+- [ ] `GET /api/app/v1/quota`：display_label=额度，quota_cost 未配则为 null
 - [ ] `POST /api/app/v1/iap/orders`：返回 `order_uuid` + `product_id`
 - [ ] `POST /api/app/v1/iap/verify`（或 `/iap/apple/purchase`）：带 `order_uuid`；真实验单需沙箱交易号
 - [ ] `POST /api/app/v1/iap/verify`：用未映射商品号，应「商品未映射」
@@ -354,9 +354,11 @@
 
 - [ ] `GET /api/app/v1/iap/entitlements`
 - [ ] `GET /api/app/v1/iap/skus?kind=month_subscription` 与 year_subscription
+- [ ] 月卡：`quota_grant=100`、`is_recommended=false`、benefits **无** `campaign_perk`
+- [ ] 年卡：`quota_grant=1500`、`is_recommended=true`；`campaign_perk.copy_status=ready` 且 `body` 非空
 - [ ] 年卡 SKU 的 benefits 里追问次数应对 quota_settings.followup_limit（种子 5）
 - [ ] 抽牌碰到付费墙时：`POST /api/app/v1/readings/{id}/paywall` `{"action":"resume"}` 或 `"cancel"`
-- [ ] 验单接口与塔塔币相同，订阅到期字段看 expires_at
+- [ ] 验单接口与额度相同，订阅到期字段看 expires_at；会员 `quota_grant` 入账 `quota_balance`
 
 ---
 

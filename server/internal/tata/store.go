@@ -348,6 +348,7 @@ CREATE TABLE IF NOT EXISTS iap_skus (
   deduct_owned BOOLEAN NOT NULL DEFAULT FALSE,
   note TEXT NOT NULL DEFAULT '',
   sort_order INT NOT NULL DEFAULT 0,
+  is_recommended BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT iap_skus_kind_chk CHECK (kind IN (
@@ -794,6 +795,7 @@ ALTER TABLE iap_skus DROP CONSTRAINT IF EXISTS iap_skus_bucket_kind_chk;
 DROP TABLE IF EXISTS daily_slot;
 DROP TABLE IF EXISTS paid_pools;
 ALTER TABLE iap_skus ADD COLUMN IF NOT EXISTS copy TEXT NOT NULL DEFAULT '';
+ALTER TABLE iap_skus ADD COLUMN IF NOT EXISTS is_recommended BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE TABLE IF NOT EXISTS app_config (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL DEFAULT '',
@@ -1249,7 +1251,7 @@ COMMENT ON COLUMN yearly_reports.report_status IS 'pending / generating / ready 
 COMMENT ON TABLE iap_skus IS '付费商品目录。会员、额度补充包、年运单买、牌组共用这一张表，用 kind 区分。到账不在这张表。';
 COMMENT ON COLUMN iap_skus.kind IS 'month_subscription 月卡；year_subscription 年卡；quota_pack 额度补充包；yearly_unlock 年运单买；deck_year/deck_bundle/deck_single/deck_addon 牌组。';
 COMMENT ON COLUMN iap_skus.price_amount_minor IS '价格，单位分。测试数据取设计图：月卡 3900、年卡 19800、补充包 2000/6000/10000、年运 2880、牌组 9800/1200/660/300。';
-COMMENT ON COLUMN iap_skus.quota_grant IS '入账额度，进 quota_balance。补充包测试数据 50/160/300。会员开通赠送图上没有总数，为 null。年运和牌组必须为 null。';
+COMMENT ON COLUMN iap_skus.quota_grant IS '入账额度，进 quota_balance。会员开通赠送种子 100（月）/1500（年）；补充包 50/160/300。年运和牌组必须为 null。';
 COMMENT ON COLUMN iap_skus.deck_codes IS '牌组商品包含的牌组编码 JSON。年度畅享验单写成 *。';
 COMMENT ON COLUMN iap_skus.period_unit IS '月卡 month、年卡 year；其余空。';
 COMMENT ON COLUMN iap_skus.code IS '稳定编码。种子：sub_month/sub_year，pack_quota_20/60/100，unlock_yearly。';
@@ -1317,6 +1319,7 @@ COMMENT ON TABLE app_message_reads IS '站内信已读。对应 POST /messages/{
 COMMENT ON TABLE help_categories IS '帮助中心分类。对应 GET /help/categories。';
 COMMENT ON TABLE help_articles IS '帮助文章。使用与占卜、账号与设置按 Pixso 1034:621 写入。管理端运营文案可改分类名、增删问题和排序。';
 COMMENT ON COLUMN iap_skus.copy IS '价位附带运营文案。年卡用于专属活动权益；空则 benefits.campaign_perk.copy_status=pending。';
+COMMENT ON COLUMN iap_skus.is_recommended IS 'App 推荐角标。true 展示推荐；false/缺省不展示。种子年卡 true。';
 COMMENT ON TABLE app_config IS '无独立表的运营配置。key 如 yearly.2026.theme、card.thumbnail_template（{id}/{name}）、card.thumbnail_default。单牌名/宜/图在 cards 表。缩略图都未配时 App 返回内置 /uploads/card-default.png。对应 GET/PUT /copy/{kind}。';
 COMMENT ON TABLE cards IS '单牌目录。种子 78 张 Rider-Waite（id 0-77，愚者=0）。管理端 GET/POST /cards、PUT /cards/{id}；App 读缩略图/宜/多语言名。抽牌仍按 deck() 0-77。';
 COMMENT ON COLUMN cards.name IS '简体中文牌名，抽牌 JSON 与 i18n msgid 的稳定键。创建后不可改。';
@@ -1631,23 +1634,25 @@ func (s *Store) seedTarotistPublic(ctx context.Context) error {
 // seedIAP fills the three price families from the UI. Existing admin-set prices
 // and App Store IDs are kept (COALESCE). Apple IDs are placeholders until Connect.
 func (s *Store) seedIAP(ctx context.Context) error {
+	const yearCampaignCopy = "年卡会员可优先参与限定主题活动与线下沙龙，具体场次与名额以活动页公告为准。"
 	type sku struct {
-		code, kind, name, period, apple string
-		price                           int64
-		grant, periodCount              any
+		code, kind, name, period, apple, copy string
+		price                                 int64
+		grant, periodCount                    any
+		recommended                           bool
 	}
 	slots := []sku{
-		{"sub_month", "month_subscription", "月卡", "month", "tata.membership.month", 3900, nil, 1},
-		{"sub_year", "year_subscription", "年卡", "year", "tata.membership.year", 19800, nil, 1},
-		{"pack_quota_20", "quota_pack", "额度补充包 20元", "", "tata.quota.20", 2000, 50, nil},
-		{"pack_quota_60", "quota_pack", "额度补充包 60元", "", "tata.quota.60", 6000, 160, nil},
-		{"pack_quota_100", "quota_pack", "额度补充包 100元", "", "tata.quota.100", 10000, 300, nil},
-		{"unlock_yearly", "yearly_unlock", "年运解锁", "", "tata.unlock.yearly", 2880, nil, nil},
+		{"sub_month", "month_subscription", "月卡", "month", "tata.membership.month", "", 3900, 100, 1, false},
+		{"sub_year", "year_subscription", "年卡", "year", "tata.membership.year", yearCampaignCopy, 19800, 1500, 1, true},
+		{"pack_quota_20", "quota_pack", "额度补充包 20元", "", "tata.quota.20", "", 2000, 50, nil, false},
+		{"pack_quota_60", "quota_pack", "额度补充包 60元", "", "tata.quota.60", "", 6000, 160, nil, false},
+		{"pack_quota_100", "quota_pack", "额度补充包 100元", "", "tata.quota.100", "", 10000, 300, nil, false},
+		{"unlock_yearly", "yearly_unlock", "年运解锁", "", "tata.unlock.yearly", "", 2880, nil, nil, false},
 	}
 	const upsert = `INSERT INTO iap_skus(
 		code, kind, display_name, period_unit, period_count,
-		price_amount_minor, price_currency, quota_grant, app_store_product_id)
-		VALUES ($1,$2,$3,$4,$5,$6,'CNY',$7,$8)
+		price_amount_minor, price_currency, quota_grant, app_store_product_id, copy, is_recommended)
+		VALUES ($1,$2,$3,$4,$5,$6,'CNY',$7,$8,$9,$10)
 		ON CONFLICT (code) DO UPDATE SET
 			kind=EXCLUDED.kind,
 			display_name=EXCLUDED.display_name,
@@ -1657,10 +1662,12 @@ func (s *Store) seedIAP(ctx context.Context) error {
 			price_currency=COALESCE(iap_skus.price_currency, EXCLUDED.price_currency),
 			quota_grant=COALESCE(iap_skus.quota_grant, EXCLUDED.quota_grant),
 			app_store_product_id=COALESCE(NULLIF(iap_skus.app_store_product_id,''), EXCLUDED.app_store_product_id),
+			copy=CASE WHEN iap_skus.copy='' THEN EXCLUDED.copy ELSE iap_skus.copy END,
+			is_recommended=EXCLUDED.is_recommended,
 			updated_at=now()`
 	for _, slot := range slots {
 		if _, err := s.Exec(ctx, upsert, slot.code, slot.kind, slot.name, slot.period,
-			slot.periodCount, slot.price, slot.grant, slot.apple); err != nil {
+			slot.periodCount, slot.price, slot.grant, slot.apple, slot.copy, slot.recommended); err != nil {
 			return err
 		}
 	}
