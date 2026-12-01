@@ -246,6 +246,113 @@ func TestYearlyStandalonePurchaseCompletes(t *testing.T) {
 	}
 }
 
+func TestYearlyUsageStatusHelpers(t *testing.T) {
+	if got := yearlyUsageStatus(false, "ready"); got != "locked" {
+		t.Fatalf("locked: %s", got)
+	}
+	if got := yearlyUsageStatus(true, "pending"); got != "pending" {
+		t.Fatalf("pending: %s", got)
+	}
+	if got := yearlyUsageStatus(true, "generating"); got != "generating" {
+		t.Fatalf("generating: %s", got)
+	}
+	if got := yearlyUsageStatus(true, "ready"); got != "ready" {
+		t.Fatalf("ready: %s", got)
+	}
+	if got := yearlyUsageStatus(true, "failed"); got != "failed" {
+		t.Fatalf("failed: %s", got)
+	}
+	if got := yearlyUsageStatus(true, ""); got != "pending" {
+		t.Fatalf("empty report status: %s", got)
+	}
+}
+
+func TestYearlyMemberGETPersistsAcceptanceAndExposesFields(t *testing.T) {
+	store, ts := newMergeServer(t)
+	token, uid := registerUser(t, ts, store, "yearaccept")
+	locked := listOne(t, ts, token, "/api/app/v1/yearly-reports/2026")
+	if locked["usage_status"] != "locked" || locked["unlocked_at"] != nil {
+		t.Fatalf("locked usage: %#v", locked)
+	}
+	var n int
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM yearly_reports WHERE user_id=$1 AND year=2026`, uid).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("no row before member: n=%d err=%v", n, err)
+	}
+
+	if _, err := store.Exec(t.Context(), `INSERT INTO subscriptions(user_id, sku_kind, status, starts_at, expires_at)
+		VALUES ($1,'year','active',now(), now() + interval '365 days')`, uid); err != nil {
+		t.Fatal(err)
+	}
+	first := listOne(t, ts, token, "/api/app/v1/yearly-reports/2026")
+	if first["unlocked"] != true || first["usage_status"] != "pending" {
+		t.Fatalf("member first GET: %#v", first)
+	}
+	at1, _ := first["unlocked_at"].(string)
+	if at1 == "" {
+		t.Fatalf("unlocked_at missing: %#v", first)
+	}
+	var unlocked bool
+	var unlockedAt string
+	if err := store.QueryRow(t.Context(), `SELECT unlocked, unlocked_at::text FROM yearly_reports WHERE user_id=$1 AND year=2026`, uid).
+		Scan(&unlocked, &unlockedAt); err != nil || !unlocked || unlockedAt == "" {
+		t.Fatalf("row after member GET: unlocked=%v at=%q err=%v", unlocked, unlockedAt, err)
+	}
+
+	second := listOne(t, ts, token, "/api/app/v1/yearly-reports/2026")
+	at2, _ := second["unlocked_at"].(string)
+	if at2 != at1 {
+		t.Fatalf("unlocked_at overwritten: %q -> %q", at1, at2)
+	}
+}
+
+func TestYearlyOncePerYearAndDeleteReadingKeepsQualification(t *testing.T) {
+	store, ts := newMergeServer(t)
+	token, uid := registerUser(t, ts, store, "yearonce")
+	fixed := "2026-01-15T08:00:00Z"
+	if _, err := store.Exec(t.Context(), `INSERT INTO yearly_reports(
+		user_id, year, unlocked, unlock_source, unlocked_at, profile_at,
+		rhythm_cards, domain_cards, report_status, report, generated_at)
+		VALUES ($1, 2026, TRUE, 'purchase', $2::timestamptz, $2::timestamptz,
+			'[{"card_id":0}]', '[{"card_id":1}]', 'ready', '已生成全文', $2::timestamptz)`, uid, fixed); err != nil {
+		t.Fatal(err)
+	}
+	view := listOne(t, ts, token, "/api/app/v1/yearly-reports/2026")
+	if view["usage_status"] != "ready" || view["report"] != "已生成全文" {
+		t.Fatalf("ready view: %#v", view)
+	}
+	// Re-generate must reuse the same yearly row (once per natural year).
+	again := create(t, ts, token, "/api/app/v1/yearly-reports/2026/generate", map[string]any{})
+	if again["report"] != "已生成全文" || again["usage_status"] != "ready" {
+		t.Fatalf("regenerate reused: %#v", again)
+	}
+	var at string
+	if err := store.QueryRow(t.Context(), `SELECT unlocked_at::text FROM yearly_reports WHERE user_id=$1 AND year=2026`, uid).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(at, "2026-01-15") {
+		t.Fatalf("acceptance time changed: %q", at)
+	}
+
+	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "随便问问", "type": "normal"})
+	id := asID(reading["id"])
+	must(t, ts, token, http.MethodDelete, fmt.Sprintf("/api/app/v1/readings/%d", id), nil)
+	var stillUnlocked bool
+	var rows int
+	if err := store.QueryRow(t.Context(), `SELECT unlocked FROM yearly_reports WHERE user_id=$1 AND year=2026`, uid).Scan(&stillUnlocked); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM yearly_reports WHERE user_id=$1 AND year=2026`, uid).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if !stillUnlocked || rows != 1 {
+		t.Fatalf("delete reading restored/cleared yearly: unlocked=%v rows=%d", stillUnlocked, rows)
+	}
+	after := listOne(t, ts, token, "/api/app/v1/yearly-reports/2026")
+	if after["unlocked"] != true || after["usage_status"] != "ready" {
+		t.Fatalf("after delete reading: %#v", after)
+	}
+}
+
 func putOne(t *testing.T, ts *httptest.Server, token, path string, body any) map[string]any {
 	t.Helper()
 	msg, raw := call(t, ts, token, http.MethodPut, path, body)

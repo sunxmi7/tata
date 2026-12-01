@@ -133,6 +133,8 @@ func demoYearlyReport(r *http.Request, year int, mode string) map[string]any {
 		base["unlock_source"] = ""
 		base["standalone_purchase"] = true
 		base["step"] = "locked"
+		base["usage_status"] = "locked"
+		base["unlocked_at"] = nil
 		base["profile"] = map[string]any{
 			"birth_date": nil, "birth_time": nil, "birth_place": nil, "gender": nil, "completed": false,
 		}
@@ -153,10 +155,13 @@ func demoYearlyReport(r *http.Request, year int, mode string) map[string]any {
 		return base
 	}
 	report := "按已固定的十二宫与四季牌面解读如下。\n\n### 十二宫总览\n自我宫的愚者正位，提示这一年适合带着好奇开启新阶段。财富宫魔术师正位，强调资源需要主动组合。沟通宫女皇逆位，提醒表达与滋养可能失衡。家庭宫皇帝正位，适合整理生活根基。创造宫恋人正位，创作与选择都会更有温度。日常宫力量逆位，提示节奏容易被硬撑透支。伴侣宫隐者逆位，关系里可能回避深入沟通。深层宫死神正位，支持必要的告别与换挡。远行宫星星正位，视野与希望感会回来。事业宫战车正位，方向明确就适合推进。社群宫太阳正位，合作与曝光会带来正反馈。潜意识宫月亮逆位，适合把模糊不安摊开看清。\n\n### 四季节奏\n春·审判正位：适合复盘后重新出发。夏·命运之轮正位：机会窗口打开。秋·节制逆位：需要主动刹车。冬·世界正位：适合收束成果。\n\n### 总评与行动建议\n2026 更像「选择—验证—收束」的一年。关系与事业都不要只停在感觉层，把期待和下一周能做的一步写下来。"
+	acceptedAt := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339Nano)
 	base["unlocked"] = true
 	base["unlock_source"] = "year_subscription"
 	base["standalone_purchase"] = false
 	base["step"] = "ready"
+	base["usage_status"] = "ready"
+	base["unlocked_at"] = acceptedAt
 	base["profile"] = map[string]any{
 		"birth_date": "1996-08-18", "birth_time": "08:30", "birth_place": "上海",
 		"gender": "不愿透露", "completed": true,

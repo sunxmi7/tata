@@ -124,6 +124,7 @@ func (a *App) adminListYearlyQualifications(w http.ResponseWriter, r *http.Reque
 		list = append(list, map[string]any{
 			"user_id": uid, "year": year, "unlocked": unlocked, "unlock_source": source,
 			"unlocked_at": nullTime(unlockedAt), "report_status": status, "generated_at": nullTime(generated),
+			"usage_status": yearlyUsageStatus(unlocked, status),
 		})
 	}
 	if err := rows.Err(); err != nil {

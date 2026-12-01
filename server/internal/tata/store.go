@@ -1239,8 +1239,10 @@ COMMENT ON COLUMN readings.cards IS 'JSON 牌面。灵数抽牌 numbers 映射 R
 COMMENT ON TABLE reading_messages IS '解读追问对话。对应 GET /readings/{id} 的 messages、followups。';
 
 COMMENT ON TABLE monthly_report_saves IS '月度报告「已保存」标记。对应 POST /monthly-reports/save。统计仍现查 readings。';
-COMMENT ON TABLE yearly_reports IS '年度运势。解锁后按 Pixso 1034:13493 四步：资料 → 十二宫 12 张 → 四季 4 张 → 生成报告。';
-COMMENT ON COLUMN yearly_reports.unlock_source IS 'year_subscription 年卡免费，purchase 单独买。';
+COMMENT ON TABLE yearly_reports IS '年度运势独立使用记录。PK (user_id,year) 每自然年每账号一行；删 readings 不删本行、不恢复资格。解锁后四步：资料 → 十二宫 12 → 四季 4 → 生成。App 另下发 usage_status（locked 或与 report_status 对齐）。';
+COMMENT ON COLUMN yearly_reports.unlock_source IS 'year_subscription 年卡；membership 其它有效会员；purchase 单独买/兑换。';
+COMMENT ON COLUMN yearly_reports.unlocked_at IS '正式受理时间。首次解锁/购入/会员视同解锁写入，之后 COALESCE 不覆盖。';
+COMMENT ON COLUMN yearly_reports.unlocked IS '是否已占用当年资格。有效会员 GET 时也会落行并置 true。';
 COMMENT ON COLUMN yearly_reports.birth_time IS '出生时间 HH:MM。与 birth_place 一并写入 app_users。';
 COMMENT ON COLUMN yearly_reports.birth_place IS '出生地点，最多 80 字。';
 COMMENT ON COLUMN yearly_reports.rhythm_cards IS '十二宫 12 张 JSON（自我到潜意识）。空表示未抽。接口字段 rhythm_cards / house_cards。';

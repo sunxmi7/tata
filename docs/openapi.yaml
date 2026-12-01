@@ -2382,10 +2382,21 @@ components:
           description: 年份，例如 2026。
         unlocked:
           type: boolean
-          description: 是否已解锁年运。年卡用户为 true。
+          description: 是否已解锁年运（占用当年资格）。有效会员 GET 时会落 yearly_reports 行。
         unlock_source:
           type: string
-          description: 解锁来源，例如 year_membership 或 yearly_unlock 购买。未解锁为空。
+          description: 解锁来源 year_subscription / membership / purchase。未解锁为空。
+        unlocked_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 正式受理时间。首次解锁/购入/会员视同解锁写入，之后不覆盖。未受理为 null。
+        usage_status:
+          type: string
+          enum: [locked, pending, generating, ready, failed]
+          description: |
+            统一使用状态。locked=未解锁；已解锁时与 report_status 对齐（pending/generating/ready/failed）。
+            与 unlocked、report_status 同源，便于客户端单字段展示。
         year_member_unlocks:
           type: boolean
           description: 年卡是否自动解锁年运。

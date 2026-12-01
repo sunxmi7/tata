@@ -369,13 +369,22 @@ func (a *App) buildYearlyReport(ctx context.Context, uid int64, year int, r *htt
 		return nil, err
 	}
 	if member {
-		unlocked = true
-		if source == "" {
+		src := source
+		if src == "" {
 			if yearSub {
-				source = "year_subscription"
+				src = "year_subscription"
 			} else {
-				source = "membership"
+				src = "membership"
 			}
+		}
+		// Active membership counts as accepted: persist the yearly row + unlocked_at (first write wins).
+		if err := a.ensureYearlyRow(ctx, uid, year, src); err != nil {
+			return nil, err
+		}
+		unlocked = true
+		source = src
+		if err := a.Store.QueryRow(ctx, `SELECT unlock_source FROM yearly_reports WHERE user_id=$1 AND year=$2`, uid, year).Scan(&source); err != nil {
+			return nil, err
 		}
 	}
 	priceMinor, priceCurrency, err := a.yearlyUnlockPrice(ctx)
