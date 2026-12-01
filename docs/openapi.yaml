@@ -6221,15 +6221,18 @@ paths:
       summary: 已启用的 SKU
       description: |
         公开，不需要登录或匿名令牌。
-        只返回 enabled=true。kind 可按类型过滤：month_subscription、year_subscription、reading_pack、consumable_pack、yearly_unlock。
-        种子已填设计价与 App Store 占位商品号；管理员可改。订阅 SKU 带 benefits。
+        只返回 enabled=true。kind 可按类型过滤：month_subscription、year_subscription、quota_pack、yearly_unlock、deck_*。
+        非会员隐藏 `quota_pack`；会员隐藏 `yearly_unlock`；牌组不在此目录（走 `/deck-shop`）。
+        会员字段要点：`is_recommended`（年卡种子 true）、`quota_grant`（月 100 / 年 1500，null 前端不展示且验单不入账）、
+        年卡 `benefits` 含 `campaign_perk`（`body` 取 `copy`，种子 `copy_status=ready`）；月卡不含 `campaign_perk`。
+        种子已填设计价与 App Store 占位商品号；管理员可改。
       parameters:
         - name: kind
           in: query
           required: false
           schema:
             type: string
-            enum: [month_subscription, year_subscription, reading_pack, consumable_pack, yearly_unlock]
+            enum: [month_subscription, year_subscription, quota_pack, yearly_unlock, deck_year, deck_bundle, deck_single, deck_addon]
       responses:
         "200":
           description: data 为 IAPSKU 数组。
