@@ -204,13 +204,21 @@ func TestAlipayNotifyRejectsBadAmount(t *testing.T) {
 	}
 }
 
-func TestAlipayUseSandboxPicksSandboxGateway(t *testing.T) {
+func TestAlipayGatewayIsAuthoritative(t *testing.T) {
+	sandbox := "https://openapi-sandbox.dl.alipaydev.com/gateway.do"
 	client := NewAlipayClient(AlipayConfig{
 		Enabled: true, AppID: "x", PrivateKey: "y", AlipayPublicKey: "z",
-		NotifyURL: "https://example.com/n", UseSandbox: true,
+		NotifyURL: "https://example.com/n", Gateway: sandbox,
 	})
-	if client.cfg.Gateway != "https://openapi.alipaydev.com/gateway.do" {
-		t.Fatalf("gateway=%s", client.cfg.Gateway)
+	if client.cfg.Gateway != sandbox {
+		t.Fatalf("gateway=%s want %s", client.cfg.Gateway, sandbox)
+	}
+	prod := NewAlipayClient(AlipayConfig{
+		Enabled: true, AppID: "x", PrivateKey: "y", AlipayPublicKey: "z",
+		NotifyURL: "https://example.com/n",
+	})
+	if prod.cfg.Gateway != "https://openapi.alipay.com/gateway.do" {
+		t.Fatalf("empty gateway default=%s", prod.cfg.Gateway)
 	}
 }
 
