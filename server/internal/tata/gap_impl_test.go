@@ -44,6 +44,23 @@ func TestMonthlyReportEmptySaveAndStats(t *testing.T) {
 	if len(topics) == 0 {
 		t.Fatalf("topics empty: %#v", view["focus_topics"])
 	}
+	foundRelation := false
+	for _, raw := range topics {
+		row, _ := raw.(map[string]any)
+		title, _ := row["title"].(string)
+		if title == "关系" {
+			foundRelation = true
+			if n := len([]rune(title)); n != 2 {
+				t.Fatalf("relationship focus title must be 2 runes: %q", title)
+			}
+		}
+		if title == "关系走向" || title == "感情与关系" {
+			t.Fatalf("relationship focus must be 关系, got %q", title)
+		}
+	}
+	if !foundRelation {
+		t.Fatalf("expected focus_topics title=关系: %#v", topics)
+	}
 	saved := create(t, ts, token, "/api/app/v1/monthly-reports/save", map[string]any{"month": month})
 	if saved["saved"] != true {
 		t.Fatalf("save: %#v", saved)

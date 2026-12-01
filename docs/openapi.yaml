@@ -2324,7 +2324,10 @@ components:
             properties:
               title:
                 type: string
-                description: 主题名。
+                description: |
+                  关注主题展示名。关系类（theme_key=relationship）固定两个字「关系」；
+                  其余主题用探索 theme_title（如沟通建议、职业方向），当前无其它两字强制约束。
+                example: 关系
               count:
                 type: integer
                 description: 该主题出现次数。

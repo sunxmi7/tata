@@ -289,34 +289,40 @@ func (a *App) buildMonthlyReport(ctx context.Context, uid int64, loc *time.Locat
 }
 
 func (a *App) topicHitsFromQuestions(ctx context.Context, questions []string) ([]map[string]any, error) {
-	rows, err := a.Store.Query(ctx, `SELECT theme_title FROM spreads WHERE enabled=true AND theme_key<>'' GROUP BY theme_key, theme_title ORDER BY min(sort_order), theme_key`)
+	rows, err := a.Store.Query(ctx, `SELECT theme_key, theme_title FROM spreads
+		WHERE enabled=true AND theme_key<>''
+		GROUP BY theme_key, theme_title
+		ORDER BY min(sort_order), theme_key`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var titles []string
+	type topic struct {
+		key, matchTitle, display string
+	}
+	var topics []topic
 	for rows.Next() {
-		var title string
-		if err := rows.Scan(&title); err != nil {
+		var key, title string
+		if err := rows.Scan(&key, &title); err != nil {
 			return nil, err
 		}
-		titles = append(titles, title)
+		topics = append(topics, topic{key: key, matchTitle: title, display: focusTopicDisplayTitle(key, title)})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	counts := make([]int, len(titles))
+	counts := make([]int, len(topics))
 	total := 0
 	for _, q := range questions {
-		for i, title := range titles {
-			if title != "" && strings.Contains(q, title) {
+		for i, t := range topics {
+			if t.matchTitle != "" && strings.Contains(q, t.matchTitle) {
 				counts[i]++
 				total++
 			}
 		}
 	}
 	out := []map[string]any{}
-	for i, title := range titles {
+	for i, t := range topics {
 		if counts[i] == 0 {
 			continue
 		}
@@ -324,9 +330,20 @@ func (a *App) topicHitsFromQuestions(ctx context.Context, questions []string) ([
 		if total > 0 {
 			ratio = float64(counts[i]) / float64(total)
 		}
-		out = append(out, map[string]any{"title": title, "count": counts[i], "ratio": ratio})
+		out = append(out, map[string]any{"title": t.display, "count": counts[i], "ratio": ratio})
 	}
 	return out, nil
+}
+
+// focusTopicDisplayTitle 月报关注主题展示名。关系类产品要求两个字「关系」；
+// 其余主题暂无探索 theme_title（无单独字数文档约束）。
+func focusTopicDisplayTitle(themeKey, themeTitle string) string {
+	switch strings.TrimSpace(themeKey) {
+	case "relationship":
+		return "关系"
+	default:
+		return themeTitle
+	}
 }
 
 func (a *App) monthlyMonthList(ctx context.Context, uid int64, loc *time.Location, now time.Time) ([]map[string]any, error) {

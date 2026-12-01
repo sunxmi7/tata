@@ -2799,7 +2799,7 @@ paths:
       summary: 月度报告
       description: |
         必须登录。month 缺省为用户时区当前月。未来月份拒绝。
-        统计来自该月 readings：探索次数、陪伴天数、关注主题（问题命中探索主题标题）。
+        统计来自该月 readings：探索次数、陪伴天数、关注主题（问题命中探索 theme_title；关系类展示为两个字「关系」）。
         寄语截取当月已完成解读，无则 quote_status=pending，不编造。无记录时 status=empty。
         演示：`?demo=1`/`ready` 返回有数据短样例，`?demo=empty` 返回空月；或临时配置 `reports.demo=true`（默认 false；开启后不再读真实 readings，正式环境禁止长期开启）。
       parameters:
@@ -4496,7 +4496,10 @@ components:
             properties:
               title:
                 type: string
-                description: 主题名。
+                description: |
+                  关注主题展示名。关系类（theme_key=relationship）固定两个字「关系」；
+                  其余主题用探索 theme_title（如沟通建议、职业方向），当前无其它两字强制约束。
+                example: 关系
               count:
                 type: integer
                 description: 该主题出现次数。
