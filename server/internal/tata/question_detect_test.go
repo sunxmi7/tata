@@ -108,8 +108,9 @@ func TestQuestionSuggestionsVaryByInput(t *testing.T) {
 		t.Fatalf("specific detect: %#v", specificMsgs[0])
 	}
 
-	love := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{"question": "我和他接下来会怎样？"})
+	love := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{"question": "我和他最近怎么样？"})
 	career := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{"question": "我最近的工作怎么样？"})
+	careerYesNo := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{"question": "最近的事业会顺利吗"})
 	loveRec := recommendTexts(t, love)
 	careerRec := recommendTexts(t, career)
 	if len(loveRec) == 0 || len(careerRec) == 0 {
@@ -118,17 +119,36 @@ func TestQuestionSuggestionsVaryByInput(t *testing.T) {
 	if sameStringSlice(loveRec, careerRec) {
 		t.Fatalf("recommendations identical across topics: %v", loveRec)
 	}
+	for _, text := range careerRec {
+		if strings.Contains(text, "感情") || strings.Contains(text, "关系") || strings.Contains(text, "TA") {
+			t.Fatalf("career recommendations crossed into relationship: %v", careerRec)
+		}
+	}
+	for _, text := range loveRec {
+		if strings.Contains(text, "工作") || strings.Contains(text, "事业") || strings.Contains(text, "职业") {
+			t.Fatalf("love recommendations crossed into career: %v", loveRec)
+		}
+	}
+	// Yes/no career asks stay specific (no recommend chips); theme still resolves to career.
+	if careerYesNoKind := detectQuestion("最近的事业会顺利吗"); careerYesNoKind.Kind != questionSpecific || len(careerYesNoKind.Scenes) == 0 || careerYesNoKind.Scenes[0] != "career" {
+		t.Fatalf("career yes/no detect: %+v", careerYesNoKind)
+	}
+	if len(recommendTexts(t, careerYesNo)) != 0 {
+		t.Fatalf("specific career yes/no should not recommend: %#v", careerYesNo)
+	}
 
 	timed := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{"question": "我想问11月份的运势"})
 	timedRec := recommendTexts(t, timed)
-	if len(timedRec) != 3 {
+	if len(timedRec) == 0 {
 		t.Fatalf("timed recommendations: %v", timedRec)
 	}
 	keptTime := false
 	for _, text := range timedRec {
 		if strings.Contains(text, "11月") {
 			keptTime = true
-			break
+		}
+		if strings.Contains(text, "感情") || strings.Contains(text, "关系") || strings.Contains(text, "TA") {
+			t.Fatalf("generic fortune timed ask should not pad relationship: %v", timedRec)
 		}
 	}
 	if !keptTime {

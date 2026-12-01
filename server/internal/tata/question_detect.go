@@ -32,9 +32,10 @@ var sceneKeywords = []struct {
 	scene string
 	words []string
 }{
-	{"relationship", []string{"感情", "恋爱", "分手", "复合", "相亲", "暗恋", "喜欢的人", "男友", "女友", "男朋友", "女朋友", "对象", "伴侣", "结婚", "婚姻", "桃花", "前任"}},
-	{"career", []string{"工作", "事业", "职场", "升职", "加薪", "跳槽", "面试", "老板", "同事", "创业", "项目", "业绩", "裁员", "求职"}},
+	// career / study before life so「事业运势」「考试运势」先落到明确主题，而不是只剩 life。
+	{"career", []string{"工作", "事业", "职场", "升职", "加薪", "跳槽", "面试", "老板", "同事", "创业", "项目", "业绩", "裁员", "求职", "职业", "上班"}},
 	{"study", []string{"学业", "考试", "学习", "功课", "作业", "考研", "高考", "留学", "成绩", "论文", "学校", "老师"}},
+	{"relationship", []string{"感情", "恋爱", "分手", "复合", "相亲", "暗恋", "喜欢的人", "男友", "女友", "男朋友", "女朋友", "对象", "伴侣", "结婚", "婚姻", "桃花", "前任", "这段关系", "恋爱关系", "和他", "跟他", "对他", "和她", "跟她", "对她", "和TA", "跟TA", "对TA", "TA对"}},
 	{"growth", []string{"自我", "成长", "心态", "情绪", "焦虑", "迷茫", "动力", "习惯", "疗愈", "自信"}},
 	{"social", []string{"人际", "朋友", "社交", "同事关系", "家人", "父母", "亲戚", "闺蜜", "兄弟"}},
 	{"life", []string{"生活", "运势", "财运", "财富", "金钱", "理财", "买房", "搬家", "健康", "出行", "选择", "日常"}},
@@ -217,10 +218,18 @@ func refineBroadSuggestions(det questionDetectResult, presets []presetRow) []pre
 		out = append(out, presetRow{body: body, category: category, scene: scene})
 	}
 
+	// Stick to detected scenes. Only fall back to a mixed default when the input
+	// has no theme keywords at all — never pad a career ask with relationship lines.
+	knownScenes := len(det.Scenes) > 0
 	scenes := det.Scenes
-	if len(scenes) == 0 {
+	if !knownScenes {
 		scenes = []string{"relationship", "career", "life"}
 	}
+	sceneSet := map[string]bool{}
+	for _, s := range scenes {
+		sceneSet[s] = true
+	}
+
 	if det.TimeScope != "" {
 		templates := map[string]string{
 			"relationship": det.TimeScope + "的感情运势怎么样？",
@@ -235,32 +244,14 @@ func refineBroadSuggestions(det questionDetectResult, presets []presetRow) []pre
 				add(t, sceneTitle(scene), scene)
 			}
 		}
-		for _, scene := range []string{"relationship", "career", "life", "growth", "study", "social"} {
-			if len(out) >= want {
-				break
-			}
-			if t, ok := templates[scene]; ok {
-				add(t, sceneTitle(scene), scene)
-			}
-		}
 	}
 
-	sceneSet := map[string]bool{}
-	for _, s := range scenes {
-		sceneSet[s] = true
-	}
 	for _, p := range presets {
 		if len(out) >= want {
 			break
 		}
-		if len(sceneSet) > 0 && !sceneSet[p.scene] {
+		if !sceneSet[p.scene] {
 			continue
-		}
-		add(p.body, p.category, p.scene)
-	}
-	for _, p := range presets {
-		if len(out) >= want {
-			break
 		}
 		add(p.body, p.category, p.scene)
 	}
