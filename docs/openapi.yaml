@@ -2817,6 +2817,12 @@ components:
       properties:
         question:
           type: string
+        theme_key:
+          type: string
+          description: |
+            选填。探索手输时可传，须为已知探索主题键。
+            映射到问题推荐场景后只在该主题内出建议，不再按原文重猜场景。
+            yes_or_no / either_or 无对应六类 scene，不锁定。
     SpreadSelectBody:
       type: object
       additionalProperties: false

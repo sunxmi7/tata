@@ -797,13 +797,20 @@ func (a *App) personaPrompt(ctx context.Context, tarotistID *int64, uid int64) s
 
 func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
-		Question string `json:"question"`
+		Question  string `json:"question"`
+		ThemeKey  string `json:"theme_key"`
 	}
 	if err := decode(r, &req); err != nil || strings.TrimSpace(req.Question) == "" {
 		return biz("问题不能为空")
 	}
 	question := strings.TrimSpace(req.Question)
-	det := detectQuestion(question)
+	themeKey := strings.TrimSpace(req.ThemeKey)
+	if themeKey != "" {
+		if err := validateExploreThemeKey(themeKey); err != nil {
+			return err
+		}
+	}
+	det := applyExploreThemeLock(detectQuestion(question), themeKey)
 	reasonTitle := "为什么建议修改？"
 	switch det.Kind {
 	case questionSpecific:
@@ -811,10 +818,18 @@ func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) err
 	case questionInvalid:
 		reasonTitle = "为什么看不出问题？"
 	}
+	detectText := det.DetectText
+	// Local lexicon first. When the scene is unclear, try AI detect/rewrite; fall back on failure.
+	useAI := det.Kind == questionBroad && sceneUncertain(det)
+	if useAI {
+		if text, ok := a.aiDetectReason(r.Context(), question); ok {
+			detectText = text
+		}
+	}
 	messages := []map[string]any{{
 		"kind": "interpretation", "from": "server", "style": "detect",
 		"title": "塔塔 · 问题检测", "status": "已完成", "reason_title": reasonTitle,
-		"text": det.DetectText, "detection_status": string(det.Kind),
+		"text": detectText, "detection_status": string(det.Kind),
 	}}
 	readingID, _ := a.ensureDetectReading(r, question)
 	wrap := func(extra map[string]any) map[string]any {
@@ -831,31 +846,39 @@ func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) err
 		writeOK(w, wrap(nil))
 		return nil
 	}
-	rows, err := a.Store.Query(r.Context(), `SELECT body, category, scene FROM preset_questions WHERE enabled=true
-		ORDER BY CASE pool WHEN 'featured' THEN 0 ELSE 1 END, sort_order, question_id`)
-	if err != nil {
-		return err
+	var picked []presetRow
+	if useAI {
+		if aiPicked, ok := a.aiRewriteSuggestions(r.Context(), question); ok {
+			picked = aiPicked
+		}
 	}
-	defer rows.Close()
-	presets := []presetRow{}
-	for rows.Next() {
-		var item presetRow
-		if err := rows.Scan(&item.body, &item.category, &item.scene); err != nil {
+	if len(picked) == 0 {
+		rows, err := a.Store.Query(r.Context(), `SELECT body, category, scene FROM preset_questions WHERE enabled=true
+			ORDER BY CASE pool WHEN 'featured' THEN 0 ELSE 1 END, sort_order, question_id`)
+		if err != nil {
 			return err
 		}
-		item.body = strings.TrimSpace(item.body)
-		item.scene = strings.TrimSpace(item.scene)
-		if item.scene == "" {
-			item.scene = sceneFromCategory(item.category)
+		defer rows.Close()
+		presets := []presetRow{}
+		for rows.Next() {
+			var item presetRow
+			if err := rows.Scan(&item.body, &item.category, &item.scene); err != nil {
+				return err
+			}
+			item.body = strings.TrimSpace(item.body)
+			item.scene = strings.TrimSpace(item.scene)
+			if item.scene == "" {
+				item.scene = sceneFromCategory(item.category)
+			}
+			if item.body != "" {
+				presets = append(presets, item)
+			}
 		}
-		if item.body != "" {
-			presets = append(presets, item)
+		if err := rows.Err(); err != nil {
+			return err
 		}
+		picked = refineBroadSuggestions(det, presets)
 	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	picked := refineBroadSuggestions(det, presets)
 	if len(picked) == 0 {
 		writeOK(w, wrap(nil))
 		return nil
