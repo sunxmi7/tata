@@ -2052,6 +2052,44 @@ paths:
                         $ref: '#/components/schemas/CalendarView'
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /api/app/v1/iap/orders:
+    post:
+      tags: [塔塔币购买, 会员中心]
+      operationId: appIAPCreateOrder
+      summary: 支付前预建单
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      description: |
+        必须登录。推荐在 StoreKit / 支付宝调起前调用，返回 order_uuid + product_id。
+        channel 默认 apple_iap；支付宝也可建单，但 Android 更常用 /iap/alipay/prepay。
+        短期仍兼容无 order_uuid 的 /iap/verify。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IAPCreateOrderBody'
+            examples:
+              苹果建单:
+                value:
+                  sku_code: sub_month
+                  channel: apple_iap
+      responses:
+        '200':
+          description: code=0 时 data 含 order_uuid、product_id、channel、status=pending。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: '#/components/schemas/SuccessMeta'
+                      - type: object
+                        properties:
+                          data:
+                            $ref: '#/components/schemas/IAPCreateOrderResult'
+                  - $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /api/app/v1/iap/verify:
     post:
       tags: [塔塔币购买, 会员中心]
@@ -2061,10 +2099,10 @@ paths:
         - $ref: '#/components/parameters/Authorization'
       description: |
         必须登录，且账号未注销、未合并。
-        可选 order_uuid、environment。realVerify 开启时走 App Store Server API；否则本地映射。
+        可选 order_uuid、environment。realVerify 开启且密钥齐全时走 App Store Server API；否则本地映射（local_legacy）。
+        真实验单以苹果侧 productId / 有效期为准；可省略 receipt（服务端自动填）。
         quota_grant 为 null：credit_status=amount_unconfigured，不写钻石，不把 null 当成 0。
-        订阅缺少 expires_at、商品未映射、商品未启用、交易号已被别人使用，都会失败。
-        订阅钻石按周期刷新（替换该桶余额）；消耗型累加 pack。免费次数不会被这次入账改动。
+        订阅缺少 expires_at（本地映射）、商品未映射、商品未启用、交易号已被别人使用，都会失败。
         本次若真正入账（credited），会尝试继续该用户挂起的 paywall。
       requestBody:
         required: true
@@ -2073,8 +2111,17 @@ paths:
             schema:
               $ref: '#/components/schemas/IAPVerifyBody'
             examples:
-              成功:
-                summary: 本地验单
+              真实验单:
+                summary: 带预建单
+                value:
+                  platform: app_store
+                  transaction_id: "2000000123456789"
+                  order_uuid: "00000000-0000-4000-8000-000000000001"
+                  environment: Sandbox
+                  product_id: tata.membership.month
+                  receipt: ""
+              本地验单:
+                summary: 密钥未配齐时的联调
                 value:
                   platform: app_store
                   product_id: unmapped
@@ -2096,6 +2143,160 @@ paths:
                   - $ref: '#/components/schemas/ErrorEnvelope'
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /api/app/v1/iap/apple/purchase:
+    post:
+      tags: [塔塔币购买, 会员中心]
+      operationId: appIAPApplePurchase
+      summary: 苹果购买验单（verify 别名）
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      description: |
+        与 POST /iap/verify 同一 handler。推荐 create → StoreKit → 本接口（带 order_uuid + transaction_id）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IAPVerifyBody'
+      responses:
+        '200':
+          description: 同 /iap/verify。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: '#/components/schemas/SuccessMeta'
+                      - type: object
+                        properties:
+                          data:
+                            $ref: '#/components/schemas/IAPOrderSnapshot'
+                  - $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/app/v1/iap/alipay/prepay:
+    post:
+      tags: [塔塔币购买, 会员中心]
+      operationId: appAlipayPrepay
+      summary: 支付宝 APP 预下单
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      description: |
+        Android 一次性支付。返回 order_str 交给支付宝 SDK。需服务端 alipay 配置就绪。
+        可传 sku_code / product_id，或已有 pending 单的 order_uuid。仅支持 CNY。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlipayPrepayBody'
+            examples:
+              按 SKU:
+                value:
+                  sku_code: sub_month
+      responses:
+        '200':
+          description: code=0 时含 order_str、out_trade_no、order_uuid。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: '#/components/schemas/SuccessMeta'
+                      - type: object
+                        properties:
+                          data:
+                            $ref: '#/components/schemas/AlipayPrepayResult'
+                  - $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/app/v1/iap/alipay/query:
+    post:
+      tags: [塔塔币购买, 会员中心]
+      operationId: appAlipayQuery
+      summary: 支付宝主动查单
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      description: |
+        用 order_uuid 或 out_trade_no 查单；远端 TRADE_SUCCESS / TRADE_FINISHED 时服务端履约。
+        已履约则幂等返回快照。客户端在 SDK 回调后或通知延迟时调用。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlipayQueryBody'
+      responses:
+        '200':
+          description: 含 trade_status / fulfilled，或已履约订单快照。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: '#/components/schemas/SuccessMeta'
+                      - type: object
+                        properties:
+                          data:
+                            $ref: '#/components/schemas/AlipayQueryResult'
+                  - $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/app/v1/apple/notifications:
+    post:
+      tags: [塔塔币购买]
+      operationId: appleIAPNotifications
+      summary: App Store Server Notifications V2
+      description: |
+        公开回调，无 Bearer。App Store Connect 配置通知 URL。
+        body 为 { "signedPayload": "<JWS>" }。续订/退款/撤销与权益对齐；TEST 无交易体也可确认可达。
+        客户端不调用。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [signedPayload]
+              additionalProperties: false
+              properties:
+                signedPayload:
+                  type: string
+      responses:
+        '200':
+          description: code=0 时 data.handled 等；业务失败 code=1。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/SuccessMeta'
+                  - $ref: '#/components/schemas/ErrorEnvelope'
+  /api/app/v1/payment/alipay/notify:
+    post:
+      tags: [塔塔币购买]
+      operationId: appAlipayNotify
+      summary: 支付宝异步通知
+      description: |
+        公开回调，无 Bearer。Content-Type 为 application/x-www-form-urlencoded。
+        RSA2 验签；成功履约后响应纯文本 success，失败 fail（非 JSON 包络）。
+        客户端不调用；以 /iap/alipay/query 兜底。
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties:
+                type: string
+              description: 支付宝通知表单字段（含 sign、sign_type、out_trade_no、trade_no、trade_status、total_amount、app_id 等）。
+      responses:
+        '200':
+          description: 纯文本 success 或 fail。
+          content:
+            text/plain:
+              schema:
+                type: string
+                enum: [success, fail]
   /api/app/v1/iap/restore:
     post:
       tags: [塔塔币购买]
@@ -2106,7 +2307,7 @@ paths:
       description: |
         restore_hook_enabled=false 时直接「恢复购买钩子已关闭」，不写订单。verify 不受此开关影响。
         最多 20 笔。单笔失败记在 results 里，不让整批变成 code=1。
-        验单规则与 /iap/verify 相同：不访问商店，价格与发放量未配置则不入账。
+        验单规则与 /iap/verify 相同（含真实验单开启时走 App Store Server API）。
         restore_required_first_pack 只出现在响应里，不作为拦截条件。
       requestBody:
         required: true
@@ -2211,8 +2412,10 @@ paths:
     get:
       tags: [塔塔币购买]
       operationId: appIAPConfig
-      summary: 恢复购买开关
-      description: 公开，不需要登录或匿名令牌。
+      summary: 支付与恢复购买配置
+      description: |
+        公开，不需要登录或匿名令牌。
+        含 restore 开关、real_verify_enabled、prefer_sandbox、alipay_enabled、channels（加法字段，旧客户端可忽略）。
       responses:
         '200':
           description: data 为 IAPConfig。
@@ -5440,17 +5643,119 @@ components:
           items:
             type: string
           description: 主账号该槽已占用时留下的身份，形如 wechat:openid。
+    IAPCreateOrderBody:
+      type: object
+      additionalProperties: false
+      properties:
+        sku_code:
+          type: string
+          description: 内部 SKU code；与 product_id 至少一个。
+        product_id:
+          type: string
+          description: App Store 商品号；苹果渠道可按此反查 SKU。
+        channel:
+          type: string
+          enum: [apple_iap, alipay]
+          description: 默认 apple_iap。
+    IAPCreateOrderResult:
+      type: object
+      properties:
+        order_id:
+          type: integer
+          format: int64
+        order_uuid:
+          type: string
+        product_id:
+          type: string
+        channel:
+          type: string
+          enum: [apple_iap, alipay]
+        status:
+          type: string
+          example: pending
+        sku_code:
+          type: string
+        sku_kind:
+          type: string
+    AlipayPrepayBody:
+      type: object
+      additionalProperties: false
+      properties:
+        sku_code:
+          type: string
+        product_id:
+          type: string
+        order_uuid:
+          type: string
+          description: 已有 pending 支付宝单时可只传 uuid。
+    AlipayPrepayResult:
+      type: object
+      properties:
+        order_id:
+          type: integer
+          format: int64
+        order_uuid:
+          type: string
+        out_trade_no:
+          type: string
+        order_str:
+          type: string
+          description: 支付宝 SDK 调起参数串（含 RSA2 sign）。
+        channel:
+          type: string
+          example: alipay
+        status:
+          type: string
+          example: pending
+        amount_minor:
+          type: integer
+          format: int64
+        currency:
+          type: string
+          example: CNY
+        sku_code:
+          type: string
+        product_id:
+          type: string
+        total_amount:
+          type: string
+          description: 元，两位小数，如 39.00。
+    AlipayQueryBody:
+      type: object
+      additionalProperties: false
+      properties:
+        order_uuid:
+          type: string
+        out_trade_no:
+          type: string
+    AlipayQueryResult:
+      type: object
+      description: 未履约时含 trade_status；已履约时含 order 快照与 fulfilled。
+      properties:
+        order_uuid:
+          type: string
+        out_trade_no:
+          type: string
+        trade_status:
+          type: string
+        fulfilled:
+          type: boolean
+        idempotent:
+          type: boolean
+        order:
+          $ref: '#/components/schemas/IAPOrderSnapshot'
     IAPVerifyBody:
       type: object
       additionalProperties: false
-      required: [platform, product_id, transaction_id, receipt]
+      required: [transaction_id]
       properties:
         platform:
           type: string
           enum: [app_store, play]
+          description: 省略时默认 app_store。
         product_id:
           type: string
-          description: 必须能映射到 iap_skus 的商店商品号。种子 SKU 的商品号为 null，直接验单会得到「商品未映射」。
+          description: 本地映射时必填且须映射到 iap_skus。真实验单时以苹果返回覆盖。
         transaction_id:
           type: string
           maxLength: 128
@@ -5460,12 +5765,19 @@ components:
         receipt:
           type: string
           maxLength: 8192
-          description: 非空即可进入本地映射。服务端不向商店验票，只存 SHA-256。
+          description: 本地映射须非空（只存 SHA-256）。真实验单可空，服务端填 app_store_api:<txn>。
+        order_uuid:
+          type: string
+          description: 推荐。关联 POST /iap/orders 预建单；省略时现场建单（兼容旧客户端）。
+        environment:
+          type: string
+          enum: [Sandbox, Production]
+          description: 影响 App Store Server API 主机选择；亦可依赖服务端 preferSandbox。
         expires_at:
           type: string
           format: date-time
           nullable: true
-          description: 订阅桶必填，RFC3339。消耗型可省略。
+          description: 本地映射时订阅桶必填。真实验单由苹果覆盖。
         purchased_at:
           type: string
           format: date-time
@@ -5564,7 +5876,7 @@ components:
     IAPOrderSnapshot:
       type: object
       description: |
-        本地验单结果。verify_status=verified 只表示商品映射通过，不是商店回执。
+        验单/履约结果快照。真实验单时 verify_authority=app_store_api；本地联调为 local_legacy。
         credit_status=amount_unconfigured 表示发放额度未配置，对应 credited_quota 为 null，余额不变。
         同一 platform+transaction_id 再次提交且已 verified 时 idempotent=true，不重复入账。
       properties:
@@ -5572,6 +5884,16 @@ components:
           type: integer
           format: int64
           description: 本地订单 id。尚未落单的失败项可能没有。
+        order_uuid:
+          type: string
+          description: 客户端 create→purchase 关联键。
+        channel:
+          type: string
+          enum: [apple_iap, alipay, play, '']
+          description: 付款通道。
+        status:
+          type: string
+          description: 订单状态，如 pending / paid / failed。
         user_id:
           type: integer
           format: int64
@@ -5591,7 +5913,7 @@ components:
           description: SKU 种类，见 IAPSKU.kind。
         platform:
           type: string
-          description: app_store 或 play。
+          description: app_store、play 或 android（支付宝）。
         product_id:
           type: string
           description: 商店商品号，按此映射 SKU。
@@ -5604,7 +5926,7 @@ components:
         verify_status:
           type: string
           enum: [pending, verified, failed]
-          description: verified 只表示商品映射通过，不是商店回执。
+          description: verified 表示验单通过（真实验单时含商店权威校验）。
         credit_status:
           type: string
           enum: [none, credited, amount_unconfigured, skipped_expired, deferred]
@@ -5625,8 +5947,18 @@ components:
           description: 订阅周期结束。消耗型为 null。
         source:
           type: string
-          enum: [verify, restore]
-          description: 来自验单还是恢复购买。
+          enum: [verify, restore, create, alipay]
+          description: 来源。
+        verify_authority:
+          type: string
+          description: app_store_api / local_legacy / alipay_notify 等。
+        environment:
+          type: string
+          description: Sandbox 或 Production。
+        paid_at:
+          type: string
+          format: date-time
+          nullable: true
         verify_message:
           type: string
           description: 验单说明或失败原因。成功可为空。
@@ -5727,6 +6059,23 @@ components:
         restore_required_first_pack:
           type: boolean
           description: 种子默认 false。只回传，当前恢复逻辑不检查这个开关。
+        real_verify_enabled:
+          type: boolean
+          description: 苹果真实验单是否生效（密钥齐全且 apple.iap.realVerify=true）。
+        prefer_sandbox:
+          type: boolean
+          description: 服务端是否优先沙箱 StoreKit API。
+        alipay_enabled:
+          type: boolean
+          description: 支付宝客户端是否已配置就绪。
+        channels:
+          type: array
+          items:
+            type: string
+          description: 支持的通道，如 apple_iap、alipay、play。
+        note:
+          type: string
+          description: 说明文案（苹果指 IAP 非 Apple Pay 等）。
     DiamondView:
       type: object
       properties:
