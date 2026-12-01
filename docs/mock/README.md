@@ -14,7 +14,10 @@
 | `GET /api/app/v1/yearly-reports/2026?demo=locked` | 未解锁卖点页 |
 | `GET /api/app/v1/yearly-reports/2026/share?demo=1` | 分享图 |
 
-本地 `server/manifest/config/config.yaml` 已开 `reports.demo: true`。打包到测试环境时，在 `tata-deploy` 的同文件加上这段，App **不用改参数**就能拿到展示数据。正式环境务必关掉。
+本地与部署配置默认 `reports.demo: false`（返回真实 DB/LLM 内容）。需要画页样例时：
+
+- 推荐：请求加 `?demo=1` / `ready` / `empty` / `locked`（不改配置）
+- 或临时把 `reports.demo` 设为 `true`（全局替换为短样例；**测试/正式环境禁止长期开启**，否则用户看到的是截短演示文案，真实 `yearly_reports.report` 不会下发）
 
 ## 静态 JSON（备用）
 

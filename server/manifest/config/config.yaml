@@ -92,9 +92,11 @@ jwt:
     keyId: ""             # 一期勿填；空 = 未启用
     privateKey: ""        # 一期勿填；勿填 Apple/支付宝密钥
 
-# 月报/年报演示数据。true 时 GET monthly-reports、yearly-reports、share 直接返回展示用假数据，方便 App 画页。也可用 ?demo=1|ready|empty|locked。
+# 月报/年报演示数据。true 时 GET monthly-reports、yearly-reports、share 直接返回短样例（非 DB/LLM 全文），
+# 会表现为「年运显示不全」。默认必须 false；本地画页用 ?demo=1|ready|empty|locked，或临时改 true。
+# 测试/正式环境务必保持 false，否则真实 yearly_reports.report 不会返回。
 reports:
-  demo: true
+  demo: false
 
 # 图片上传。driver=local 写本机；driver=oss 传到阿里云 OSS。
 upload:

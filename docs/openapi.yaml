@@ -6863,7 +6863,7 @@ paths:
       description: |
         必须登录。month 缺省为用户时区当前月。未来月份拒绝。
         统计来自该月 readings。寄语截取当月已完成解读，无则 quote_status=pending，不编造。
-        演示：`?demo=1`/`ready` 或 `?demo=empty`；也可配置 `reports.demo=true`。
+        演示：`?demo=1`/`ready` 或 `?demo=empty` 返回短样例；也可临时配置 `reports.demo=true`（默认 false；正式环境禁止长期开启）。
       parameters:
         - $ref: "#/components/parameters/Authorization"
         - name: month
@@ -6936,7 +6936,7 @@ paths:
       summary: 年度运势
       description: |
         必须登录。路径 id 为年份。年卡有效则 unlocked=true。单独购买价格取已启用的 yearly_unlock SKU（种子 2880 分）。卖点四段取 app_config yearly.{year}.*，未填 content_status=pending。解锁后四步：profile（出生日期/时间/地点）→ rhythm（十二宫 12）→ domains（四季 4）→ generate。
-        演示：`?demo=1`/`ready` 或 `?demo=locked`；也可配置 `reports.demo=true`。
+        演示：`?demo=1`/`ready` 返回短样例（非 LLM 全文）或 `?demo=locked`；也可临时配置 `reports.demo=true`（默认 false；正式环境禁止长期开启）。
       parameters:
         - $ref: "#/components/parameters/Authorization"
         - $ref: "#/components/parameters/PathId"
