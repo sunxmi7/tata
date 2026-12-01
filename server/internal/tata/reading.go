@@ -825,6 +825,7 @@ func (a *App) createNormal(ctx context.Context, uid int64, question, kind string
 	var id int64
 	// Hand-input confirm: reuse the open detect draft from POST /question-suggestions
 	// so "detect then POST /readings" does not leave a second QUESTION_CREATED row.
+	// Flip skip_detect=true so continue/stage advance to spread (App treats continue=detect as未确认).
 	if uid > 0 && kind == "normal" && !skip {
 		err = tx.QueryRow(ctx, `SELECT id FROM readings
 			WHERE user_id=$1 AND type='normal' AND skip_detect=false AND status='QUESTION_CREATED' AND deleted_at IS NULL
@@ -833,10 +834,11 @@ func (a *App) createNormal(ctx context.Context, uid int64, question, kind string
 			return nil, err
 		}
 		if id > 0 {
-			if _, err := tx.Exec(ctx, `UPDATE readings SET question=$1, business_date=$2, skip_detect=false, draw_mode=$3, device_id=$4, updated_at=now() WHERE id=$5`,
+			if _, err := tx.Exec(ctx, `UPDATE readings SET question=$1, business_date=$2, skip_detect=true, draw_mode=$3, device_id=$4, updated_at=now() WHERE id=$5`,
 				question, cycle, drawMode, boundDevice, id); err != nil {
 				return nil, err
 			}
+			skip = true
 		}
 	}
 	if id == 0 {

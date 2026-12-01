@@ -41,8 +41,8 @@
 2. 用户点推荐句 **或** 保留原句 → 得到「最终问题」文案（客户端本地选定即可；改文案可再打一次 suggestions）
 3. **确认开局（必做）** `POST /api/app/v1/readings`  
    `{"question":"<最终问题>","type":"normal"}`  
-   **不要** `source=preset`。  
-   登录时服务端会**复用**步骤 1 的检测草稿（同一 `id`），只更新 `question`，不会再插第二条 `QUESTION_CREATED`。
+   **不要** `source=preset`，也**不必**再传 `skip_detect`（服务端会置 true）。  
+   登录时服务端会**复用**步骤 1 的检测草稿（同一 `id`），更新 `question`，并把 `skip_detect` 置为 `true`；响应 `continue=spread`、`stage=pending_spread`，不会再插第二条 `QUESTION_CREATED`。
 4. 用返回的 `id`：`GET .../spread-choices` → `POST .../spread` → 客户端洗/抽 → `POST .../interpret`
 
 不要用 suggestions 的 `reading_id` 跳过步骤 3 直接选阵当「已确认」；确认语义在 `POST /readings`。没有 `PUT /readings/{id}/question`。
