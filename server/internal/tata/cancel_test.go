@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -119,8 +118,12 @@ func TestSoftDeleteDeviceSkipsGiftAndInvite(t *testing.T) {
 	if remaining, blocked := giftRemaining(uidB); remaining != 0 || !blocked {
 		t.Fatalf("repeat device gift remaining=%d blocked=%v", remaining, blocked)
 	}
-	_, inviterID := login(uniqueEmail("soft-inviter"), deviceA+"-inviter")
-	msg, _ := call(t, ts, tokenB, http.MethodPost, "/api/app/v1/invites/accept", map[string]any{"code": strconv.FormatInt(inviterID, 10)})
+	inviterToken, _ := login(uniqueEmail("soft-inviter"), deviceA+"-inviter")
+	inviteCode, _ := listOne(t, ts, inviterToken, "/api/app/v1/invites")["code"].(string)
+	if inviteCode == "" {
+		t.Fatal("missing inviter public_id code")
+	}
+	msg, _ := call(t, ts, tokenB, http.MethodPost, "/api/app/v1/invites/accept", map[string]any{"code": inviteCode})
 	if !strings.Contains(msg, "不能再领邀请奖励") {
 		t.Fatalf("invite: %s", msg)
 	}

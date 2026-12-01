@@ -1195,7 +1195,7 @@ COMMENT ON COLUMN spreads.short_sentence IS '牌阵短句，对应文字总结�
 COMMENT ON COLUMN spreads.depth_group IS '普通占卜分组：quick 快速指引、advanced 进阶分析、panorama 深度全景。空则不是更多牌阵这 19 套。不是免费白名单。';
 COMMENT ON COLUMN spreads.quota_cost IS '这套牌阵的会员扣次。结算优先读这里；NULL 时用全局会员单次额度。两者都空则不猜测。';
 COMMENT ON COLUMN spreads.sort_order IS '列表顺序。普通占卜 1–19。探索从 101 起，按主题再按主题内顺序。默认 1000。';
-COMMENT ON TABLE invite_rewards IS '邀请关系。邀请码是邀请人 public_id（6 位短码）；历史记录可能仍是数字账号 id。一个被邀请账号只能绑定一次。双方各得一笔奖励，最多成功邀请 5 人。';
+COMMENT ON TABLE invite_rewards IS '邀请关系。邀请码是邀请人 public_id（6 位短码）。一个被邀请账号只能绑定一次。双方各得一笔奖励，最多成功邀请 5 人。';
 COMMENT ON TABLE invite_grants IS '邀请奖励按笔。role=inviter/invitee，各 3 次，从发放时刻起 1 年。未过期且最早到期的先扣。';
 COMMENT ON TABLE custom_decks IS '用户自定义牌组。face_source/back_source 为 upload 或官方 decks.code。';
 COMMENT ON TABLE custom_deck_faces IS '自定义牌组已上传的牌面。card_id 对应韦特 0–77。';

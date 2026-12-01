@@ -305,17 +305,13 @@ func TestInviteLinkAttributesOnLogin(t *testing.T) {
 		t.Fatalf("source=%s code=%s want %s", source, storedCode, code)
 	}
 
-	// Legacy decimal app_users.id still resolves to the same public_id.
-	legacyDevice := fmt.Sprintf("device-invite-legacy-%d", time.Now().UnixNano())
-	must(t, ts, "", http.MethodPost, "/api/app/v1/invites/open", map[string]any{"device_id": legacyDevice, "code": fmt.Sprint(inviterID)})
-	legacyEmail := uniqueEmail("invited-legacy")
-	legacyOTP := sendEmailCode(t, ts, "", legacyEmail, "login")
-	legacySession := create(t, ts, "", "/api/app/v1/auth/login", map[string]any{"email": legacyEmail, "code": legacyOTP, "device_id": legacyDevice})
-	if err := store.QueryRow(t.Context(), `SELECT invite_code FROM invite_rewards WHERE invitee_id=$1`, asID(legacySession["id"])).Scan(&storedCode); err != nil {
-		t.Fatal(err)
-	}
-	if storedCode != code {
-		t.Fatalf("legacy invite_code=%s want %s", storedCode, code)
+	// Old decimal app_users.id invite codes are rejected.
+	msg, _ := call(t, ts, "", http.MethodPost, "/api/app/v1/invites/open", map[string]any{
+		"device_id": fmt.Sprintf("device-invite-legacy-%d", time.Now().UnixNano()),
+		"code":      fmt.Sprint(inviterID),
+	})
+	if msg != "邀请码不正确" {
+		t.Fatalf("legacy code: %s", msg)
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -211,9 +210,6 @@ func (a *App) applyInvite(ctx context.Context, inviteeID int64, code, source str
 
 func looksLikeInviteCode(code string) bool {
 	code = strings.TrimSpace(code)
-	if legacyInviteAccountID(code) {
-		return true
-	}
 	if len(code) != 6 {
 		return false
 	}
@@ -225,42 +221,17 @@ func looksLikeInviteCode(code string) bool {
 	return true
 }
 
-func legacyInviteAccountID(code string) bool {
-	code = strings.TrimSpace(code)
-	id, err := strconv.ParseInt(code, 10, 64)
-	return err == nil && id > 0 && strconv.FormatInt(id, 10) == code
-}
-
-// resolveInviter maps an invite code to the inviter. Prefer public_id; still accept
-// legacy decimal app_users.id so old shared codes keep working, and always return
-// the inviter's canonical public_id for storage/display.
+// resolveInviter maps a 6-char public_id invite code to the inviter.
+// Decimal app_users.id codes are not accepted.
 func (a *App) resolveInviter(ctx context.Context, code string) (int64, string, bool, error) {
 	code = strings.TrimSpace(code)
-	if code == "" {
+	if !looksLikeInviteCode(code) {
 		return 0, "", false, nil
 	}
 	var uid int64
 	var publicID string
 	err := a.Store.QueryRow(ctx, `SELECT id, COALESCE(public_id,'') FROM app_users
 		WHERE public_id=$1 AND merged_into IS NULL AND cancelled_at IS NULL`, code).Scan(&uid, &publicID)
-	if err == nil {
-		if publicID == "" {
-			publicID, err = a.ensurePublicID(ctx, uid, "")
-			if err != nil {
-				return 0, "", false, err
-			}
-		}
-		return uid, publicID, true, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return 0, "", false, err
-	}
-	if !legacyInviteAccountID(code) {
-		return 0, "", false, nil
-	}
-	legacyID, _ := strconv.ParseInt(code, 10, 64)
-	err = a.Store.QueryRow(ctx, `SELECT id, COALESCE(public_id,'') FROM app_users
-		WHERE id=$1 AND merged_into IS NULL AND cancelled_at IS NULL`, legacyID).Scan(&uid, &publicID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, "", false, nil
 	}
