@@ -10,6 +10,8 @@ import (
 )
 
 // reportsDemoMode: query demo=1|ready|empty|locked, or config reports.demo=true (always ready).
+// Demo payloads are short showcase copy — not full LLM reports. Default config is false;
+// leaving reports.demo=true in a shared env makes yearly/monthly look "truncated".
 // Unit tests ignore the config flag so real empty/locked paths stay covered.
 func reportsDemoMode(r *http.Request) string {
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("demo")))
