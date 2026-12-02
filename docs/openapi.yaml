@@ -1484,7 +1484,11 @@ components:
           description: 每个业务日可抽今日一牌（含明日运势）的次数。管理端可改，默认 1。
         daily_free_remaining:
           type: integer
-          description: 今日免费次数剩余。
+          minimum: 0
+          description: |
+            非会员必返。当前业务日剩余的每日免费占卜次数（非负整数）。
+            并账读 daily_free_balance；否则为 daily_free_count 减去本业务日 quota_use 条数。
+            已用完为 0（不省略字段）。不含邀请奖励与人工补发。
         daily_used_flags:
           type: integer
           description: 今日已占用的免费次数标记位数，内部计数。

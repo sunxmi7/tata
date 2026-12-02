@@ -470,6 +470,40 @@ func loadDailyFreeCount(ctx context.Context, ex execer) (int, error) {
 	return loadPositiveSetting(ctx, ex, `SELECT daily_free_count FROM quota_settings WHERE id=1`, 1)
 }
 
+// loadDailyFreeRemaining returns the non-negative leftover daily free plays for
+// the given business day. Merged accounts read daily_free_balance; others use
+// quota_settings.daily_free_count minus quota_use rows. Invite / admin grants
+// are not included.
+func loadDailyFreeRemaining(ctx context.Context, ex execer, uid int64, cycle string) (int, error) {
+	if uid <= 0 || strings.TrimSpace(cycle) == "" {
+		return 0, nil
+	}
+	var remaining int
+	err := ex.QueryRow(ctx, `SELECT remaining FROM daily_free_balance WHERE user_id=$1 AND cycle=$2`, uid, cycle).Scan(&remaining)
+	if err == nil {
+		if remaining < 0 {
+			return 0, nil
+		}
+		return remaining, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	limit, err := loadDailyFreeCount(ctx, ex)
+	if err != nil {
+		return 0, err
+	}
+	var used int
+	if err := ex.QueryRow(ctx, `SELECT count(*) FROM quota_use WHERE user_id=$1 AND cycle=$2`, uid, cycle).Scan(&used); err != nil {
+		return 0, err
+	}
+	left := limit - used
+	if left < 0 {
+		return 0, nil
+	}
+	return left, nil
+}
+
 func loadDailySlotCount(ctx context.Context, ex execer) (int, error) {
 	return loadPositiveSetting(ctx, ex, `SELECT daily_slot_count FROM quota_settings WHERE id=1`, 1)
 }

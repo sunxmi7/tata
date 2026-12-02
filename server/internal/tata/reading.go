@@ -565,7 +565,7 @@ func (a *App) appQuota(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	cycle := cycleOf(time.Now())
+	cycle := a.userCycle(r, uid)
 	inviteRemaining := 0
 	adminGrantRemaining := 0
 	subPrompt := false
@@ -641,6 +641,13 @@ func (a *App) appQuota(w http.ResponseWriter, r *http.Request) error {
 		if uid > 0 {
 			_ = a.Store.QueryRow(r.Context(), `SELECT count(*) FROM invite_rewards WHERE inviter_id=$1`, uid).Scan(&invited)
 		}
+		dailyRemaining, derr := loadDailyFreeRemaining(r.Context(), a.Store, uid, cycle)
+		if derr != nil {
+			return derr
+		}
+		// Always emit the key as a JSON number (including 0). map[string]any
+		// has no omitempty, so exhausted days stay visible to App.
+		out["daily_free_remaining"] = dailyRemaining
 		out["invite_remaining"] = inviteRemaining
 		out["invite_count"] = invited
 		out["max_invites"] = inviteMaxPeople

@@ -4094,7 +4094,11 @@ components:
           description: 已不再返回。今日和明日是同账号、同目标日一份结果。
         daily_free_remaining:
           type: integer
-          description: 已不再返回。
+          minimum: 0
+          description: |
+            非会员必返。当前业务日剩余的每日免费占卜次数（非负整数）。
+            按 daily_free_balance（并账）或 quota_settings.daily_free_count 减去本业务日 quota_use 条数计算。
+            已用完为 0（不会省略字段）。不含邀请奖励与人工补发。会员响应不返回本字段。
         daily_used_flags:
           type: integer
           description: 已不再返回。
