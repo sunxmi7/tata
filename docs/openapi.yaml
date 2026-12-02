@@ -2793,14 +2793,14 @@ components:
         recommended_spreads:
           type: array
           description: |
-            本地 PRD §6.4 匹配结果，0 或 1 条。
+            MATCHED 时 2 条（基础解读 + 多维解读），仅一条 recommended=true；另含 category / category_label。
             每项含 id、name、description、short_sentence、card_count、recommended、thumbnail、depth_group、depth_label。
           items:
             type: object
             additionalProperties: true
         match_status:
           type: string
-          description: MATCHED / NO_MATCH / NO_MATCH_MAIN_INTENT / INPUT_NOT_MATCHABLE
+          description: MATCHED / CONFIG_INCOMPLETE / NO_MATCH / NO_MATCH_MAIN_INTENT / INPUT_NOT_MATCHABLE
         mapping_status:
           type: string
           description: draft_v1

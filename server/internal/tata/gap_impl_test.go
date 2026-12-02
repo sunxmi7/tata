@@ -480,7 +480,7 @@ func TestSpreadRecommended(t *testing.T) {
 	})
 
 	groups := listOne(t, ts, token, "/api/app/v1/spreads")["groups"].([]any)
-	if len(groups) != 3 || groups[0].(map[string]any)["title"] != "一、快速指引（1-3张）" || groups[1].(map[string]any)["title"] != "二、进阶分析（4-7张）" || groups[2].(map[string]any)["title"] != "三、深度全景（10张）" {
+	if len(groups) != 2 || groups[0].(map[string]any)["title"] != "基础解读" || groups[1].(map[string]any)["title"] != "多维解读" {
 		t.Fatalf("spread groups: %#v", groups)
 	}
 	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "我应该接受这份工作吗？", "type": "normal"})
@@ -489,8 +489,17 @@ func TestSpreadRecommended(t *testing.T) {
 		t.Fatalf("local match recommend: %#v", firstRec)
 	}
 	items, _ := firstRec["recommended_spreads"].([]any)
-	if len(items) != 1 {
-		t.Fatalf("want exactly 1 recommended spread: %#v", firstRec)
+	if len(items) != 2 {
+		t.Fatalf("want exactly 2 zone spreads: %#v", firstRec)
+	}
+	badgeCount := 0
+	for _, raw := range items {
+		if raw.(map[string]any)["recommended"] == true {
+			badgeCount++
+		}
+	}
+	if badgeCount != 1 {
+		t.Fatalf("want exactly one 推荐牌阵 badge: %#v", firstRec)
 	}
 
 	created := create(t, ts, admin.access, "/api/admin/v1/spreads", map[string]any{
@@ -501,8 +510,8 @@ func TestSpreadRecommended(t *testing.T) {
 	})
 	newID := asID(created["id"])
 	again := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/recommend", asID(reading["id"])), map[string]any{})
-	// Unmapped admin spreads must not enter the local matcher; still exactly one result.
-	if !recommendHas(t, again, "单张牌占卜") || recommendHas(t, again, "多维解读") || len(again["recommended_spreads"].([]any)) != 1 {
+	// Unmapped admin spreads must not enter the local matcher; still dual-zone result.
+	if !recommendHas(t, again, "单张牌占卜") || recommendHas(t, again, "多维解读") || len(again["recommended_spreads"].([]any)) != 2 {
 		t.Fatalf("matcher ignores unmapped recommended flag: %#v", again["recommended_spreads"])
 	}
 	appList := appSpreadItems(t, ts, token)

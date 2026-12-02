@@ -322,15 +322,18 @@ func TestRecommendUsesConfiguredSpread(t *testing.T) {
 	rid := asID(reading["id"])
 	payload := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/recommend", rid), map[string]any{})
 	items, _ := payload["recommended_spreads"].([]any)
-	if len(items) != 1 {
-		t.Fatalf("want exactly 1 spread: %#v", payload)
+	if len(items) != 2 {
+		t.Fatalf("want exactly 2 zone spreads: %#v", payload)
 	}
 	item := items[0].(map[string]any)
-	if item["name"] != "单张牌占卜" {
-		t.Fatalf("I01 should prefer 单张牌占卜: %#v", item)
+	if item["name"] != "单张牌占卜" || item["recommended"] != true {
+		t.Fatalf("I01 should badge 单张牌占卜: %#v", item)
 	}
-	if item["description"] == nil || item["description"] == "" || item["card_count"] != float64(1) || item["recommended"] != true || item["thumbnail"] == nil || item["thumbnail"] == "" {
+	if item["description"] == nil || item["description"] == "" || item["card_count"] != float64(1) || item["thumbnail"] == nil || item["thumbnail"] == "" {
 		t.Fatalf("recommend fields incomplete: %#v", item)
+	}
+	if items[1].(map[string]any)["recommended"] != false {
+		t.Fatalf("second zone must not carry badge: %#v", items[1])
 	}
 	if payload["match_status"] != "MATCHED" || payload["mapping_status"] != "draft_v1" || payload["main_intent"] != "I01" {
 		t.Fatalf("recommend: %#v", payload)

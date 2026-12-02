@@ -307,9 +307,9 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
 
 `GET /api/app/v1/readings/{id}/spread-choices`
 
-返回一条类型十六。不再带 `more_spreads`。完整分组目录仍走 `GET /spreads`；探索主题牌阵也可先看 `GET /explore/topics?theme_key=`。登录用户 data 顶层可带 `deck` / `deck_back_url`。
+返回一条类型十六。不再带 `more_spreads`。完整「基础解读 / 多维解读」目录仍走 `GET /spreads`；探索主题牌阵也可先看 `GET /explore/topics?theme_key=`。登录用户 data 顶层可带 `deck` / `deck_back_url`。
 
-- 普通占卜：`theme_key=''` 的牌阵，带 `draw_modes`（常规/灵数）。
+- 普通占卜：本地匹配 `MATCHED` 时 `spreads` 只含两套区推荐（适配更高者 `recommended=true`）；未匹配时给完整目录且无推荐角标；带 `draw_modes`（常规/灵数）。
 - 探索：只返回该次 `theme_key` 的主题牌阵（创建未带则全部探索阵），同样带 `draw_modes`；选阵时提交 `draw_mode=normal|numerology`。
 - 塔罗师：普通牌阵列表，不带 `draw_modes`。
 
@@ -338,7 +338,7 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
 }
 ```
 
-`recommended` 由该次问题的本地匹配覆盖：命中一张为 `true` 并置顶。`description` 是牌阵含义。
+`recommended` 由该次问题的本地双区匹配覆盖：`MATCHED` 时两套推荐按适配排序，全页仅一条 `true`。`description` 是牌阵含义。
 
 用户点中后：
 
