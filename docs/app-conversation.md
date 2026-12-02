@@ -169,7 +169,7 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
 | 一 | `cards` / `spread` | server | 星标「牌面预览」，多张牌 | `title`、`cards` |
 | 十九 | `cards` / `single` | server | 标题「牌面」，左边有尾巴，一张牌 | `title`、`turn_id`、`cards` |
 | 七 | `cards` / `pick` | server | 牌背按牌位排，上面是用户输入的数字，不对的牌位标红 | `slots` |
-| 十六 | `cards` / `choose` | server | 先确认牌阵和张数，再选择抽牌方式。牌阵卡与常规/灵数抽牌在同一块灰底里 | `title`、`spreads`（含 `positions`）、`draw_mode_label`、`draw_modes`。不返回 `more_spreads`；完整目录走 `GET /spreads`。登录时 data 顶层可带 `deck` / `deck_back_url` |
+| 十六 | `cards` / `choose` | server | 先确认牌阵和张数，再选择抽牌方式。牌阵卡与常规/灵数抽牌在同一块灰底里 | `title`、`spreads`（含 `positions`；普通 MATCHED 时固定 2 条且至多一条 `recommended=true`，可带 `category`）、`draw_mode_label`、`draw_modes`。不返回 `more_spreads`；「更多牌阵」走 `GET /spreads`（基础解读 / 多维解读两组）。登录时 data 顶层可带 `deck` / `deck_back_url` |
 | 三 | `interpretation` / `body` | server | 一整段解读，没有标题，没有尾巴 | `text`。追问回答再加 `turn_id`、`seq` |
 | 六 | `interpretation` / `detect` | server | 「塔塔 · 问题检测」加「已完成」，再加「为什么建议修改？」和说明 | `title`、`status`、`reason_title`、`text` |
 | 八 | `interpretation` / `guide` | server | 标题「输入专属数字」、示例输入框、两条灰色规则 | `title`、`placeholder`、`rules` |
@@ -307,11 +307,21 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
 
 `GET /api/app/v1/readings/{id}/spread-choices`
 
-返回一条类型十六。不再带 `more_spreads`。完整「基础解读 / 多维解读」目录仍走 `GET /spreads`；探索主题牌阵也可先看 `GET /explore/topics?theme_key=`。登录用户 data 顶层可带 `deck` / `deck_back_url`。
+返回一条类型十六。不再带 `more_spreads`。登录用户 data 顶层可带 `deck` / `deck_back_url`。探索主题目录也可先看 `GET /explore/topics?theme_key=`。
 
-- 普通占卜：本地匹配 `MATCHED` 时 `spreads` 只含两套区推荐（适配更高者 `recommended=true`）；未匹配时给完整目录且无推荐角标；带 `draw_modes`（常规/灵数）。
-- 探索：只返回该次 `theme_key` 的主题牌阵（创建未带则全部探索阵），同样带 `draw_modes`；选阵时提交 `draw_mode=normal|numerology`。
+与 `POST /api/app/v1/readings/{id}/recommend` 同源本地匹配（不调模型）：
+
+| `match_status`（recommend 回包；choices 不单独回此字段，但列表裁剪规则相同） | `spread-choices` 的 `spreads` | 角标 |
+|---|---|---|
+| `MATCHED` | **仅 2 条**：基础解读（1–3）+ 多维解读（≥4）各一，按适配排序；可带 `category` / `category_label` | 全页仅一条 `recommended=true` |
+| `CONFIG_INCOMPLETE` | 普通牌阵**完整目录** | 全部 `false`（不伪造缺区） |
+| `INPUT_NOT_MATCHABLE` / `NO_MATCH*` | 完整目录 | 全部 `false`（已无 `FALLBACK`） |
+
+- 普通占卜：上表 + `draw_modes`（常规/灵数）。其余牌阵入口是「更多牌阵」→ `GET /spreads`。
+- 探索：只返回该次 `theme_key` 的主题牌阵（创建未带则全部探索阵），同样带 `draw_modes`；不做双区裁剪。
 - 塔罗师：普通牌阵列表，不带 `draw_modes`。
+
+`MATCHED` 示例（注意只有两套，且只有一条推荐角标）：
 
 ```json
 {
@@ -330,15 +340,99 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
         { "id": "numerology", "label": "灵数抽牌", "hint": "输入专属数字，揭晓属于你的塔罗牌。" }
       ],
       "spreads": [
-        { "id": 1, "name": "时间流", "description": "三张牌串联成完整因果线。", "short_sentence": "", "card_count": 3, "positions": [{"index":1,"name":"过去","meaning":""},{"index":2,"name":"现在","meaning":""},{"index":3,"name":"未来","meaning":""}], "recommended": true, "selected": false, "thumbnail": "" },
-        { "id": 2, "name": "一张牌", "description": "", "short_sentence": "", "card_count": 1, "positions": [{"index":1,"name":"焦点","meaning":""}], "recommended": false, "selected": false, "thumbnail": "" }
+        {
+          "id": 1,
+          "name": "单张牌占卜",
+          "description": "聚焦问题核心，快速获得启发与指引。",
+          "short_sentence": "",
+          "card_count": 1,
+          "positions": [{"index": 1, "name": "", "meaning": ""}],
+          "recommended": true,
+          "selected": false,
+          "thumbnail": "https://example.com/uploads/decks/back.png",
+          "category": "basic",
+          "category_label": "基础解读"
+        },
+        {
+          "id": 8,
+          "name": "简单十字牌阵",
+          "description": "核心、阻碍、潜在基础与行动方向展开解读。",
+          "short_sentence": "",
+          "card_count": 4,
+          "positions": [{"index": 1}, {"index": 2}, {"index": 3}, {"index": 4}],
+          "recommended": false,
+          "selected": false,
+          "thumbnail": "https://example.com/uploads/decks/back.png",
+          "category": "multi",
+          "category_label": "多维解读"
+        }
       ]
     }
   ]
 }
 ```
 
-`recommended` 由该次问题的本地双区匹配覆盖：`MATCHED` 时两套推荐按适配排序，全页仅一条 `true`。`description` 是牌阵含义。
+客户端可用 `category`（或 `card_count`）把两套画成「基础解读 / 多维解读」两个区域；角标只看 `recommended`。`description` 是牌阵含义。
+
+### 更多牌阵目录
+
+`GET /api/app/v1/spreads`
+
+响应 `data` 是分组对象，**不是**牌阵数组：
+
+```json
+{
+  "groups": [
+    {
+      "category": "basic",
+      "category_label": "基础解读",
+      "title": "基础解读",
+      "spreads": [
+        {
+          "id": 1,
+          "name": "单张牌占卜",
+          "card_count": 1,
+          "category": "basic",
+          "category_label": "基础解读",
+          "depth_group": "quick",
+          "depth_label": "快速指引",
+          "recommended": false,
+          "thumbnail": "https://example.com/uploads/decks/back.png"
+        }
+      ]
+    },
+    {
+      "category": "multi",
+      "category_label": "多维解读",
+      "title": "多维解读",
+      "spreads": [
+        {
+          "id": 8,
+          "name": "简单十字牌阵",
+          "card_count": 4,
+          "category": "multi",
+          "category_label": "多维解读",
+          "depth_group": "advanced",
+          "depth_label": "进阶分析",
+          "recommended": false,
+          "thumbnail": "https://example.com/uploads/decks/back.png"
+        }
+      ]
+    }
+  ]
+}
+```
+
+App 分区请用组级 `category` / `title`（固定两组）。**不要**再依赖组级 `depth_group`（已移除）。条目上的 `depth_group` 仍是库内运营标签；条目 `recommended` 是库内字段，选阵角标以 `spread-choices` 为准。
+
+### 推荐接口（可选，与选阵同源）
+
+`POST /api/app/v1/readings/{id}/recommend`
+
+- `MATCHED`：`recommended_spreads` 长度 2，仅一条 `recommended=true`。
+- `CONFIG_INCOMPLETE`：0–1 条，全部 `recommended=false`。
+- `INPUT_NOT_MATCHABLE` / `NO_MATCH*`：空数组（无 `FALLBACK`）。
+- 另有 `detection_status`、`main_intent`、`main_structure`、`reason`、`mapping_status` 等字段，详见 `docs/openapi-app.yaml` 的 `DetectResult`。
 
 用户点中后：
 
