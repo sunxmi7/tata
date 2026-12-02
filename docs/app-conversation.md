@@ -620,8 +620,78 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
 
 `POST /numerology` 任意 numbers（含空数组、校验失败）都会在 data 里带上 `status` / `continue` / `stage` / `draw_mode` / `reading`，不要因缺这些字段把 200 当成失败。若反复 `GET`→空 body `interpret` 且无 cards，会「当前状态不能生成解读」——灵数也要像普通一样交牌，或走可选 `/numerology`。
 
+## 额度与会员进度条（GET /quota）
+
+权威字段与 examples 见 `docs/openapi-app.yaml` → `GET /api/app/v1/quota`。本段是 App 对接摘要。
+
+必须登录。展示用读接口，**不**改变账本扣减 / 结转 / 失效写路径。
+
+### 非会员（`is_member=false`）
+
+- **不返回** `quota_remaining` / `quota_total` / `balance`。
+- **必返** `daily_free_remaining`：非负整数；按业务日 `cycle` 与扣减记录计算。用完为 `0`，字段不能省略。
+- 邀请奖励、管理员赠送仍用 `invite_remaining`、`admin_grant_free_remaining`（另有 `invite_count` / `max_invites`），不要并进每日免费。
+
+### 会员（`is_member=true`）
+
+- 同一快照返回：
+  - `quota_remaining`：可用统一额度；用完为 `0`（不省略）。
+  - `quota_total`：当前生效会员周期的进度总量；非负整数或 `null`。
+  - `balance`：与 `quota_remaining` 同值。
+- 不返回 `daily_free_remaining`。
+- 当 `quota_total > 0` 时：`0 ≤ quota_remaining ≤ quota_total`。
+- `quota_total` 为 `null` 或 `0`：只显示余额，不画进度分母。
+
+### 总量与结转（与现网账本一致）
+
+- 计入本周期**实际到账**；待支付 / 待入账 / 重复回调不加总量。
+- 补充包实际到账后：余额与总量同时加（例：`100/150` → 到账 50 → `150/200`）。
+- 消耗只减余额；退回原扣减只恢复余额，总量不变。
+- 新周期 `iap_period_refresh` / `iap_restore_period_refresh`：先清零再入账，**不结转**上期剩余 → 到账 150 就是 `150/150`。
+- 提前续费未生效（`pending_*`）：仍返回**当前**周期的 remaining/total。
+- 到期：清零可用额度（不冻结），转非会员后走非会员契约。
+- 历史账本无法确定总量：`quota_remaining` 仍可有值，`quota_total=null`。
+
+### 字段示例（脱敏）
+
+补充包到账前 `100/150`：
+
+```json
+{"code":0,"data":{"is_member":true,"quota_remaining":100,"quota_total":150,"balance":100,"can_buy_pack":true},"message":""}
+```
+
+补充包到账后 `150/200`：
+
+```json
+{"code":0,"data":{"is_member":true,"quota_remaining":150,"quota_total":200,"balance":150,"can_buy_pack":true},"message":""}
+```
+
+用完为 0（字段保留）`0/150`：
+
+```json
+{"code":0,"data":{"is_member":true,"quota_remaining":0,"quota_total":150,"balance":0,"can_buy_pack":true},"message":""}
+```
+
+提前续费未生效（仍当前周期，例含补充包）`150/200`：
+
+```json
+{"code":0,"data":{"is_member":true,"quota_remaining":150,"quota_total":200,"balance":150,"can_buy_pack":true},"message":""}
+```
+
+新周期生效不结转 `150/150`：
+
+```json
+{"code":0,"data":{"is_member":true,"quota_remaining":150,"quota_total":150,"balance":150,"can_buy_pack":true},"message":""}
+```
+
+到期后非会员：
+
+```json
+{"code":0,"data":{"is_member":false,"can_buy_pack":false,"daily_free_remaining":1},"message":""}
+```
+
 ## 会员权益与邀请码
 
-`GET /api/app/v1/iap/entitlements` 已注册。未登录返回 JSON `401`，`message` 为「未登录或令牌无效」。登录后 `code=0`：`is_member`、`unit=quota`、`display_label=额度`、`can_buy_pack`、`membership`、`subscription`。非会员后两项为 null，不带余额。会员时这两项是同一个对象，并带 `quota_remaining` / `balance`。
+`GET /api/app/v1/iap/entitlements` 已注册。未登录返回 JSON `401`，`message` 为「未登录或令牌无效」。登录后 `code=0`：`is_member`、`unit=quota`、`display_label=额度`、`can_buy_pack`、`membership`、`subscription`。非会员后两项为 null，不带余额。会员时这两项是同一个对象，并带 `quota_remaining` / `balance`（进度分母 `quota_total` 以 `GET /quota` 为准）。
 
 `GET /api/app/v1/invites` 的 `code` 是 6 位 `public_id`，与 `GET /profile` 的 `public_id` 相同。打开链接和绑定只认这 6 位短码。纯数字账号 id 返回「邀请码不正确」。

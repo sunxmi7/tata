@@ -958,13 +958,46 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Authorization'
       description: |
-        必须登录。
+        必须登录。展示用读接口；不改变账本扣减 / 结转 / 失效写路径。
+        display_label 与 paid_label 均为「额度」。
         quota_cost 未配置时为 null，quota_cost_configured=false。
         followup_limit 为每条解读可追问次数，种子默认 5，null 不限制。
-        免费用户不返回额度余额。会员返回 quota_remaining。display_label 与 paid_label 均为「额度」。
+
+        ## 非会员（is_member=false）
+        - **不返回** `quota_remaining` / `quota_total` / `balance`。
+        - **必返** `daily_free_remaining`：非负整数；按当前业务日 `cycle` 与扣减记录计算
+          （并账读 `daily_free_balance`；否则 `daily_free_count −` 本业务日 `quota_use` 条数）。
+          用完为 `0`，字段不能省略。
+        - 邀请奖励、管理员赠送仍用各自字段：`invite_remaining`、`admin_grant_free_remaining`
+          （以及 `invite_count` / `max_invites`）。不含在 `daily_free_remaining` 内。
+        - `priority` 示例：「注册赠送 → 邀请奖励 → 兑换免费次数」。
+
+        ## 会员（is_member=true）
+        - 同一快照（先 `expireQuotaLots`，再读进度）返回：
+          - `quota_remaining`：当前可用统一额度，非负整数；用完为 `0`（不省略）。
+          - `quota_total`：当前生效会员周期用于进度条的额度总量；非负整数或 `null`。
+          - `balance`：与 `quota_remaining` 同值。
+        - 不返回 `daily_free_remaining`。
+        - 当 `quota_total > 0` 时保证 `0 ≤ quota_remaining ≤ quota_total`。
+        - `quota_total` 为 `null` 或 `0` 时：客户端只显示余额，不画进度分母。
+        - `can_buy_pack=true`；`priority` 为「会员统一额度」。
+
+        ## quota_total 口径（与账本一致，只读）
+        - 计入：本周期**实际到账**的会员额度 + 按现有规则仍可用的期初（当前实现见下「结转」）。
+        - 补充包：仅在实际到账后余额与总量同时加；待支付、待入账、重复回调不加总量。
+        - 消耗只减余额；原扣减撤销 / 退回只恢复余额，总量不变。
+        - 读路径实现：取最近一次 `iap_period_refresh` / `iap_restore_period_refresh` 起
+          （若无刷新 lot 则取全部）仍未过期 `quota_lots.total` 之和（含已扣光批次）。
+          仅有历史余额、无 lots 时 `quota_total=null`。
+
+        ## 现有结转 / 失效（写路径未为本字段改动）
+        - 新周期 `iap_period_refresh` / `iap_restore_period_refresh`：先清零全部 lot remaining
+          与余额，再入账本期 → **不结转**上期剩余。到账 150 → `150/150`。
+        - 提前续费：`pending_*` 未生效前仍返回**当前**周期的 remaining/total。
+        - 到期：清零可用额度（丢弃，不冻结）；转非会员后走非会员契约。
       responses:
         '200':
-          description: data 为 QuotaView。
+          description: data 为 QuotaView。按是否会员分流字段。
           content:
             application/json:
               schema:
@@ -974,6 +1007,157 @@ paths:
                     properties:
                       data:
                         $ref: '#/components/schemas/QuotaView'
+              examples:
+                会员_补充包到账前:
+                  summary: 本周期到账 150，已消耗 50 → 100/150
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      cycle: '2026-12-02'
+                      is_member: true
+                      can_buy_pack: true
+                      quota_remaining: 100
+                      quota_total: 150
+                      balance: 100
+                      membership:
+                        sku_kind: month
+                        status: active
+                        type_label: 月度会员
+                      priority: 会员统一额度
+                      display_label: 额度
+                      paid_label: 额度
+                      free_label: 次数
+                      followup_limit: 5
+                      quota_cost: null
+                      quota_cost_configured: false
+                会员_补充包到账后:
+                  summary: 100/150 时补充包实际到账 50 → 150/200
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      cycle: '2026-12-02'
+                      is_member: true
+                      can_buy_pack: true
+                      quota_remaining: 150
+                      quota_total: 200
+                      balance: 150
+                      membership:
+                        sku_kind: month
+                        status: active
+                        type_label: 月度会员
+                      priority: 会员统一额度
+                      display_label: 额度
+                会员_额度用完:
+                  summary: 用完仍返回 0；字段保留，进度为 0/150
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      cycle: '2026-12-02'
+                      is_member: true
+                      can_buy_pack: true
+                      quota_remaining: 0
+                      quota_total: 150
+                      balance: 0
+                      membership:
+                        sku_kind: month
+                        status: active
+                        type_label: 月度会员
+                      priority: 会员统一额度
+                      display_label: 额度
+                会员_提前续费未生效:
+                  summary: pending 续期未生效，仍返回当前周期进度
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      cycle: '2026-12-02'
+                      is_member: true
+                      can_buy_pack: true
+                      quota_remaining: 150
+                      quota_total: 200
+                      balance: 150
+                      membership:
+                        sku_kind: month
+                        status: active
+                        type_label: 月度会员
+                      priority: 会员统一额度
+                      display_label: 额度
+                会员_新周期生效不结转:
+                  summary: 新周期 refresh 到账 150，不结转上期 → 150/150
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      cycle: '2026-12-02'
+                      is_member: true
+                      can_buy_pack: true
+                      quota_remaining: 150
+                      quota_total: 150
+                      balance: 150
+                      membership:
+                        sku_kind: month
+                        status: active
+                        type_label: 月度会员
+                      priority: 会员统一额度
+                      display_label: 额度
+                会员_历史账本总量未知:
+                  summary: 仅有余额无 lots → remaining 有值、total 为 null；客户端只显示余额
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      cycle: '2026-12-02'
+                      is_member: true
+                      can_buy_pack: true
+                      quota_remaining: 100
+                      quota_total: null
+                      balance: 100
+                      membership:
+                        sku_kind: month
+                        status: active
+                        type_label: 月度会员
+                      priority: 会员统一额度
+                      display_label: 额度
+                到期后_非会员:
+                  summary: 到期清零后转非会员契约；无 quota_*，必有 daily_free_remaining
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      cycle: '2026-12-02'
+                      is_member: false
+                      can_buy_pack: false
+                      daily_free_remaining: 1
+                      invite_remaining: 0
+                      invite_count: 0
+                      max_invites: 5
+                      admin_grant_free_remaining: 0
+                      priority: 注册赠送 → 邀请奖励 → 兑换免费次数
+                      display_label: 额度
+                      paid_label: 额度
+                      free_label: 次数
+                      followup_limit: 5
+                      quota_cost: null
+                      quota_cost_configured: false
+                非会员_每日免费用完:
+                  summary: daily_free_remaining 为 0 仍必返，不能省略
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      cycle: '2026-12-02'
+                      is_member: false
+                      can_buy_pack: false
+                      daily_free_remaining: 0
+                      invite_remaining: 0
+                      invite_count: 0
+                      max_invites: 5
+                      admin_grant_free_remaining: 0
+                      priority: 注册赠送 → 邀请奖励 → 兑换免费次数
+                      display_label: 额度
         '401':
           $ref: '#/components/responses/Unauthorized'
   /api/app/v1/iap/entitlements:
@@ -4070,38 +4254,44 @@ components:
     QuotaView:
       type: object
       description: |
-        按当前是否会员分流。免费用户返回注册赠送、邀请和兑换免费次数，不返回额度余额，也不再返回每日免费。
-        会员返回统一额度 quota_remaining。
-        免费扣费顺序：注册赠送 → 邀请奖励 → 兑换免费次数 → 开通会员。不再发放每日免费。
+        GET /api/app/v1/quota 的 data。按是否会员分流字段（详见该 path 的 description 与 examples）。
+
+        非会员：不返回 quota_remaining / quota_total / balance；必返 daily_free_remaining（用完为 0）；
+        邀请与管理员赠送用 invite_remaining / admin_grant_free_remaining。
+        会员：同一快照返回 quota_remaining（用完为 0）与 quota_total（int 或 null）；不返回 daily_free_remaining。
+        当 quota_total > 0 时 0 ≤ quota_remaining ≤ quota_total；total 为 null/0 时客户端只显示余额。
+
+        扣费顺序（非会员）：注册赠送 → 邀请奖励 → 兑换免费次数 → 开通会员。
         会员每次扣 quota_settings.quota_cost；未配置为 null。池子大于 0 但不够时只提示额度不足。
         followup_limit 为每条解读可追问次数，种子默认 5，null 不限制。
       properties:
         cycle:
           type: string
-          description: 业务日，默认按用户时区、重置点为北京时间 08:00。
+          description: 业务日，默认按用户时区、重置点为北京时间 08:00。非会员 daily_free_remaining 按此日计算。
           example: '2026-10-26'
         reset_at:
           type: string
-          description: 已不再返回。每日免费和 08:00 刷新已取消。
+          description: 历史字段。当前 App 契约可不依赖。
         daily_free_used:
           type: boolean
-          description: 已不再返回。
+          description: 历史字段。请用 daily_free_remaining。
         daily_free_count:
           type: integer
-          description: 已不再返回。
+          description: 历史字段。配额上限在服务端配置；App 看 daily_free_remaining。
         daily_slot_count:
           type: integer
-          description: 已不再返回。今日和明日是同账号、同目标日一份结果。
+          description: 历史字段。今日和明日是同账号、同目标日一份结果。
         daily_free_remaining:
           type: integer
           minimum: 0
           description: |
             非会员必返。当前业务日剩余的每日免费占卜次数（非负整数）。
             按 daily_free_balance（并账）或 quota_settings.daily_free_count 减去本业务日 quota_use 条数计算。
-            已用完为 0（不会省略字段）。不含邀请奖励与人工补发。会员响应不返回本字段。
+            已用完为 0（不会省略字段）。不含邀请奖励与人工补发（见 invite_remaining / admin_grant_free_remaining）。
+            会员响应不返回本字段。
         daily_used_flags:
           type: integer
-          description: 已不再返回。
+          description: 历史字段。
         reward_remaining:
           type: integer
           description: 历史字段。旧注册奖励余额已下线。新的注册赠送见 registration_gift。
@@ -4111,7 +4301,7 @@ components:
           description: 登录用户的注册赠送记录。间隔未配置时 granted_at 为 null、remaining 为 0。未登录不返回。
         invite_remaining:
           type: integer
-          description: 邀请奖励剩余次数。不过日清。仅免费用户返回。
+          description: 邀请奖励剩余次数。不过日清。仅免费用户返回。不计入 daily_free_remaining。
         invite_count:
           type: integer
           description: 已成功邀请人数。上限 5。
@@ -4121,30 +4311,37 @@ components:
           description: 邀请人数上限。
         is_member:
           type: boolean
-          description: 当前是否有效会员。
+          description: 当前是否有效会员。决定下方额度字段或每日免费字段哪一套出现。
         can_buy_pack:
           type: boolean
           description: 是否可买额度补充包。仅会员为 true。
         quota_remaining:
           type: integer
           minimum: 0
-          description: 会员当前可用统一额度。用完为 0（不省略）。免费用户不返回。
+          description: |
+            会员当前可用统一额度（非负整数）。用完为 0（不省略）。
+            与 quota_total 同源快照。免费用户 / 非会员不返回。
         quota_total:
           type: integer
           nullable: true
           minimum: 0
           description: |
             会员进度条用的当前周期额度总量。与 quota_remaining 同源快照。
-            取最近一次 iap_period_refresh / iap_restore_period_refresh 起（若无则全部）
-            仍未过期的 quota_lots.total 之和（含已扣光批次）。补充包实际到账后同时抬高总量。
-            无法从批次重建时为 null。免费用户不返回。总量为 0 或 null 时客户端只显示余额。
+            取值：最近一次 iap_period_refresh / iap_restore_period_refresh 起（若无则全部）
+            仍未过期的 quota_lots.total 之和（含已扣光批次）。
+            本周期实际到账计入；待支付 / 待入账 / 重复回调不加。补充包实际到账后余额与总量同时加。
+            消耗只减 remaining；退回原扣减只恢复 remaining，总量不变。
+            新周期 refresh 先清零再入账、不结转上期 → 到账 150 即为 150/150。
+            提前续费未生效仍返回当前周期总量。历史账本无法从 lots 重建时为 null。
+            免费用户不返回。总量为 0 或 null 时客户端只显示余额（不画分母）。
+            当本字段 > 0 时保证 0 ≤ quota_remaining ≤ quota_total。
         membership:
           allOf:
             - $ref: '#/components/schemas/MembershipSummary'
           description: 当前会员摘要。非会员为 null 或不出现。
         admin_grant_free_remaining:
           type: integer
-          description: 人工补发的免费次数剩余。仅免费用户返回。
+          description: 人工补发的免费次数剩余。仅免费用户返回。不计入 daily_free_remaining。
         subscription_prompt_required:
           type: boolean
           description: 合并账号后订阅需要用户选择时为 true。
@@ -4176,7 +4373,8 @@ components:
           description: UI 展示名。
         balance:
           type: integer
-          description: 会员统一额度。免费用户不返回。
+          minimum: 0
+          description: 与 quota_remaining 相同。仅会员返回。
         followup_limit:
           type: integer
           nullable: true

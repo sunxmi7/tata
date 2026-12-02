@@ -1457,9 +1457,10 @@ components:
     QuotaView:
       type: object
       description: |
-        按当前是否会员分流。免费用户返回今日免费 / 邀请 / 人工补发，不返回额度余额。
-        会员返回统一额度 quota_remaining，不返回每日免费。
-        免费扣费顺序：今日免费（全局 1 次，含普通≤3 张牌与今日/明日）→ 邀请奖励 → 人工补发 → 开通会员。
+        GET /api/app/v1/quota 的 data。App 详细口径与 examples 见 openapi-app.yaml。
+        非会员：不返回额度余额字段；必返 daily_free_remaining（用完为 0）；邀请 / 人工补发用各自字段。
+        会员：同一快照返回 quota_remaining（用完为 0）与 quota_total（int 或 null）；不返回每日免费。
+        免费扣费顺序：今日免费 → 邀请奖励 → 人工补发 → 开通会员。
         会员每次扣 quota_settings.quota_cost；未配置为 null，quota_outcome=quota_cost_unconfigured。
         followup_limit 为每条解读可追问次数，种子默认 5，null 不限制。
       properties:
@@ -1547,7 +1548,9 @@ components:
         quota_remaining:
           type: integer
           minimum: 0
-          description: 会员当前可用统一额度。用完为 0（不省略）。免费用户不返回。
+          description: |
+            会员当前可用统一额度（非负整数）。用完为 0（不省略）。
+            与 quota_total 同源快照。免费用户 / 非会员不返回。
         quota_total:
           type: integer
           nullable: true
@@ -1555,15 +1558,19 @@ components:
           description: |
             会员进度条用的当前周期额度总量。与 quota_remaining 同源快照。
             取最近一次 iap_period_refresh / iap_restore_period_refresh 起（若无则全部）
-            仍未过期的 quota_lots.total 之和（含已扣光批次）。补充包实际到账后同时抬高总量。
-            无法从批次重建时为 null（如仅有历史余额、无 lots）。
+            仍未过期的 quota_lots.total 之和（含已扣光批次）。
+            本周期实际到账计入；待支付 / 待入账 / 重复回调不加。补充包实际到账后余额与总量同时加。
+            消耗只减 remaining；退回只恢复 remaining，总量不变。
+            新周期 refresh 先清零再入账、不结转上期（到账 150 → 150/150）。
+            提前续费未生效仍返回当前周期。历史无法重建时为 null。
             免费用户不返回。总量为 0 或 null 时客户端只显示余额。
+            当本字段 > 0 时保证 0 ≤ quota_remaining ≤ quota_total。
         membership:
           type: object
           description: 当前会员摘要。非会员为 null 或不出现。
         admin_grant_free_remaining:
           type: integer
-          description: 人工补发的免费次数剩余。仅免费用户返回。
+          description: 人工补发的免费次数剩余。仅免费用户返回。不计入 daily_free_remaining。
         subscription_prompt_required:
           type: boolean
           description: 合并账号后订阅需要用户选择时为 true。
@@ -5729,13 +5736,19 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Authorization"
       description: |
-        未登录或免费用户返回今日免费 / 邀请次数，不返回额度余额。
-        会员返回 is_member、membership、quota_remaining。
-        quota_cost / quota_cost 未配置时为 null。
+        必须登录。展示用读接口；不改变账本扣减 / 结转 / 失效写路径。
+        App 契约以 `openapi-app.yaml` 同 path 为准（含 examples）。
+
+        非会员：不返回 quota_remaining / quota_total / balance；必返 daily_free_remaining
+        （按业务日与扣减记录；用完为 0，不省略）；邀请 / 管理员赠送用各自字段。
+        会员：同一快照返回 quota_remaining（用完为 0）与 quota_total（int 或 null）；
+        total > 0 时 0 ≤ remaining ≤ total；total 为 null/0 时客户端只显示余额。
+        新周期 iap_period_refresh / iap_restore_period_refresh 先清零再入账、不结转；
+        提前续费未生效仍返回当前周期；到期清零不冻结并转非会员契约。
         display_label 与 paid_label 均为「额度」。
       responses:
         "200":
-          description: data 为 QuotaView。
+          description: data 为 QuotaView。示例见 openapi-app.yaml 同 path。
           content:
             application/json:
               schema:
