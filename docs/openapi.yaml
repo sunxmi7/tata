@@ -1546,7 +1546,18 @@ components:
           description: 是否可买额度补充包。仅会员为 true。
         quota_remaining:
           type: integer
-          description: 会员统一额度。免费用户不返回。
+          minimum: 0
+          description: 会员当前可用统一额度。用完为 0（不省略）。免费用户不返回。
+        quota_total:
+          type: integer
+          nullable: true
+          minimum: 0
+          description: |
+            会员进度条用的当前周期额度总量。与 quota_remaining 同源快照。
+            取最近一次 iap_period_refresh / iap_restore_period_refresh 起（若无则全部）
+            仍未过期的 quota_lots.total 之和（含已扣光批次）。补充包实际到账后同时抬高总量。
+            无法从批次重建时为 null（如仅有历史余额、无 lots）。
+            免费用户不返回。总量为 0 或 null 时客户端只显示余额。
         membership:
           type: object
           description: 当前会员摘要。非会员为 null 或不出现。

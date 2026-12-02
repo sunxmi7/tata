@@ -625,7 +625,7 @@ func (a *App) appQuota(w http.ResponseWriter, r *http.Request) error {
 		if qerr := expireQuotaLots(r.Context(), a.Store, uid); qerr != nil {
 			return qerr
 		}
-		quota, qerr := loadQuotaBalance(r.Context(), a.Store, uid)
+		quota, total, qerr := loadQuotaProgress(r.Context(), a.Store, uid)
 		if qerr != nil {
 			return qerr
 		}
@@ -633,8 +633,11 @@ func (a *App) appQuota(w http.ResponseWriter, r *http.Request) error {
 			"sku_kind": memberKind, "status": "active", "expires_at": memberExp,
 			"auto_renew": nullBool(memberAuto), "type_label": label,
 		}
+		// Always emit remaining as a JSON number (including 0). total is an int
+		// or null when the current-period progress base cannot be reconstructed.
 		out["quota_remaining"] = quota
 		out["balance"] = quota
+		out["quota_total"] = total
 		out["priority"] = T(r.Context(), "会员统一额度")
 	} else {
 		var invited int

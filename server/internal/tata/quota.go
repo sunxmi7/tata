@@ -904,6 +904,61 @@ func loadQuotaBalance(ctx context.Context, q rowQuery, uid int64) (int, error) {
 	return n, err
 }
 
+// loadQuotaProgress returns the member pool remaining and the progress total from
+// the same post-expire snapshot. remaining is always a non-negative balance.
+//
+// total is the sum of quota_lots.total for lots that belong to the current
+// membership period after expireQuotaLots:
+//   - If a period refresh lot exists (iap_period_refresh /
+//     iap_restore_period_refresh), only that lot and later lots count. Older
+//     lots zeroed by period refresh keep their historical total rows but are
+//     excluded so a new period recalculates as "this period's credited amount
+//     (+ any post-refresh pack credits)", not a running sum of all history.
+//   - If there is no refresh lot (seeded / admin-only / pack-only windows),
+//     all still-unexpired lots count.
+// Fully spent lots (remaining=0) in the current window still contribute their
+// total so a zero balance can render as 0/total. When there are no countable
+// lots (legacy balance-only accounts), total is nil so the client shows
+// balance alone. Does not change ledger, spend, carry, or expiry behavior.
+func loadQuotaProgress(ctx context.Context, q rowQuery, uid int64) (remaining int, total any, err error) {
+	remaining, err = loadQuotaBalance(ctx, q, uid)
+	if err != nil {
+		return 0, nil, err
+	}
+	if remaining < 0 {
+		remaining = 0
+	}
+	var lots int
+	var sumTotal int
+	err = q.QueryRow(ctx, `
+		WITH cycle AS (
+			SELECT id FROM quota_lots
+			WHERE user_id=$1
+			  AND reason IN ('iap_period_refresh','iap_restore_period_refresh')
+			ORDER BY id DESC
+			LIMIT 1
+		)
+		SELECT count(*)::int, COALESCE(SUM(l.total),0)::int
+		FROM quota_lots l
+		WHERE l.user_id=$1
+		  AND (l.expires_at IS NULL OR l.expires_at > now())
+		  AND (
+			NOT EXISTS (SELECT 1 FROM cycle)
+			OR l.id >= (SELECT id FROM cycle)
+		  )`, uid).Scan(&lots, &sumTotal)
+	if err != nil {
+		return 0, nil, err
+	}
+	if lots == 0 {
+		return remaining, nil, nil
+	}
+	if remaining > sumTotal {
+		// Snapshot is inconsistent with lot totals; do not invent a progress bar.
+		return remaining, nil, nil
+	}
+	return remaining, sumTotal, nil
+}
+
 func loadPlayCost(ctx context.Context, ex execer, readingID int64) (int, bool, error) {
 	if readingID > 0 {
 		var cost sql.NullInt64
