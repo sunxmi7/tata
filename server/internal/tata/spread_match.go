@@ -17,7 +17,7 @@ const (
 	matchStatusNoMatch           = "NO_MATCH"
 	matchStatusNoMatchMainIntent = "NO_MATCH_MAIN_INTENT"
 	matchStatusInputNotMatchable = "INPUT_NOT_MATCHABLE"
-	matchStatusFallback          = "FALLBACK"
+	matchStatusConfigIncomplete  = "CONFIG_INCOMPLETE"
 	detectionStatusInvalid       = "invalid"
 	detectionStatusBroad         = "broad"
 	detectionStatusSpecific      = "specific"
@@ -26,6 +26,10 @@ const (
 	mappingValidationSupported   = "supported"
 	structureMatchYes            = "MATCH"
 	structureMatchNo             = "NO_MATCH"
+	zoneBasic                    = "basic"
+	zoneMulti                    = "multi"
+	zoneBasicLabel               = "基础解读"
+	zoneMultiLabel               = "多维解读"
 )
 
 type intentCoverage struct {
@@ -78,6 +82,7 @@ type matchCandidate struct {
 	secondaryCount int
 	structureMatch string
 	priorityRank   int
+	zone           string
 }
 
 var embeddedSpreadMatchConfig = mustLoadSpreadMatchConfig()
@@ -117,6 +122,23 @@ func normalizeSpreadName(name string) string {
 	s = strings.ReplaceAll(s, "/", "")
 	s = strings.ReplaceAll(s, "／", "")
 	return strings.ToLower(s)
+}
+
+// readingZone maps card_count onto the two select-screen regions from 牌阵检测规则.
+func readingZone(cardCount int) (zone, label string) {
+	switch {
+	case cardCount >= 1 && cardCount <= 3:
+		return zoneBasic, zoneBasicLabel
+	case cardCount >= 4:
+		return zoneMulti, zoneMultiLabel
+	default:
+		return "", ""
+	}
+}
+
+func inReadingZone(cardCount int, zone string) bool {
+	z, _ := readingZone(cardCount)
+	return z != "" && z == zone
 }
 
 // buildQuestionMatchSnapshot is the question-detection layer for recommend.
@@ -248,20 +270,28 @@ func (cfg *spreadMatchConfig) priorityRank(structure, code string) int {
 	return 999
 }
 
-func (cfg *spreadMatchConfig) match(snap questionMatchSnapshot, rows []dbSpreadRow) (matchCandidate, string) {
-	empty := matchCandidate{}
-	if snap.DetectionStatus != detectionStatusSpecific {
-		return empty, matchStatusInputNotMatchable
+func candidateLess(a, b matchCandidate) bool {
+	if a.mainCoverage != b.mainCoverage {
+		return a.mainCoverage == coverageDirect && b.mainCoverage != coverageDirect
 	}
-	if strings.TrimSpace(snap.FormalQuestion) == "" || snap.MainIntent == "" || snap.MainStructure == "" {
-		return empty, matchStatusInputNotMatchable
+	if a.secondaryCount != b.secondaryCount {
+		return a.secondaryCount > b.secondaryCount
 	}
-	if snap.IntentRelation == "independent_multi_topic" {
-		return empty, matchStatusInputNotMatchable
+	if a.structureMatch != b.structureMatch {
+		return a.structureMatch == structureMatchYes && b.structureMatch != structureMatchYes
 	}
+	if a.priorityRank != b.priorityRank {
+		return a.priorityRank < b.priorityRank
+	}
+	return a.row.ID < b.row.ID
+}
 
+func (cfg *spreadMatchConfig) collectCandidates(snap questionMatchSnapshot, rows []dbSpreadRow, zone string) []matchCandidate {
 	candidates := make([]matchCandidate, 0, len(rows))
 	for _, row := range rows {
+		if zone != "" && !inReadingZone(row.Count, zone) {
+			continue
+		}
 		entry := cfg.lookupByName(row.Name)
 		if entry == nil || !entry.Recommendable {
 			continue
@@ -270,10 +300,10 @@ func (cfg *spreadMatchConfig) match(snap questionMatchSnapshot, rows []dbSpreadR
 		if !ok {
 			continue
 		}
-		if entry.Code == "05" || entry.Code == "17" {
-			if snap.MainIntent != "I11" || !snap.HasDualOptions {
-				continue
-			}
+		// Dual-path layouts (05/17): I11 requires explicit dual-option evidence.
+		// Other intents still follow the capability table (e.g. 05 admits I10A D).
+		if (entry.Code == "05" || entry.Code == "17") && snap.MainIntent == "I11" && !snap.HasDualOptions {
+			continue
 		}
 		sec := 0
 		for _, intent := range snap.SecondaryIntents {
@@ -281,6 +311,7 @@ func (cfg *spreadMatchConfig) match(snap questionMatchSnapshot, rows []dbSpreadR
 				sec++
 			}
 		}
+		z, _ := readingZone(row.Count)
 		candidates = append(candidates, matchCandidate{
 			row:            row,
 			cfg:            entry,
@@ -288,28 +319,67 @@ func (cfg *spreadMatchConfig) match(snap questionMatchSnapshot, rows []dbSpreadR
 			secondaryCount: sec,
 			structureMatch: cfg.structureMatchStatus(entry, snap.MainStructure),
 			priorityRank:   cfg.priorityRank(snap.MainStructure, entry.Code),
+			zone:           z,
 		})
 	}
-	if len(candidates) == 0 {
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return candidateLess(candidates[i], candidates[j])
+	})
+	return candidates
+}
+
+// match keeps a single best pick across the whole catalog (tests / helpers).
+func (cfg *spreadMatchConfig) match(snap questionMatchSnapshot, rows []dbSpreadRow) (matchCandidate, string) {
+	empty := matchCandidate{}
+	if status := matchSnapshotGate(snap); status != "" {
+		return empty, status
+	}
+	cands := cfg.collectCandidates(snap, rows, "")
+	if len(cands) == 0 {
 		return empty, matchStatusNoMatchMainIntent
 	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		a, b := candidates[i], candidates[j]
-		if a.mainCoverage != b.mainCoverage {
-			return a.mainCoverage == coverageDirect && b.mainCoverage != coverageDirect
-		}
-		if a.secondaryCount != b.secondaryCount {
-			return a.secondaryCount > b.secondaryCount
-		}
-		if a.structureMatch != b.structureMatch {
-			return a.structureMatch == structureMatchYes && b.structureMatch != structureMatchYes
-		}
-		if a.priorityRank != b.priorityRank {
-			return a.priorityRank < b.priorityRank
-		}
-		return a.row.ID < b.row.ID
-	})
-	return candidates[0], matchStatusMatched
+	return cands[0], matchStatusMatched
+}
+
+// matchBothZones picks one best spread in 基础解读 (1–3) and one in 多维解读 (4+).
+// Formal MATCHED only when both zones have a capability-admitted pick.
+func (cfg *spreadMatchConfig) matchBothZones(snap questionMatchSnapshot, rows []dbSpreadRow) (basic, multi matchCandidate, status string) {
+	empty := matchCandidate{}
+	if status := matchSnapshotGate(snap); status != "" {
+		return empty, empty, status
+	}
+	basicCands := cfg.collectCandidates(snap, rows, zoneBasic)
+	multiCands := cfg.collectCandidates(snap, rows, zoneMulti)
+	basicOK := len(basicCands) > 0
+	multiOK := len(multiCands) > 0
+	if basicOK {
+		basic = basicCands[0]
+	}
+	if multiOK {
+		multi = multiCands[0]
+	}
+	switch {
+	case basicOK && multiOK:
+		return basic, multi, matchStatusMatched
+	case !basicOK && !multiOK:
+		return empty, empty, matchStatusNoMatchMainIntent
+	default:
+		// Do not fabricate the missing zone; surface config gap for product mapping.
+		return basic, multi, matchStatusConfigIncomplete
+	}
+}
+
+func matchSnapshotGate(snap questionMatchSnapshot) string {
+	if snap.DetectionStatus != detectionStatusSpecific {
+		return matchStatusInputNotMatchable
+	}
+	if strings.TrimSpace(snap.FormalQuestion) == "" || snap.MainIntent == "" || snap.MainStructure == "" {
+		return matchStatusInputNotMatchable
+	}
+	if snap.IntentRelation == "independent_multi_topic" {
+		return matchStatusInputNotMatchable
+	}
+	return ""
 }
 
 func (a *App) loadOrdinarySpreadsForMatch(ctx context.Context) ([]dbSpreadRow, error) {
@@ -330,38 +400,23 @@ func (a *App) loadOrdinarySpreadsForMatch(ctx context.Context) ([]dbSpreadRow, e
 	return out, rows.Err()
 }
 
-func recommendSpreadItem(r *http.Request, row dbSpreadRow, code, coverage string) map[string]any {
+func recommendSpreadItem(r *http.Request, cand matchCandidate, badge bool) map[string]any {
+	row := cand.row
+	zone, label := readingZone(row.Count)
 	item := map[string]any{
 		"id": row.ID, "name": T(r.Context(), row.Name), "description": T(r.Context(), row.Desc),
-		"short_sentence": row.Short, "card_count": row.Count, "recommended": true,
+		"short_sentence": row.Short, "card_count": row.Count, "recommended": badge,
 		"thumbnail":   absoluteAssetURL(r, deckPreviewURL(row.Thumb)),
 		"depth_group": row.Depth, "depth_label": depthLabel(row.Depth),
+		"category": zone, "category_label": label,
 	}
-	if code != "" {
-		item["spread_code"] = code
+	if cand.cfg != nil && cand.cfg.Code != "" {
+		item["spread_code"] = cand.cfg.Code
 	}
-	if coverage != "" {
-		item["coverage"] = coverage
+	if cand.mainCoverage != "" {
+		item["coverage"] = cand.mainCoverage
 	}
 	return item
-}
-
-// pickFallbackSpread prefers DB recommended, then first quick-group, then first ordinary row.
-func pickFallbackSpread(rows []dbSpreadRow) (dbSpreadRow, bool) {
-	for _, row := range rows {
-		if row.DBRec {
-			return row, true
-		}
-	}
-	for _, row := range rows {
-		if row.Depth == "quick" {
-			return row, true
-		}
-	}
-	if len(rows) > 0 {
-		return rows[0], true
-	}
-	return dbSpreadRow{}, false
 }
 
 func (a *App) attachRecommendation(r *http.Request, out map[string]any) error {
@@ -387,30 +442,29 @@ func (a *App) attachRecommendation(r *http.Request, out map[string]any) error {
 		return err
 	}
 
-	if snap.DetectionStatus != detectionStatusSpecific || snap.MainIntent == "" || snap.MainStructure == "" {
-		out["match_status"] = matchStatusInputNotMatchable
-		// Broad/invalid: still give one selectable default so App 选阵屏不空。
-		if row, ok := pickFallbackSpread(rows); ok {
-			out["recommended_spreads"] = []map[string]any{recommendSpreadItem(r, row, "", "")}
-			out["match_status"] = matchStatusFallback
-			out["fallback_reason"] = matchStatusInputNotMatchable
-		}
-		return nil
-	}
-
-	best, status := cfg.match(snap, rows)
+	basic, multi, status := cfg.matchBothZones(snap, rows)
 	out["match_status"] = status
-	if status == matchStatusMatched {
-		out["recommended_spreads"] = []map[string]any{
-			recommendSpreadItem(r, best.row, best.cfg.Code, best.mainCoverage),
+	switch status {
+	case matchStatusMatched:
+		// Cross-zone compare: higher fit first; only the winner gets 「推荐牌阵」.
+		first, second := basic, multi
+		if candidateLess(multi, basic) {
+			first, second = multi, basic
 		}
-		return nil
-	}
-	// Specific but no capability hit: fall back so recommend never returns an empty list when catalog exists.
-	if row, ok := pickFallbackSpread(rows); ok {
-		out["recommended_spreads"] = []map[string]any{recommendSpreadItem(r, row, "", "")}
-		out["match_status"] = matchStatusFallback
-		out["fallback_reason"] = status
+		out["recommended_spreads"] = []map[string]any{
+			recommendSpreadItem(r, first, true),
+			recommendSpreadItem(r, second, false),
+		}
+	case matchStatusConfigIncomplete:
+		// Return only real zone hits; never fabricate the missing side or force a badge.
+		list := []map[string]any{}
+		if basic.cfg != nil {
+			list = append(list, recommendSpreadItem(r, basic, false))
+		}
+		if multi.cfg != nil {
+			list = append(list, recommendSpreadItem(r, multi, false))
+		}
+		out["recommended_spreads"] = list
 	}
 	return nil
 }

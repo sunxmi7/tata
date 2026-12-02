@@ -370,10 +370,16 @@ func (a *App) appRecommend(w http.ResponseWriter, r *http.Request) error {
 
 func (a *App) rememberRecommendation(ctx context.Context, readingID int64, payload map[string]any) {
 	list, _ := payload["recommended_spreads"].([]map[string]any)
-	if len(list) == 0 {
-		return
+	var id int64
+	for _, item := range list {
+		if item["recommended"] == true {
+			id, _ = item["id"].(int64)
+			break
+		}
 	}
-	id, _ := list[0]["id"].(int64)
+	if id <= 0 && len(list) > 0 {
+		id, _ = list[0]["id"].(int64)
+	}
 	if id <= 0 {
 		return
 	}
@@ -413,8 +419,8 @@ func (a *App) localDetect(r *http.Request, uid int64, question string) (map[stri
 	switch status {
 	case matchStatusMatched:
 		out["reason"] = "local_match"
-	case matchStatusFallback:
-		out["reason"] = "fallback"
+	case matchStatusConfigIncomplete:
+		out["reason"] = "config_incomplete"
 	case matchStatusInputNotMatchable:
 		out["reason"] = "input_not_matchable"
 	case matchStatusNoMatchMainIntent:
@@ -424,7 +430,7 @@ func (a *App) localDetect(r *http.Request, uid int64, question string) (map[stri
 	}
 	if !member {
 		out["entitlement_note"] = "no_entitlement"
-		if status != matchStatusMatched && status != matchStatusFallback {
+		if status != matchStatusMatched {
 			out["reason"] = "no_entitlement"
 		}
 	}
@@ -1002,11 +1008,9 @@ func (a *App) appSpreadChoices(w http.ResponseWriter, r *http.Request) error {
 	if len(spreads) == 0 {
 		return biz("牌阵不可用")
 	}
-	// Overlay PRD §6.4 local match onto response recommended flags so App that
-	// only reads spread-choices still sees the question-matched spread first.
-	// Explore uses theme catalog spreads; skip question-match overlay.
+	// Overlay 牌阵检测规则 dual-zone picks. Explore uses theme catalog; skip.
 	if kind != "explore" {
-		_ = a.applyLocalRecommendToSpreadChoices(r, id, question, spreads)
+		spreads, _ = a.applyLocalRecommendToSpreadChoices(r, id, question, spreads)
 	}
 	msg := spreadChoiceMessage(spreads)
 	// Ordinary + explore both offer normal/numerology. Tarotist/daily omit
@@ -1069,38 +1073,57 @@ func asInt64OK(v any) (int64, bool) {
 	}
 }
 
-// applyLocalRecommendToSpreadChoices marks at most one spread as recommended
-// (local match or fallback). Does not blank the list when catalog is empty.
-func (a *App) applyLocalRecommendToSpreadChoices(r *http.Request, readingID int64, question string, spreads []map[string]any) int64 {
+// applyLocalRecommendToSpreadChoices overlays 牌阵检测规则 dual-zone picks.
+// On MATCHED: return only the two zone picks (fit order), one recommended=true badge.
+// Otherwise: clear badges and keep the full catalog for manual pick / 更多牌阵.
+func (a *App) applyLocalRecommendToSpreadChoices(r *http.Request, readingID int64, question string, spreads []map[string]any) ([]map[string]any, int64) {
 	payload := map[string]any{"question": strings.TrimSpace(question)}
 	if err := a.attachRecommendation(r, payload); err != nil {
-		return 0
+		return spreads, 0
 	}
+	status, _ := payload["match_status"].(string)
 	list, _ := payload["recommended_spreads"].([]map[string]any)
-	if len(list) == 0 {
-		// Keep any DB recommended flags already loaded; do not wipe to all-false.
-		return 0
-	}
-	matchedID, _ := list[0]["id"].(int64)
-	if matchedID <= 0 {
-		return 0
-	}
-	matchedIdx := -1
-	for i, item := range spreads {
-		id, _ := item["id"].(int64)
-		isMatch := id == matchedID
-		item["recommended"] = isMatch
-		if isMatch {
-			matchedIdx = i
+	if status != matchStatusMatched || len(list) != 2 {
+		for _, item := range spreads {
+			item["recommended"] = false
 		}
+		return spreads, 0
 	}
-	if matchedIdx > 0 {
-		matched := spreads[matchedIdx]
-		copy(spreads[1:matchedIdx+1], spreads[0:matchedIdx])
-		spreads[0] = matched
+
+	byID := map[int64]map[string]any{}
+	for _, item := range spreads {
+		id, _ := item["id"].(int64)
+		byID[id] = item
+	}
+	ordered := make([]map[string]any, 0, 2)
+	var badgeID int64
+	for _, rec := range list {
+		id, _ := rec["id"].(int64)
+		src := byID[id]
+		if src == nil {
+			continue
+		}
+		badge := rec["recommended"] == true
+		src["recommended"] = badge
+		if zone, _ := rec["category"].(string); zone != "" {
+			src["category"] = zone
+		}
+		if label, _ := rec["category_label"].(string); label != "" {
+			src["category_label"] = label
+		}
+		if badge {
+			badgeID = id
+		}
+		ordered = append(ordered, src)
+	}
+	if len(ordered) != 2 {
+		for _, item := range spreads {
+			item["recommended"] = false
+		}
+		return spreads, 0
 	}
 	a.rememberRecommendation(r.Context(), readingID, payload)
-	return matchedID
+	return ordered, badgeID
 }
 
 func spreadChoiceTitle() string {

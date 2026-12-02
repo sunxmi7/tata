@@ -487,6 +487,7 @@ func (a *App) appSpreads(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer rows.Close()
+	// 更多牌阵：按牌阵检测规则分「基础解读」(1–3) / 「多维解读」(4+)。
 	grouped := map[string][]map[string]any{}
 	for rows.Next() {
 		var id int64
@@ -497,27 +498,35 @@ func (a *App) appSpreads(w http.ResponseWriter, r *http.Request) error {
 		if err := rows.Scan(&id, &name, &nameEN, &desc, &count, &pos, &charged, &recommended, &thumb, &themeKey, &themeTitle, &themeSub, &short, &depth, &quota); err != nil {
 			return err
 		}
-		grouped[depth] = append(grouped[depth], map[string]any{
+		zone, zoneLabel := readingZone(count)
+		if zone == "" {
+			continue
+		}
+		grouped[zone] = append(grouped[zone], map[string]any{
 			"id": id, "name": T(r.Context(), name), "name_en": nameEN, "description": T(r.Context(), desc), "card_count": count,
 			"positions": localizeJSONFields(r.Context(), json.RawMessage(pos), "name", "meaning"),
 			"charged":   charged, "recommended": recommended, "thumbnail": absoluteAssetURL(r, deckPreviewURL(thumb)),
 			"theme_key": themeKey, "theme_title": themeTitle, "theme_subtitle": themeSub,
 			"short_sentence": short,
 			"depth_group":    depth, "depth_label": depthLabel(depth),
+			"category": zone, "category_label": zoneLabel,
 			"quota_cost": quotaCostValue(quota), "price_ledger": quotaLedger(quota),
 		})
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	groups := make([]map[string]any, 0, 3)
-	for _, depth := range []string{"quick", "advanced", "panorama"} {
-		spreads := grouped[depth]
+	groups := make([]map[string]any, 0, 2)
+	for _, zone := range []struct{ key, label string }{
+		{zoneBasic, zoneBasicLabel},
+		{zoneMulti, zoneMultiLabel},
+	} {
+		spreads := grouped[zone.key]
 		if spreads == nil {
 			spreads = []map[string]any{}
 		}
 		groups = append(groups, map[string]any{
-			"depth_group": depth, "depth_label": depthLabel(depth), "title": depthTitle(depth),
+			"category": zone.key, "category_label": zone.label, "title": zone.label,
 			"spreads": spreads,
 		})
 	}

@@ -636,14 +636,19 @@ paths:
     get:
       tags: [首页, 抽牌, 牌阵界面]
       operationId: appListSpreads
-      summary: 可用牌阵
+      summary: 可用牌阵（更多牌阵目录）
       description: |
-        只返回 enabled=true。库内 recommended=true 的排前面，其余按 id。公开，不需要登录。
-        选阵屏角标以 GET /spread-choices 的本地匹配为准，不要只信本接口的 recommended。
-        thumbnail 为缩略图完整 URL（相对 /uploads/... 会拼当前请求的 scheme://host）；未配则为内置默认牌背。管理端已不再上传示意图。
+        普通占卜「更多牌阵」目录。只返回 enabled=true 且 theme_key=''、depth_group≠'' 的 19 套。
+        data 形如 `{ "groups": [ ... ] }`，固定两组，按牌阵检测规则分区：
+        - `category=basic` / `title=基础解读`：card_count 1–3
+        - `category=multi` / `title=多维解读`：card_count ≥4
+        组级**不再**返回 `depth_group` / `depth_label`（旧三组 quick/advanced/panorama 已弃用）；
+        条目仍带回库内 `depth_group` / `depth_label`，并新增 `category` / `category_label`。
+        选阵屏「推荐牌阵」角标以 GET /spread-choices（或 POST /recommend）的本地匹配为准，不要只信本接口条目上的 `recommended`（那是库内运营字段）。
+        thumbnail 为缩略图完整 URL；未配则为内置默认牌背。公开，不需要登录。
       responses:
         '200':
-          description: data 为牌阵数组。
+          description: data.groups 固定 2 组（基础解读、多维解读）。
           content:
             application/json:
               schema:
@@ -652,9 +657,39 @@ paths:
                   - type: object
                     properties:
                       data:
-                        type: array
-                        items:
-                          $ref: '#/components/schemas/Spread'
+                        $ref: '#/components/schemas/SpreadCatalog'
+              examples:
+                更多牌阵:
+                  summary: 两组目录
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      groups:
+                        - category: basic
+                          category_label: 基础解读
+                          title: 基础解读
+                          spreads:
+                            - id: 1
+                              name: 单张牌占卜
+                              card_count: 1
+                              category: basic
+                              category_label: 基础解读
+                              depth_group: quick
+                              depth_label: 快速指引
+                              recommended: false
+                        - category: multi
+                          category_label: 多维解读
+                          title: 多维解读
+                          spreads:
+                            - id: 8
+                              name: 简单十字牌阵
+                              card_count: 4
+                              category: multi
+                              category_label: 多维解读
+                              depth_group: advanced
+                              depth_label: 进阶分析
+                              recommended: false
   /api/app/v1/explore/topics:
     get:
       tags: [探索]
@@ -1699,11 +1734,12 @@ paths:
       operationId: appRecommend
       summary: 推荐牌阵
       description: |
-        不调用模型。按 PRD §6.4 本地问题→牌阵匹配：从问题检测快照（invalid/broad/specific + main_intent/main_structure）
-        对照嵌入的 19 套普通牌阵能力配置，返回 1 个 recommended_spreads（目录为空时才是 0）。
-        match_status：MATCHED（能力命中）/ FALLBACK（无命中或宽泛/无效时的目录兜底，附 fallback_reason）/
-        NO_MATCH / NO_MATCH_MAIN_INTENT / INPUT_NOT_MATCHABLE（仅当目录也无可用牌阵时）。mapping_status 为 draft_v1。
-        每项含 id、name、description、short_sentence、card_count、recommended、thumbnail、depth_group、depth_label。
+        不调用模型。按牌阵检测规则本地问题→牌阵匹配：从问题检测快照（invalid/broad/specific + main_intent/main_structure）
+        对照嵌入的 19 套普通牌阵能力配置，分别在基础解读（1–3 张）与多维解读（4+ 张）各选出一套，
+        MATCHED 时 recommended_spreads 固定 2 条，全页仅一条 recommended=true（适配更高者）。
+        match_status：MATCHED / CONFIG_INCOMPLETE（某一区无合格候选，不伪造补位）/
+        NO_MATCH / NO_MATCH_MAIN_INTENT / INPUT_NOT_MATCHABLE（宽泛/无效，不兜底伪造）。mapping_status 为 draft_v1。
+        每项另含 category / category_label（basic 基础解读 / multi 多维解读）。
         已登录带令牌。未登录不带令牌，query 带 device_id。
       parameters:
         - $ref: '#/components/parameters/DivinationAuthorization'
@@ -1730,12 +1766,20 @@ paths:
       summary: 牌阵选项
       description: |
         返回这一次占卜的牌阵选项，包在 messages 里，一条类型十六（kind=cards，style=choose）。
-        普通占卜：theme_key 为空的牌阵 + 常规/灵数抽牌方式；recommended 按该次问题的本地匹配（与 POST /recommend 同源 §6.4）覆盖。
-        探索：只返回对应 theme_key 的主题牌阵（创建未带 theme_key 时返回全部探索阵）；与普通一样带 draw_modes，POST /spread 提交 draw_mode=normal|numerology。
-        塔罗师：普通牌阵列表，不带 draw_modes；提交 draw_mode 会「抽牌方式不正确」。
-        spreads[] 含 positions（阵位）。登录用户另在 data 顶层带 deck / deck_back_url（当前牌组卡背，供布局）。
-        不再返回 more_spreads。完整分组目录走 GET /spreads；探索主题目录也可走 GET /explore/topics。
-        未登录不带令牌，query 带 device_id。
+
+        **普通占卜（与 POST /recommend 同源本地匹配）：**
+        - 能力双区均命中（match 等价 MATCHED）：`spreads` **只含 2 条**——基础解读（1–3 张）与多维解读（4+）各一套，
+          按适配程度排序；全页仅一条 `recommended=true`（「推荐牌阵」角标），另一条为 false。
+          MATCHED 条目可带 `category` / `category_label`（basic/多维）。其余牌阵不进本列表，走 GET /spreads。
+        - 未正式双区命中（宽泛/无效 → INPUT_NOT_MATCHABLE，或缺区 → CONFIG_INCOMPLETE，或主意图无命中）：
+          返回普通牌阵**完整目录**，且全部 `recommended=false`（不再 FALLBACK 伪造角标）。
+        - 带 `draw_modes`（常规/灵数）。
+
+        **探索：** 只返回对应 theme_key 的主题牌阵（创建未带则全部探索阵）；同样带 draw_modes；不做上述双区裁剪。
+        **塔罗师：** 普通牌阵列表，不带 draw_modes；提交 draw_mode 会「抽牌方式不正确」。
+
+        spreads[] 含 positions。登录用户 data 顶层可带 deck / deck_back_url。
+        不再返回 more_spreads。未登录不带令牌，query 带 device_id。
       parameters:
         - $ref: '#/components/parameters/DivinationAuthorization'
         - $ref: '#/components/parameters/DeviceIdQuery'
@@ -3916,7 +3960,10 @@ components:
             $ref: '#/components/schemas/DrawnCard'
         spreads:
           type: array
-          description: 类型十六当前可选牌阵卡。
+          description: |
+            类型十六当前可选牌阵卡（含 positions）。不再返回 more_spreads。
+            普通 MATCHED：固定 2 条（基础+多维），至多一条 recommended=true，可带 category。
+            未匹配：完整普通目录且 recommended 全 false。探索/塔罗师见接口说明。
           items:
             $ref: '#/components/schemas/ConversationSpreadChoice'
         draw_mode_label:
@@ -3948,7 +3995,9 @@ components:
           description: true 时该格标红。
     ConversationSpreadChoice:
       type: object
-      description: 类型十六（cards+choose）里的一张牌阵卡。
+      description: |
+        类型十六（cards+choose）里的一张牌阵卡。
+        普通 MATCHED 时列表长度固定 2，且至多一条 recommended=true。
       properties:
         id:
           type: integer
@@ -3965,7 +4014,7 @@ components:
           description: 短句；没有则为空字符串。
         card_count:
           type: integer
-          description: 张数。
+          description: 张数。1–3 属基础解读，≥4 属多维解读。
         positions:
           type: array
           description: 阵位列表（与 spreads.positions 同形），供布局。
@@ -3973,13 +4022,24 @@ components:
             $ref: '#/components/schemas/Position'
         recommended:
           type: boolean
-          description: true 时画面显示「推荐牌阵」（spread-choices 上由本地匹配覆盖）。
+          description: |
+            true 时画面显示「推荐牌阵」。普通占卜由本地双区匹配覆盖：MATCHED 时全页至多一条 true；
+            未匹配时全部为 false。
         selected:
           type: boolean
           description: 当前占卜是否已选中该阵。
         thumbnail:
           type: string
           description: 缩略图绝对 URL；无图可为空字符串。
+        category:
+          type: string
+          description: |
+            MATCHED 双区推荐时返回：basic（基础解读）或 multi（多维解读）。
+            未匹配的完整目录项可能省略。
+          enum: [basic, multi]
+        category_label:
+          type: string
+          description: category 的中文名：基础解读 / 多维解读。MATCHED 时随 category 返回。
     ConversationDrawMode:
       type: object
       description: 类型十六里的一种抽牌方式。
@@ -4110,10 +4170,19 @@ components:
           description: 已废弃旧收费开关，仅库内残留；App 与结算均忽略。普通占卜扣次看 quota_cost。
         depth_group:
           type: string
-          description: 普通占卜分组。quick 快速指引，advanced 进阶分析，panorama 深度全景。空字符串表示不是这 19 套。不是免费白名单。
+          description: |
+            库内运营深度标签（条目级）。quick 快速指引，advanced 进阶分析，panorama 深度全景。
+            空字符串表示不是这 19 套。不是免费白名单，也不是 App「更多牌阵」分区键——分区看 category / card_count。
         depth_label:
           type: string
           description: depth_group 的中文名。未分组为空字符串。
+        category:
+          type: string
+          description: App 更多牌阵分区。basic=基础解读（1–3 张），multi=多维解读（≥4 张）。
+          enum: [basic, multi]
+        category_label:
+          type: string
+          description: category 的中文名：基础解读 / 多维解读。
         quota_cost:
           type: integer
           nullable: true
@@ -4124,7 +4193,9 @@ components:
           description: 有扣次时为 quota_count。未标价为 null。不会是会员、补充包、年运或牌组账本。
         recommended:
           type: boolean
-          description: 选阵屏「推荐牌阵」角标。全表最多一张为 true。未推荐为 false，不编造。
+          description: |
+            库内运营角标字段。选阵屏真实「推荐牌阵」以 GET /spread-choices / POST /recommend 为准；
+            本目录接口回传库内值，MATCHED 角标不要只信这里。
         thumbnail:
           type: string
           description: 牌阵缩略图完整 URL。未配置时为内置默认牌背。管理端 UI 已不再上传示意图；已配置的 http(s) 地址原样返回。
@@ -4140,6 +4211,35 @@ components:
         short_sentence:
           type: string
           description: 牌阵短句。未填为空串，不编造。
+    SpreadCatalog:
+      type: object
+      description: GET /spreads 响应 data。更多牌阵按基础解读 / 多维解读两组。
+      properties:
+        groups:
+          type: array
+          minItems: 2
+          maxItems: 2
+          description: 固定顺序：[基础解读, 多维解读]。组级无 depth_group。
+          items:
+            $ref: '#/components/schemas/SpreadCatalogGroup'
+    SpreadCatalogGroup:
+      type: object
+      properties:
+        category:
+          type: string
+          enum: [basic, multi]
+          description: basic=基础解读（1–3 张），multi=多维解读（≥4 张）。
+        category_label:
+          type: string
+          description: 基础解读 / 多维解读。
+        title:
+          type: string
+          description: 与 category_label 相同，供区头展示。
+        spreads:
+          type: array
+          description: 该区启用中的普通牌阵；无条目时为空数组。
+          items:
+            $ref: '#/components/schemas/Spread'
     ExploreTopics:
       type: object
       properties:
@@ -5207,8 +5307,9 @@ components:
         recommended_spreads:
           type: array
           description: |
-            推荐结果，通常 1 条（MATCHED 或 FALLBACK）；仅目录为空时为 0。recommended=true。
-            每项含 id、name、description（牌阵含义）、short_sentence、card_count、recommended、thumbnail、depth_group、depth_label。
+            MATCHED 时固定 2 条（基础解读 + 多维解读），按适配程度排序，仅一条 recommended=true。
+            CONFIG_INCOMPLETE 时仅含实际命中的区（0–1），recommended 均为 false（不伪造缺区）。
+            INPUT_NOT_MATCHABLE / NO_MATCH_* 时为空（不再 FALLBACK）。
           items:
             type: object
             properties:
@@ -5225,21 +5326,38 @@ components:
                 type: integer
               recommended:
                 type: boolean
+                description: MATCHED 时至多一条为 true。
               thumbnail:
                 type: string
               depth_group:
                 type: string
               depth_label:
                 type: string
+              category:
+                type: string
+                description: basic（基础解读）或 multi（多维解读）。
+                enum: [basic, multi]
+              category_label:
+                type: string
+                description: 基础解读 / 多维解读。
+              spread_code:
+                type: string
+                description: 能力配置中的牌阵 code（如 01）；兜底/非命中项可省略。
+              coverage:
+                type: string
+                description: 主诉求覆盖 D（直接）或 C（组合）；非命中项可省略。
         match_status:
           type: string
           description: |
-            MATCHED（能力命中）、FALLBACK（无命中/宽泛/无效时的目录兜底，见 fallback_reason）、
-            NO_MATCH、NO_MATCH_MAIN_INTENT、INPUT_NOT_MATCHABLE（目录也无可用牌阵时）。
-          enum: [MATCHED, FALLBACK, NO_MATCH, NO_MATCH_MAIN_INTENT, INPUT_NOT_MATCHABLE]
-        fallback_reason:
+            MATCHED（两区均有合格候选）、CONFIG_INCOMPLETE（仅一区命中，不伪造另一区）、
+            NO_MATCH、NO_MATCH_MAIN_INTENT、INPUT_NOT_MATCHABLE（宽泛/无效，不兜底）。
+            已移除 FALLBACK。
+          enum: [MATCHED, CONFIG_INCOMPLETE, NO_MATCH, NO_MATCH_MAIN_INTENT, INPUT_NOT_MATCHABLE]
+        reason:
           type: string
-          description: match_status=FALLBACK 时保留原匹配结论（如 INPUT_NOT_MATCHABLE / NO_MATCH_MAIN_INTENT）。
+          description: |
+            便于客户端分支：local_match / config_incomplete / input_not_matchable /
+            no_match_main_intent / no_match；非会员且未 MATCHED 时可能为 no_entitlement。
         mapping_status:
           type: string
           description: 能力映射配置状态；当前嵌入 draft_v1（PRD §6.4 草案，priority 为 draft_accepted_by_product）。
@@ -5252,6 +5370,12 @@ components:
         main_structure:
           type: string
           description: 主结构代码，如 S01、S02。
+        has_dual_options:
+          type: boolean
+          description: 具体问题时若识别为二选一才为 true；否则可省略。
+        priority_status:
+          type: string
+          description: 结构优先级表状态；当前为 draft_accepted_by_product。
     CreateReadingBody:
       type: object
       additionalProperties: false

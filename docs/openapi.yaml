@@ -640,7 +640,9 @@ components:
             $ref: "#/components/schemas/DrawnCard"
         spreads:
           type: array
-          description: 类型十六当前可选牌阵卡（含 positions）。不再返回 more_spreads。
+          description: |
+            类型十六当前可选牌阵卡（含 positions）。不再返回 more_spreads。
+            普通 MATCHED 时长度固定 2（基础+多维各一，至多一条 recommended=true）；未匹配时为完整目录且无角标。
           items:
             $ref: "#/components/schemas/ConversationSpreadChoice"
         draw_mode_label:
@@ -672,7 +674,8 @@ components:
           description: true 时该格标红。
     ConversationSpreadChoice:
       type: object
-      description: 类型十六（cards+choose）里的一张牌阵卡。
+      description: |
+        类型十六（cards+choose）里的一张牌阵卡。普通 MATCHED 时列表 2 条且至多一条 recommended=true。
       properties:
         id:
           type: integer
@@ -689,7 +692,7 @@ components:
           description: 短句；没有则为空字符串。
         card_count:
           type: integer
-          description: 张数。
+          description: 张数。1–3 基础解读，≥4 多维解读。
         positions:
           type: array
           description: 阵位列表，供布局。
@@ -697,13 +700,20 @@ components:
             $ref: "#/components/schemas/Position"
         recommended:
           type: boolean
-          description: true 时画面显示「推荐牌阵」（spread-choices 上由本地匹配覆盖）。
+          description: true 时显示「推荐牌阵」。MATCHED 时全页至多一条 true；未匹配时全部 false。
         selected:
           type: boolean
           description: 当前占卜是否已选中该阵。
         thumbnail:
           type: string
           description: 缩略图绝对 URL；无图可为空字符串。
+        category:
+          type: string
+          enum: [basic, multi]
+          description: MATCHED 时返回 basic / multi。
+        category_label:
+          type: string
+          description: 基础解读 / 多维解读。
     ConversationDrawMode:
       type: object
       description: 类型十六里的一种抽牌方式。
@@ -980,7 +990,20 @@ components:
           description: 已废弃旧收费开关，仅库内残留；管理端 UI 不再编辑，更新省略时保留原值。结算看 quota_cost。
         recommended:
           type: boolean
-          description: 库内运营角标字段。App 选阵屏 GET /spread-choices 会按问题本地匹配覆盖；目录 GET /spreads 仍回传本字段。
+          description: 库内运营角标字段。App 选阵屏以 GET /spread-choices 本地匹配为准；目录 GET /spreads 仍回传本字段。
+        depth_group:
+          type: string
+          description: 库内运营深度标签 quick/advanced/panorama；不是更多牌阵分区键。
+        depth_label:
+          type: string
+          description: depth_group 中文名。
+        category:
+          type: string
+          enum: [basic, multi]
+          description: App 更多牌阵分区：basic 基础解读，multi 多维解读。
+        category_label:
+          type: string
+          description: 基础解读 / 多维解读。
         thumbnail:
           type: string
           description: 牌阵缩略图完整 URL。管理端 UI 已不再上传示意图；未配则为内置默认牌背。已配置的 http(s) 地址原样返回。
@@ -1002,6 +1025,31 @@ components:
           items:
             type: string
             example: 他近期会主动联系我吗？
+    SpreadCatalog:
+      type: object
+      description: GET /spreads 的 data。
+      properties:
+        groups:
+          type: array
+          minItems: 2
+          maxItems: 2
+          description: 固定 [基础解读, 多维解读]。
+          items:
+            $ref: "#/components/schemas/SpreadCatalogGroup"
+    SpreadCatalogGroup:
+      type: object
+      properties:
+        category:
+          type: string
+          enum: [basic, multi]
+        category_label:
+          type: string
+        title:
+          type: string
+        spreads:
+          type: array
+          items:
+            $ref: "#/components/schemas/Spread"
     SpreadBody:
       type: object
       additionalProperties: false
@@ -2793,14 +2841,18 @@ components:
         recommended_spreads:
           type: array
           description: |
-            本地 PRD §6.4 匹配结果，0 或 1 条。
-            每项含 id、name、description、short_sentence、card_count、recommended、thumbnail、depth_group、depth_label。
+            MATCHED 时 2 条（基础解读 + 多维解读），仅一条 recommended=true；含 category / category_label。
+            CONFIG_INCOMPLETE 为 0–1 条且 recommended=false；INPUT_NOT_MATCHABLE / NO_MATCH_* 为空（无 FALLBACK）。
           items:
             type: object
             additionalProperties: true
         match_status:
           type: string
-          description: MATCHED / NO_MATCH / NO_MATCH_MAIN_INTENT / INPUT_NOT_MATCHABLE
+          description: MATCHED / CONFIG_INCOMPLETE / NO_MATCH / NO_MATCH_MAIN_INTENT / INPUT_NOT_MATCHABLE（已无 FALLBACK）
+          enum: [MATCHED, CONFIG_INCOMPLETE, NO_MATCH, NO_MATCH_MAIN_INTENT, INPUT_NOT_MATCHABLE]
+        reason:
+          type: string
+          description: local_match / config_incomplete / input_not_matchable / no_match_main_intent / no_match / no_entitlement
         mapping_status:
           type: string
           description: draft_v1
@@ -2809,6 +2861,10 @@ components:
         main_intent:
           type: string
         main_structure:
+          type: string
+        has_dual_options:
+          type: boolean
+        priority_status:
           type: string
     CreateReadingBody:
       type: object
@@ -5624,13 +5680,17 @@ paths:
     get:
       tags: [占卜解读]
       operationId: appListSpreads
-      summary: 可用牌阵
+      summary: 可用牌阵（更多牌阵目录）
       description: |
-        只返回 enabled=true。recommended=true 的排前面，其余按 id。公开，不需要登录。
-        recommended 对应选阵屏「推荐牌阵」角标。thumbnail 为牌阵示意图完整 URL（相对 /uploads/... 会拼当前请求的 scheme://host）；未配则为内置默认牌背。已是 http(s) 的 CDN 地址不改。
+        普通占卜「更多牌阵」目录。只返回 enabled=true 且 theme_key=''、depth_group≠'' 的牌阵。
+        data 为 `{ "groups": [ ... ] }`，固定两组：`basic` 基础解读（1–3 张）、`multi` 多维解读（≥4 张）。
+        组级字段为 category / category_label / title / spreads；组级不再有 depth_group。
+        条目仍含 depth_group / depth_label，并含 category / category_label。
+        选阵「推荐牌阵」角标以 GET /spread-choices（本地匹配）为准，不要只信本接口 recommended。
+        thumbnail 为牌阵示意图完整 URL；未配则为内置默认牌背。公开，不需要登录。
       responses:
         "200":
-          description: data 为牌阵数组。
+          description: data.groups 固定 2 组。
           content:
             application/json:
               schema:
@@ -5639,9 +5699,7 @@ paths:
                   - type: object
                     properties:
                       data:
-                        type: array
-                        items:
-                          $ref: "#/components/schemas/Spread"
+                        $ref: "#/components/schemas/SpreadCatalog"
   /api/app/v1/preset-questions:
     get:
       tags: [占卜解读]
