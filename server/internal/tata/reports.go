@@ -481,11 +481,11 @@ func (a *App) appGetDeckPreference(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	code, available, custom, err := a.resolveUserDeck(r.Context(), uid, r)
+	view, err := a.deckPreferenceView(r.Context(), uid, r)
 	if err != nil {
 		return err
 	}
-	writeOK(w, map[string]any{"code": code, "available": available, "custom_deck": custom})
+	writeOK(w, view)
 	return nil
 }
 
@@ -531,10 +531,10 @@ func (a *App) appPutDeckPreference(w http.ResponseWriter, r *http.Request) error
 			return err
 		}
 	}
-	code, available, custom, err := a.resolveUserDeck(r.Context(), uid, r)
+	view, err := a.deckPreferenceView(r.Context(), uid, r)
 	if err != nil {
 		return err
 	}
-	writeOK(w, map[string]any{"code": code, "available": available, "custom_deck": custom})
+	writeOK(w, view)
 	return nil
 }

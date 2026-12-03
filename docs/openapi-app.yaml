@@ -39,19 +39,19 @@ info:
     语言偏好**不上云**（无 `profile.locale`）。客户端本地保存；App 请求携带 **`Accept-Language`**（推荐 `zh-Hans`、`zh-Hant`、`en`、`ja`、`ko`），亦可传 **`X-Language`**。未带头或无法识别时按 **`zh-Hans`**。服务端用该头查 `server/internal/tata/i18n/*.json`（简体原文为 key），本地化错误 `message`、额度提示、状态/类型标签、牌名、牌组名、预设问题和固定空状态文案；用户协议与隐私政策正文读 `server/internal/tata/legal/*.md`。运营 CMS（帮助正文、活动详情、占卜师文案）和 AI 解读原文仍按入库语言返回。`error_code` 不随语言变化。
 
     ## 未配置的价格、验单与占位
-    - 种子 SKU：`sub_month` / `sub_year` 已填会员价与开通赠送额度（`quota_grant` 100/1500）、年卡 `is_recommended=true` 与专属活动文案；`pack_quota_20/60/100` 为额度补充包（20/60/100 元，额度 50/160/300）；`unlock_yearly` 年运解锁；牌组是 `deck_year` / `deck_bundle` / `deck_single` / `deck_addon`。未配置字段保持 null，不编造。
+    - 种子 SKU（金额单位分，启动时按价目表写回）：`sub_month` 1990 / `tarot.himoou.member.month`，开通额度 100；`sub_year` 8800 / `tarot.himoou.member.year`，开通额度 1500，`is_recommended=true`。`pack_quota_20/60/100` 为 2000/6000/10000，额度 50/160/300，商品号 `tarot.himoou.limit.20/60/100`。`unlock_yearly` 1990 / `tarot.himoou.annual.19.9`。四套单牌共用 `tarot.himoou.tarot.6.6`（680），四套打包 `tarot.himoou.tarot.12`（1200）。年度畅享不单独售卖，包含在年卡里。未配置字段保持 null，不编造。
     - `quota_settings.quota_cost` 现为会员每次扣额度的单价，默认为 null。未配置时会员扣费停住：`quota_outcome=quota_cost_unconfigured`，不猜测单次消耗。
-    - IAP：订阅发放写入统一 `quota_balance`（累加）；`quota_pack` 仅会员可买；`consumable_pack` 验单失败「塔塔币已下线」。
+    - IAP：订阅发放写入统一 `quota_balance`（累加）；`quota_pack` 仅会员可买；`consumable_pack` 已停用。
     - 注册奖励已下线。免费用户扣费顺序：今日免费（全局 1 次）→ 邀请奖励 → 人工补发 → 开通会员。会员只扣统一额度。
     - `POST /api/app/v1/iap/verify`：生产路径在 `apple.iap.realVerify=true` 且密钥齐全时调用 **App Store Server API**；否则为本地映射（`verify_authority=local_legacy`，仅联调）。Play 仍为本地映射。发放量为 null 时 `credit_status=amount_unconfigured`，不写入账。
-    - Android 支付宝为一次性 APP 支付（`alipay.trade.app.pay`），无代扣、无周期扣款。步骤、字段与示例见下方「Android 支付宝」以及 `POST /iap/alipay/prepay`、`POST /iap/alipay/query`、`POST /payment/alipay/notify`。联调注意见 docs/payment-sandbox.md。
+    - Android 支付宝为一次性 APP 支付（`alipay.trade.app.pay`）。步骤、字段与示例见下方「Android 支付宝」以及 `POST /iap/alipay/prepay`、`POST /iap/alipay/query`、`POST /payment/alipay/notify`。联调注意见 docs/payment-sandbox.md。
 
     ## Android 支付宝
-    App 按下面顺序接，不必读服务端代码。`order_str` 只交给支付宝 Android SDK，服务端不提供 Apple Pay，也不提供周期扣款。
+    App 按下面顺序接，不必读服务端代码。`order_str` 只交给支付宝 Android SDK。
 
     1. **登录。** `POST /api/app/v1/auth/login`（或微信、苹果登录）取 `data.accessToken`。之后 Header 写 `Authorization: Bearer <accessToken>`（Bearer 后有一个空格）。缺失或无效为 HTTP 401，`message` 为「未登录或令牌无效」，`error_code=unauthorized`。
     2. **开关。** `GET /api/app/v1/iap/config` 不需要登录。只看 `data.alipay_enabled`。为 false 时不要展示支付宝，prepay 与 query 都会返回「支付宝未配置」。`channels` 里出现 `alipay` 只说明服务端认识这个渠道。
-    3. **商品。** `GET /api/app/v1/iap/skus` 不需要登录。下单用返回的 `code`（种子月卡 `sub_month`，3900 分，`quota_grant=100`；年卡 `sub_year`，19800 分，`quota_grant=1500`）。价格以本接口为准。`price_currency` 必须是 CNY。`quota_grant` 为 null 时，付款后 `credit_status=amount_unconfigured`，不加额度。非会员列表没有 `quota_pack`。
+    3. **商品。** `GET /api/app/v1/iap/skus` 不需要登录。下单用返回的 `code`（种子月卡 `sub_month`，1990 分，`quota_grant=100`；年卡 `sub_year`，8800 分，`quota_grant=1500`）。价格以本接口为准。`price_currency` 必须是 CNY。`quota_grant` 为 null 时，付款后 `credit_status=amount_unconfigured`，不加额度。非会员列表没有 `quota_pack`。
     4. **预下单。** `POST /api/app/v1/iap/alipay/prepay`，JSON 里传 `sku_code`，或 `product_id`，或已有 pending 单的 `order_uuid`。成功时 `data.status=pending`。把 `data.order_str` 原样交给支付宝 Android SDK 的 App 支付（`PayTask.payV2`）。不要解码、重排、改金额或自己签名。`total_amount` 是元，两位小数字符串，只用于展示；实付以 `order_str` 内已签名的金额为准。
     5. **查单。** SDK 返回后马上 `POST /api/app/v1/iap/alipay/query`（`order_uuid` 或 `out_trade_no`）。客户端 SDK 的结果码不发放权益。
        - 未支付：`fulfilled=false`，有 `trade_status`（如 `WAIT_BUYER_PAY`），没有 `order`。
@@ -101,7 +101,7 @@ tags:
       会员、额度补充包、年运，以及 Android 支付宝一次性 APP 支付。
       POST /iap/alipay/prepay、POST /iap/alipay/query 在本分组。
       异步通知 POST /payment/alipay/notify 只给支付宝服务器，App 不要调。
-      无代扣、无周期扣款。额度余额看 GET /quota。
+      额度余额看 GET /quota。
   - name: 会员中心
     description: |
       会员身份与到期：GET /iap/entitlements（与 GET /quota 的 is_member / membership 一致）。
@@ -1003,7 +1003,8 @@ paths:
       operationId: appDeckShop
       summary: 牌组商品
       description: |
-        公开。ledger 固定为 deck_price，价格单位是分。不返回会员、额度补充包或年运商品。
+        公开。登录后额外给出当前账号的 bundle_owned。ledger 固定为 deck_price，价格单位是分。不返回会员、额度补充包或年运商品。
+        每个商品带 purchase_ready 和 app_store_product_id。年度畅享 kind=deck_year 的 purchase_ready 恒为 false，并带 included_with_sku=sub_year。四套打包带 owned，与顶层 bundle_owned 相同，iOS 用来隐藏已买过的打包。
         未解锁的牌组不会出现在 GET /deck-preference 的 available 里。默认莱德韦特 priced=false，不在售卖列表里。
       responses:
         '200':
@@ -2389,11 +2390,14 @@ paths:
         - $ref: '#/components/parameters/Authorization'
       description: |
         必须登录，且账号未注销、未合并。
-        可选 order_uuid、environment。realVerify 开启时走 App Store Server API；否则本地映射。
-        quota_grant 为 null：credit_status=amount_unconfigured，不写钻石，不把 null 当成 0。
-        订阅缺少 expires_at、商品未映射、商品未启用、交易号已被别人使用，都会失败。
-        订阅钻石按周期刷新（替换该桶余额）；消耗型累加 pack。免费次数不会被这次入账改动。
-        本次若真正入账（credited），会尝试继续该用户挂起的 paywall。
+        请求带 order_uuid（建单返回）和 environment（Sandbox 或 Production，可省略；大小写不敏感，其他值返回「environment 不正确」）。
+        real_verify_enabled 时用 transaction_id 调 App Store Server API。商店暂时查不到或网络失败时仍是 HTTP 200、code=0，grant_result=pending_confirm，客户端稍后重试。
+        明确失败是 code=1，例如票据为空、平台不正确、商品未映射、商品未启用、交易号已被别人使用。
+        grant_result：granted 本次入账；already_processed 这笔已经处理过，不重复发放；pending_confirm 待确认；failed 明确失败。
+        credit_status=deferred 表示下一期尚未开始，grant_result 仍是 granted。credit_status=amount_unconfigured 表示发放量未配置，不加额度。
+        单牌只解锁订单上的 deck_code。打包解锁建单时冻住的 deck_codes。年运解锁建单时记下的 report_year，跨年入账也用这一年。
+        年卡和年度畅享是同一个订阅商品。月卡升年卡时，会员摘要带 pending_sku_kind=year。
+        额度包、会员或升级入账只在响应里带 entitlements，不自动继续挂起的占卜，也不再次扣费或写牌。用户点「继续」走 POST /readings/{id}/paywall，action=resume。
       requestBody:
         required: true
         content:
@@ -2434,7 +2438,7 @@ paths:
       description: |
         restore_hook_enabled=false 时直接「恢复购买钩子已关闭」，不写订单。verify 不受此开关影响。
         最多 20 笔。单笔失败记在 results 里，不让整批变成 code=1。
-        验单规则与 /iap/verify 相同：不访问商店，价格与发放量未配置则不入账。
+        验单规则与 /iap/verify 相同。real_verify_enabled 时按笔访问 App Store。每笔 restore_outcome 为 success、no_record、retryable、cross_account 或 failed。价格与发放量未配置则不入账。
         restore_required_first_pack 只出现在响应里，不作为拦截条件。
       requestBody:
         required: true
@@ -2469,12 +2473,9 @@ paths:
                                 properties:
                                   results:
                                     type: array
+                                    description: 每笔一笔。成功快照带 restore_outcome=success 或已处理过的 already_processed。失败项带 restore_outcome。
                                     items:
                                       $ref: '#/components/schemas/IAPOrderSnapshot'
-                                  resumed_tasks:
-                                    type: array
-                                    items:
-                                      $ref: '#/components/schemas/ResumedTask'
                   - $ref: '#/components/schemas/ErrorEnvelope'
         '401':
           $ref: '#/components/responses/Unauthorized'
@@ -2486,10 +2487,11 @@ paths:
       description: |
         公开，不需要登录或匿名令牌。
         只返回 enabled=true。kind 可按类型过滤：month_subscription、year_subscription、quota_pack、yearly_unlock、deck_*。
+        每条带 purchase_ready。为 false 时不要拉起购买：商品未启用、没有 App Store 商品号、价格未配置或不是 CNY、会员或额度包没有发放量、单牌或打包没有牌组列表。
         非会员隐藏 `quota_pack`。年卡隐藏 `yearly_unlock`（年卡免费解锁）。月卡和非会员都返回 `yearly_unlock`，可以购买。牌组不在此目录（走 `/deck-shop`）。
         会员字段要点：`is_recommended`（年卡种子 true）、`quota_grant`（月 100 / 年 1500，null 前端不展示且验单不入账）、
         年卡 `benefits` 含 `campaign_perk`（`body` 取 `copy`，种子 `copy_status=ready`）；月卡不含 `campaign_perk`。
-        种子已填设计价与 App Store 占位商品号；管理员可改。
+        种子已填价目表金额（分）和 App Store 商品号。
         Android 支付宝下单用 `code` 作为 POST /iap/alipay/prepay 的 sku_code。
         `price_amount_minor` 单位是分，`price_currency` 必须为 CNY。客户端不要另写价格。
         `quota_grant` 是到账额度；为 null 时付款后 credit_status=amount_unconfigured，不加额度。
@@ -2526,9 +2528,9 @@ paths:
                         code: sub_month
                         kind: month_subscription
                         display_name: 月卡
-                        app_store_product_id: tata.membership.month
+                        app_store_product_id: tarot.himoou.member.month
                         play_product_id: null
-                        price_amount_minor: 3900
+                        price_amount_minor: 1990
                         price_currency: CNY
                         quota_grant: 100
                         is_recommended: false
@@ -2538,6 +2540,7 @@ paths:
                         enabled: true
                         unit: quota
                         display_label: 额度
+                        purchase_ready: true
                         benefits:
                           - key: daily_reading
                             title: 每日塔罗解读
@@ -2565,7 +2568,7 @@ paths:
         公开，不需要登录。
         Android 展示支付宝前读 alipay_enabled。false 时 prepay/query 返回「支付宝未配置」。
         channels 固定包含 apple_iap、alipay、play，不代表三个渠道都已打开。
-        note 为服务端固定文案：苹果渠道是 App Store IAP；支付宝是 Android 一次性 APP 支付，无代扣。
+        note 为服务端固定文案：苹果渠道是 App Store 内购。支付宝是 Android 一次性 APP 支付。
       responses:
         '200':
           description: data 为 IAPConfig。
@@ -2591,7 +2594,7 @@ paths:
                       prefer_sandbox: false
                       alipay_enabled: true
                       channels: [apple_iap, alipay, play]
-                      note: 苹果支付指 App Store IAP，不是 Apple Pay。支付宝为 Android APP 一次性支付（无代扣）。
+                      note: 苹果渠道是 App Store 内购。支付宝是 Android 一次性 APP 支付。
                 支付宝未配置:
                   summary: 不要展示支付宝
                   value:
@@ -2604,7 +2607,7 @@ paths:
                       prefer_sandbox: false
                       alipay_enabled: false
                       channels: [apple_iap, alipay, play]
-                      note: 苹果支付指 App Store IAP，不是 Apple Pay。支付宝为 Android APP 一次性支付（无代扣）。
+                      note: 苹果渠道是 App Store 内购。支付宝是 Android 一次性 APP 支付。
   /api/app/v1/iap/orders:
     post:
       tags: [购买, 会员中心]
@@ -2620,7 +2623,10 @@ paths:
         sku_code 与 product_id 至少传一个。有 sku_code 时按 iap_skus.code 查；只有 product_id 时按 app_store_product_id 查。
         两个都传时按 code 查商品；支付宝渠道下响应里的 product_id 用请求中的 product_id。
         支付宝还要求商品已启用且 price_amount_minor 已配置，否则「商品未启用」或「商品未配置价格，无法支付宝下单」。
-        成功只返回 pending 单的标识，没有 order_str、没有金额。下一步把 order_uuid 传给 POST /iap/alipay/prepay。
+        成功返回 pending 单，含 amount_minor、currency、deck_code、deck_codes、report_year、purchase_ready。没有 order_str。支付宝下一步把 order_uuid 传给 POST /iap/alipay/prepay。苹果把 order_uuid 作为 appAccountToken。
+        单牌共用商品号时必须传 deck_code，否则「请指定牌组」。年度畅享不单独售卖，返回「年度畅享包含在年卡中，请购买年卡」。
+        苹果渠道在商品号为空或未完整配置时拒绝建单（「商品未配置 App Store 商品号」或「商品未完整配置，不能发起购买」）。purchase_ready 为 true 才表示可以拉起购买。
+        年运可传 report_year（2000–2100）；省略则用建单时的北京时间年份，并写在订单上。
         业务失败 HTTP 200、code=1、data=null、error_code 为空字符串。无效令牌是 HTTP 401。
       requestBody:
         required: true
@@ -2637,7 +2643,7 @@ paths:
               只传商品号:
                 summary: 按 app_store_product_id 查 SKU
                 value:
-                  product_id: tata.membership.month
+                  product_id: tarot.himoou.member.month
                   channel: alipay
       responses:
         '200':
@@ -2666,7 +2672,7 @@ paths:
                     data:
                       order_id: 9001
                       order_uuid: 018f6b2c-4e1a-4b8c-9d0e-1f2a3b4c5d6e
-                      product_id: tata.membership.month
+                      product_id: tarot.himoou.member.month
                       channel: alipay
                       status: pending
                       sku_code: sub_month
@@ -2698,13 +2704,13 @@ paths:
         - $ref: '#/components/parameters/Authorization'
       description: |
         必须登录。为当前用户创建或复用一笔支付宝订单，并返回给 Android SDK 的 order_str。
-        这是支付宝 APP 一次性支付（product_code=QUICK_MSECURITY_PAY）。无代扣，无周期扣款，请求里不要带签约字段；未知字段会「请求字段不正确」。
+        这是支付宝 APP 一次性支付（product_code=QUICK_MSECURITY_PAY）。未知字段会「请求字段不正确」。
         Content-Type 为 application/json。
 
         请求三个字段各自都可以省略，但必须能确定商品或已有订单：
         - order_uuid 非空时优先：必须是当前用户的订单，channel=alipay，status 为 pending 或空。不重新定价，不新建订单。还没有商户单号时补 out_trade_no。然后重新签名 order_str。此时忽略 sku_code 和 product_id。
         - 否则 sku_code 非空：按 iap_skus.code 查商品（Android 应使用 GET /iap/skus 的 code）。
-        - 否则 product_id 非空：按 iap_skus.app_store_product_id 查，不按 play_product_id。种子月卡是 tata.membership.month。
+        - 否则 product_id 非空：按 iap_skus.app_store_product_id 查，不按 play_product_id。种子月卡是 tarot.himoou.member.month。
         - 都为空：「请传 sku_code 或 product_id」。
         sku_code 与 product_id 同时存在且没有 order_uuid 时，SKU 按 code 查，响应 product_id 改为请求里的 product_id。
 
@@ -2715,7 +2721,7 @@ paths:
         成功 HTTP 200，code=0，message 为空字符串。data.status 恒为 pending，data.channel 恒为 alipay。
         order_str 是服务端用 RSA2 签好的查询串（键已排序并 URL 编码）。原样交给支付宝 Android SDK 的 PayTask.payV2，不要解码后再编码。
         示例里的 sign 不是真实签名。biz_content 含 out_trade_no、total_amount、subject（商品 display_name，空则用 code）、product_code=QUICK_MSECURITY_PAY、timeout_express（默认 30m）。
-        out_trade_no 形如 T 加去掉横线的 order_uuid，长度小于 64。total_amount 是元，两位小数字符串，等于 amount_minor/100。3900 分对应 39.00。
+        out_trade_no 形如 T 加去掉横线的 order_uuid，长度小于 64。total_amount 是元，两位小数字符串，等于 amount_minor/100。1990 分对应 19.90。
         请把 order_uuid 和 out_trade_no 存下来，SDK 返回后调用 query。SDK 的结果码不发放权益。
 
         业务失败仍是 HTTP 200，code=1，data=null，error_code 为空字符串（请求体错误除外）。message 只会出现下面这些：
@@ -2737,7 +2743,7 @@ paths:
               按商品号:
                 summary: 对应 iap_skus.app_store_product_id
                 value:
-                  product_id: tata.membership.month
+                  product_id: tarot.himoou.member.month
               复用未支付订单:
                 summary: 用户取消后用同一 order_uuid 重新拿 order_str
                 value:
@@ -2768,14 +2774,14 @@ paths:
                       order_id: 9001
                       order_uuid: 018f6b2c-4e1a-4b8c-9d0e-1f2a3b4c5d6e
                       out_trade_no: T018f6b2c4e1a4b8c9d0e1f2a3b4c5d6e
-                      order_str: "app_id=2021000000000000&biz_content=%7B%22out_trade_no%22%3A%22T018f6b2c4e1a4b8c9d0e1f2a3b4c5d6e%22%2C%22product_code%22%3A%22QUICK_MSECURITY_PAY%22%2C%22subject%22%3A%22%E6%9C%88%E5%8D%A1%22%2C%22timeout_express%22%3A%2230m%22%2C%22total_amount%22%3A%2239.00%22%7D&charset=utf-8&format=JSON&method=alipay.trade.app.pay&notify_url=https%3A%2F%2Fexample.com%2Fapi%2Fapp%2Fv1%2Fpayment%2Falipay%2Fnotify&sign=BASE64_RSA2_SIGNATURE&sign_type=RSA2&timestamp=2026-12-03+13%3A00%3A00&version=1.0"
+                      order_str: "app_id=2021000000000000&biz_content=%7B%22out_trade_no%22%3A%22T018f6b2c4e1a4b8c9d0e1f2a3b4c5d6e%22%2C%22product_code%22%3A%22QUICK_MSECURITY_PAY%22%2C%22subject%22%3A%22%E6%9C%88%E5%8D%A1%22%2C%22timeout_express%22%3A%2230m%22%2C%22total_amount%22%3A%2219.90%22%7D&charset=utf-8&format=JSON&method=alipay.trade.app.pay&notify_url=https%3A%2F%2Fexample.com%2Fapi%2Fapp%2Fv1%2Fpayment%2Falipay%2Fnotify&sign=BASE64_RSA2_SIGNATURE&sign_type=RSA2&timestamp=2026-12-03+13%3A00%3A00&version=1.0"
                       channel: alipay
                       status: pending
-                      amount_minor: 3900
+                      amount_minor: 1990
                       currency: CNY
                       sku_code: sub_month
-                      product_id: tata.membership.month
-                      total_amount: '39.00'
+                      product_id: tarot.himoou.member.month
+                      total_amount: '19.90'
                 商品未映射:
                   summary: 找不到 SKU
                   value:
@@ -2921,7 +2927,7 @@ paths:
                         sku_code: sub_month
                         sku_kind: month_subscription
                         platform: android
-                        product_id: tata.membership.month
+                        product_id: tarot.himoou.member.month
                         store_transaction_id: '2026120322001400000000000001'
                         original_transaction_id: '2026120322001400000000000001'
                         verify_status: verified
@@ -2961,7 +2967,7 @@ paths:
                         sku_code: sub_month
                         sku_kind: month_subscription
                         platform: android
-                        product_id: tata.membership.month
+                        product_id: tarot.himoou.member.month
                         store_transaction_id: '2026120322001400000000000001'
                         original_transaction_id: '2026120322001400000000000001'
                         verify_status: verified
@@ -3001,7 +3007,7 @@ paths:
                         sku_code: pack_quota_20
                         sku_kind: quota_pack
                         platform: android
-                        product_id: tata.quota.20
+                        product_id: tarot.himoou.limit.20
                         store_transaction_id: '2026120322001400000000000001'
                         original_transaction_id: '2026120322001400000000000001'
                         verify_status: failed
@@ -3053,7 +3059,7 @@ paths:
         - trade_status：TRADE_SUCCESS 或 TRADE_FINISHED 才入账。其他状态（含 WAIT_BUYER_PAY）直接回 success，不入账，请支付宝不要重试。
         - out_trade_no：prepay 返回的商户单号。找不到订单则 fail。
         - trade_no：支付宝交易号。入账时必填，空则 fail。写入订单 store_transaction_id。
-        - total_amount：元字符串，必须等于订单金额（3900 分对应 39.00）。不符则 fail，不入账。
+        - total_amount：元字符串，必须等于订单金额（1990 分对应 19.90）。不符则 fail，不入账。
 
         入账规则与 query 相同，authority 为 alipay_notify。重复通知不会重复发放。
         响应正文：
@@ -3075,7 +3081,7 @@ paths:
                   out_trade_no: T018f6b2c4e1a4b8c9d0e1f2a3b4c5d6e
                   trade_no: '2026120322001400000000000001'
                   trade_status: TRADE_SUCCESS
-                  total_amount: '39.00'
+                  total_amount: '19.90'
                   sign_type: RSA2
                   sign: BASE64_RSA2_SIGNATURE
               交易完成:
@@ -3085,7 +3091,7 @@ paths:
                   out_trade_no: T018f6b2c4e1a4b8c9d0e1f2a3b4c5d6e
                   trade_no: '2026120322001400000000000001'
                   trade_status: TRADE_FINISHED
-                  total_amount: '39.00'
+                  total_amount: '19.90'
                   sign_type: RSA2
                   sign: BASE64_RSA2_SIGNATURE
       responses:
@@ -3741,7 +3747,7 @@ paths:
       summary: 年度运势
       description: |
         必须登录。路径 id 为年份。年卡有效则 unlocked=true，并落 yearly_reports 行。月卡和非会员 unlocked=false，standalone_purchase=true，需购买 yearly_unlock。
-        单独购买价格取已启用的 yearly_unlock SKU（种子 ¥28.8）。卖点四段取 app_config yearly.{year}.*，未填 content_status=pending。
+        单独购买价格取已启用的 yearly_unlock SKU（种子 1990 分）。卖点四段取 app_config yearly.{year}.*，未填 content_status=pending。
         解锁后四步：profile（出生日期/时间/地点）→ rhythm（十二宫 12）→ domains（四季 4）→ generate。step 指出当前步。
         演示：`?demo=1`/`ready` 返回已生成短样例（非 LLM 全文），`?demo=locked` 返回未解锁卖点页；或临时配置 `reports.demo=true`（默认 false；开启后不再读 yearly_reports.report，正式环境禁止长期开启）。
       parameters:
@@ -4011,8 +4017,10 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Authorization'
       description: |
-        必须登录。available 来自已启用牌组；种子仅 rider-waite（莱德韦特）。
-        每项含 name / thumbnail / cover_url / back_url / description / tags。介绍与标签未填时为空串和空数组，不编造。
+        必须登录。available 只含当前账号实际可用的牌组。
+        每项 access：bundle 打包永久、single 单牌永久、year_card 年卡临时、addon 附加、included 默认牌组。临时权益带 access_ends_at。年卡过期或退款后，只靠年卡才能用的牌组不再出现。
+        bundle_owned 表示这个账号买过四套打包。year_pass.active 为年卡牌组权益是否还在；pending 与 pending_sku_kind 表示月卡升年卡、新周期尚未开始。
+        每项还有 name / thumbnail / cover_url / back_url / description / tags。介绍与标签未填时为空串和空数组，不编造。
         布局以 back_url（卡背）为准；cover_url/thumbnail 可为库内残留封面，未配则回落默认牌背。管理端 UI 已不再上传封面。每套独立 78 张卡面走 GET /cards?deck=（优先 deck_faces，否则回落全局 cards）。
       responses:
         '200':
@@ -4838,7 +4846,7 @@ components:
         quota_cost:
           type: integer
           nullable: true
-          description: 普通占卜扣次，单位是额度次数。null 表示未标价。不是人民币，也不是塔塔币。结算尚未读取。
+          description: 普通占卜扣次，单位是额度次数。null 表示未标价。不是人民币。结算尚未读取。
         price_ledger:
           type: string
           nullable: true
@@ -5746,6 +5754,14 @@ components:
               available:
                 type: boolean
                 description: 是否已上架可选。false 的不能 PUT。
+              access:
+                type: string
+                enum: [bundle, single, year_card, addon, included]
+                description: bundle 打包永久，single 单牌永久，year_card 年卡临时，addon 附加，included 默认包含。
+              access_ends_at:
+                type: string
+                format: date-time
+                description: 临时权益的结束时间。永久权益不返回。
               description:
                 type: string
                 description: 套装一句介绍。未填为空字符串，不编造。
@@ -5769,6 +5785,32 @@ components:
               description: custom:{id}，可交给 PUT /deck-preference。
             status:
               type: string
+        bundle_owned:
+          type: boolean
+          description: 这个账号是否买过四套打包。iOS 用来隐藏打包商品。
+        year_pass:
+          type: object
+          description: 年卡带来的牌组权益，和单牌、打包分开。
+          properties:
+            active:
+              type: boolean
+              description: 年卡牌组权益当前是否可用。
+            expires_at:
+              type: string
+              format: date-time
+              nullable: true
+              description: 年卡牌组权益结束时间。
+            pending:
+              type: boolean
+              description: 月卡升年卡，新的年卡周期尚未开始。
+            pending_sku_kind:
+              type: string
+              description: 待生效档位。升年卡时为 year。没有则为空字符串。
+            pending_expires_at:
+              type: string
+              format: date-time
+              nullable: true
+              description: 待生效档位的到期时间。
     DeckPreferenceBody:
       type: object
       additionalProperties: false
@@ -6456,7 +6498,7 @@ components:
           enum: [app_store, play]
         product_id:
           type: string
-          description: 必须能映射到 iap_skus 的商店商品号。种子 SKU 的商品号为 null，直接验单会得到「商品未映射」。
+          description: 必须能映射到 iap_skus 的商店商品号。种子已填价目表商品号。对不上时「商品未映射」。
         transaction_id:
           type: string
           maxLength: 128
@@ -6466,7 +6508,7 @@ components:
         receipt:
           type: string
           maxLength: 8192
-          description: 非空即可进入本地映射。服务端不向商店验票，只存 SHA-256。
+          description: 非空。real_verify_enabled 时服务端用 transaction_id 调 App Store Server API，并回写商品号、environment 和到期时间。未开启时只做本地映射，保存票据 SHA-256。
         expires_at:
           type: string
           format: date-time
@@ -6476,6 +6518,12 @@ components:
           type: string
           format: date-time
           nullable: true
+        order_uuid:
+          type: string
+          description: 建单返回的订单 uuid。验单和延迟入账按它找回这笔单，而不是按共用商品号猜。
+        environment:
+          type: string
+          description: Sandbox 或 Production。可省略。sandbox / production 会规范化；其他值「environment 不正确」。
     IAPRestoreBody:
       type: object
       additionalProperties: false
@@ -6518,6 +6566,14 @@ components:
           type: string
           example: 月度会员
           description: UI 展示名。month→月度会员，year→年度会员。
+        pending_sku_kind:
+          type: string
+          description: 月卡升年卡且新周期未开始时为 year。没有待生效档位时不返回。
+        pending_expires_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 待生效档位的到期时间。没有待生效档位时不返回。
     IAPEntitlementsView:
       type: object
       description: |
@@ -6570,9 +6626,10 @@ components:
     IAPOrderSnapshot:
       type: object
       description: |
-        本地验单结果。verify_status=verified 只表示商品映射通过，不是商店回执。
+        验单或恢复购买的一笔结果。real_verify_enabled 时 verify_status=verified 表示商店交易已核对。
+        grant_result 给客户端区分：granted、already_processed、pending_confirm、failed。
         credit_status=amount_unconfigured 表示发放额度未配置，对应 credited_quota 为 null，余额不变。
-        同一 platform+transaction_id 再次提交且已 verified 时 idempotent=true，不重复入账。
+        同一 platform+transaction_id 再次提交且已 verified 时 idempotent=true，grant_result=already_processed，不重复入账。
         支付宝查单已支付时，本对象在 data.order 内。未支付的查单没有 order。
         channel=alipay 时 platform=android，source=alipay，入账后 verify_authority=alipay_notify，store_transaction_id 与 original_transaction_id 都是支付宝 trade_no。
         credit_status=credited 才表示权益已发放（会员额度已入账、年运已解锁或牌组已解锁）。fulfilled=true 只表示这笔支付宝交易已按支付结果走完履约，仍可能是 none / amount_unconfigured / deferred。
@@ -6626,6 +6683,18 @@ components:
           type: string
           enum: [pending, verified, failed]
           description: verified 只表示商品映射通过，不是商店回执。
+        grant_result:
+          type: string
+          enum: [granted, already_processed, pending_confirm, failed]
+          description: |
+            granted 本次入账（含 credit_status=deferred，下一期尚未开始）。
+            already_processed 这笔已经处理过。
+            pending_confirm 商店暂时查不到或网络失败，稍后重试。
+            failed 明确失败。
+        restore_outcome:
+          type: string
+          enum: [success, no_record, retryable, cross_account, failed]
+          description: 只在恢复购买的每一笔上出现。success 入账或已处理；no_record 商店没有这笔；retryable 可重试；cross_account 交易号属于别的账号；failed 明确拒绝。
         credit_status:
           type: string
           enum: [none, credited, amount_unconfigured, skipped_expired, deferred]
@@ -6673,14 +6742,24 @@ components:
         balance:
           type: integer
           description: 与 quota_remaining 相同。
+        deck_code:
+          type: string
+          description: 单牌订单冻住的牌组。其他商品为空字符串。
+        deck_codes:
+          type: array
+          items:
+            type: string
+          description: 打包在建单时冻住的牌组列表。恢复购买和延迟入账都用这份列表。
+        report_year:
+          type: integer
+          nullable: true
+          description: 年运订单在建单时记下的年份。未填为 null。延迟入账也解锁这一年。
+        entitlements:
+          $ref: '#/components/schemas/IAPEntitlementsView'
+          description: 额度包、月卡或年卡入账（credited 或 deferred）后附上的当前权益。不自动继续占卜。
         subscription:
           $ref: '#/components/schemas/IAPSubscription'
           description: 当前订阅摘要。无订阅为 null。
-        resumed_tasks:
-          type: array
-          description: 仅当本次 credit_status=credited 且存在可继续的 paywall 时出现。
-          items:
-            $ref: '#/components/schemas/ResumedTask'
         transaction_id:
           type: string
           description: 单笔失败、尚未形成订单快照时，restore 结果里可能只有这个字段。
@@ -6690,8 +6769,8 @@ components:
     IAPSKU:
       type: object
       description: |
-        价位：会员月/年卡、额度补充包（仅会员目录可见）、年运解锁。consumable_pack（塔塔币）已下线。
-        种子已填设计价（分）和 App Store 占位商品号；管理员改过的值保留。
+        价位：会员月/年卡、额度补充包（仅会员目录可见）、年运解锁、牌组。consumable_pack 已停用，App 目录不返回。
+        种子已填价目表金额（分）和 App Store 商品号。purchase_ready 为 false 时不要拉起购买。
         kind：month_subscription（会员月卡）、year_subscription（会员年卡）、quota_pack（额度补充包）、consumable_pack（已下线）、yearly_unlock（年运解锁）。
       properties:
         id:
@@ -6711,7 +6790,7 @@ components:
         app_store_product_id:
           type: string
           nullable: true
-          description: App Store 商品 ID。验单按票据 product_id 映射本列。种子为占位编码（tata.membership.month 等），上架前换成 Connect 正式 ID。
+          description: App Store 商品 ID。验单按票据 product_id 映射本列。种子为价目表商品号，例如月卡 tarot.himoou.member.month。四套单牌共用 tarot.himoou.tarot.6.6。
         play_product_id:
           type: string
           nullable: true
@@ -6720,7 +6799,7 @@ components:
           type: integer
           format: int64
           nullable: true
-          description: 单位分。种子已填设计价；未配置为 null。
+          description: 单位分。种子月卡 1990、年卡 8800、年运 1990、额度包 2000/6000/10000、单牌 680、四套打包 1200。未配置为 null。
         price_currency:
           type: string
           nullable: true
@@ -6745,6 +6824,11 @@ components:
         enabled:
           type: boolean
           description: 是否对 App 上架。目录只返回启用的。
+        purchase_ready:
+          type: boolean
+          description: |
+            商品是否完整，可以拉起购买。需要已启用、有 App Store 商品号、价格大于 0、币种为空或 CNY。
+            月卡、年卡、额度包还要 quota_grant 大于 0。单牌和打包还要有牌组列表。年度畅享和附加牌组恒为 false。
         unit:
           type: string
           example: quota
@@ -6790,7 +6874,7 @@ components:
         note:
           type: string
           description: 服务端固定文案。
-          example: 苹果支付指 App Store IAP，不是 Apple Pay。支付宝为 Android APP 一次性支付（无代扣）。
+          example: 苹果渠道是 App Store 内购。支付宝是 Android 一次性 APP 支付。
     IAPCreateOrderBody:
       type: object
       additionalProperties: false
@@ -6808,10 +6892,16 @@ components:
           type: string
           enum: [apple_iap, alipay]
           description: 支付宝传 alipay。play 会被拒绝。省略则 apple_iap。
+        deck_code:
+          type: string
+          description: 单牌必填其中一套的 code。四套共用一个商品号时用来选中具体牌组，并写进订单。
+        report_year:
+          type: integer
+          description: 年运年份，2000 到 2100。省略则用建单时的北京时间年份。
     IAPCreateOrderData:
       type: object
-      required: [order_id, order_uuid, product_id, channel, status, sku_code, sku_kind]
-      description: 预建单结果。没有 order_str，也没有金额。status 为 pending。
+      required: [order_id, order_uuid, product_id, channel, status, sku_code, sku_kind, purchase_ready]
+      description: 预建单结果。没有 order_str。status 为 pending。金额、牌组和年份都在这里。purchase_ready 为 true。
       properties:
         order_id:
           type: integer
@@ -6822,7 +6912,7 @@ components:
           description: 传给 POST /iap/alipay/prepay 的 order_uuid。
         product_id:
           type: string
-          description: 商品号快照。种子月卡为 tata.membership.month；该列为空时等于 sku_code。
+          description: 商品号快照。种子月卡为 tarot.himoou.member.month；该列为空时等于 sku_code。
         channel:
           type: string
           enum: [apple_iap, alipay]
@@ -6834,6 +6924,29 @@ components:
         sku_kind:
           type: string
           description: 例如 month_subscription。
+        amount_minor:
+          type: integer
+          format: int64
+          nullable: true
+          description: 订单金额，单位分。种子月卡 1990。
+        currency:
+          type: string
+          description: 币种。种子为 CNY。
+        deck_code:
+          type: string
+          description: 单牌订单冻住的牌组。其他商品为空字符串。
+        deck_codes:
+          type: array
+          items:
+            type: string
+          description: 打包在建单时冻住的牌组列表。
+        report_year:
+          type: integer
+          nullable: true
+          description: 年运订单记下的年份。其他商品为 null。
+        purchase_ready:
+          type: boolean
+          description: 建单成功时为 true。为 false 的商品在苹果渠道会被拒绝，到不了这里。
     AlipayPrepayBody:
       type: object
       additionalProperties: false
@@ -6850,6 +6963,12 @@ components:
         order_uuid:
           type: string
           description: 当前用户的支付宝订单。status 须为 pending 或空。有值时忽略 sku_code 与 product_id。
+        deck_code:
+          type: string
+          description: 单牌时写入订单，规则与建单相同。
+        report_year:
+          type: integer
+          description: 年运年份。省略则用建单时的北京时间年份。
     AlipayPrepayData:
       type: object
       required: [order_id, order_uuid, out_trade_no, order_str, channel, status, amount_minor, currency, sku_code, product_id, total_amount]
@@ -6876,7 +6995,7 @@ components:
         amount_minor:
           type: integer
           format: int64
-          description: 订单金额，单位分。种子月卡 3900。
+          description: 订单金额，单位分。种子月卡 1990。
         currency:
           type: string
           enum: [CNY]
@@ -6889,7 +7008,7 @@ components:
         total_amount:
           type: string
           description: 元，固定两位小数的字符串。等于 amount_minor/100。不要当成 JSON 数字。
-          example: '39.00'
+          example: '19.90'
     AlipayQueryBody:
       type: object
       additionalProperties: false
@@ -6971,7 +7090,7 @@ components:
         total_amount:
           type: string
           description: 元，须与订单金额一致。
-          example: '39.00'
+          example: '19.90'
     DiamondView:
       type: object
       properties:

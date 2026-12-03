@@ -32,12 +32,12 @@ func TestIAPSeedPricesAndAppleProductIDs(t *testing.T) {
 		grant       any
 	}
 	want := map[string]spec{
-		"sub_month":      {"month_subscription", "tata.membership.month", 3900, float64(100)},
-		"sub_year":       {"year_subscription", "tata.membership.year", 19800, float64(1500)},
-		"pack_quota_20":  {"quota_pack", "tata.quota.20", 2000, float64(50)},
-		"pack_quota_60":  {"quota_pack", "tata.quota.60", 6000, float64(160)},
-		"pack_quota_100": {"quota_pack", "tata.quota.100", 10000, float64(300)},
-		"unlock_yearly":  {"yearly_unlock", "tata.unlock.yearly", 2880, nil},
+		"sub_month":      {"month_subscription", "tarot.himoou.member.month", 1990, float64(100)},
+		"sub_year":       {"year_subscription", "tarot.himoou.member.year", 8800, float64(1500)},
+		"pack_quota_20":  {"quota_pack", "tarot.himoou.limit.20", 2000, float64(50)},
+		"pack_quota_60":  {"quota_pack", "tarot.himoou.limit.60", 6000, float64(160)},
+		"pack_quota_100": {"quota_pack", "tarot.himoou.limit.100", 10000, float64(300)},
+		"unlock_yearly":  {"yearly_unlock", "tarot.himoou.annual.19.9", 1990, nil},
 	}
 	found := map[string]bool{}
 	skus := list(t, ts, ro.access, "/api/admin/v1/iap/skus")

@@ -746,10 +746,11 @@ func rollDueSubscription(ctx context.Context, tx Tx, uid int64) error {
 	var pending time.Time
 	var quota sql.NullInt64
 	var orderID sql.NullInt64
-	err := tx.QueryRow(ctx, `SELECT id, pending_expires_at, pending_quota, pending_order_id
+	var pendingKind string
+	err := tx.QueryRow(ctx, `SELECT id, pending_expires_at, pending_quota, pending_order_id, pending_sku_kind
 		FROM subscriptions
 		WHERE user_id=$1 AND pending_expires_at IS NOT NULL AND expires_at <= now()
-		ORDER BY expires_at LIMIT 1 FOR UPDATE`, uid).Scan(&id, &pending, &quota, &orderID)
+		ORDER BY expires_at LIMIT 1 FOR UPDATE`, uid).Scan(&id, &pending, &quota, &orderID, &pendingKind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -784,8 +785,14 @@ func rollDueSubscription(ctx context.Context, tx Tx, uid int64) error {
 	if orderID.Valid && quota.Valid {
 		_, err = tx.Exec(ctx, `UPDATE iap_orders SET credit_status='credited', credited_quota=$1, updated_at=now()
 			WHERE id=$2 AND credit_status='deferred'`, quota.Int64, orderID.Int64)
+		if err != nil {
+			return err
+		}
 	}
-	return err
+	if pendingKind == "year" {
+		return syncYearDeckPass(ctx, tx, uid, pending)
+	}
+	return nil
 }
 
 func quotaLotSource(reason string) string {
@@ -916,6 +923,7 @@ func loadQuotaBalance(ctx context.Context, q rowQuery, uid int64) (int, error) {
 //     (+ any post-refresh pack credits)", not a running sum of all history.
 //   - If there is no refresh lot (seeded / admin-only / pack-only windows),
 //     all still-unexpired lots count.
+//
 // Fully spent lots (remaining=0) in the current window still contribute their
 // total so a zero balance can render as 0/total. When there are no countable
 // lots (legacy balance-only accounts), total is nil so the client shows

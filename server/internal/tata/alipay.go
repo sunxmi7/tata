@@ -54,12 +54,12 @@ type AlipayConfig struct {
 }
 
 type alipayTradeQueryResult struct {
-	TradeNo    string
-	OutTradeNo string
+	TradeNo     string
+	OutTradeNo  string
 	TradeStatus string
 	TotalAmount string
-	AppID      string
-	SellerID   string
+	AppID       string
+	SellerID    string
 }
 
 type alipayClient interface {
@@ -442,9 +442,11 @@ func parseAlipayAmountMinor(amount string) (int64, error) {
 // --- HTTP handlers ---
 
 type alipayPrepayRequest struct {
-	SkuCode   string `json:"sku_code"`
-	ProductID string `json:"product_id"`
-	OrderUUID string `json:"order_uuid"` // 可选：已有 pending 支付宝单
+	SkuCode    string `json:"sku_code"`
+	ProductID  string `json:"product_id"`
+	OrderUUID  string `json:"order_uuid"` // 可选：已有 pending 支付宝单
+	DeckCode   string `json:"deck_code"`
+	ReportYear int    `json:"report_year"`
 }
 
 func (a *App) appAlipayPrepay(w http.ResponseWriter, r *http.Request) error {
@@ -530,22 +532,30 @@ func (a *App) appAlipayPrepay(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	} else {
-		var amountAny any
-		var pid string
-		sku, amountAny, currency, pid, err = a.resolveCreateSKU(r.Context(), iapCreateOrderRequest{
+		plan, planErr := a.resolveCreateSKU(r.Context(), iapCreateOrderRequest{
 			SkuCode: req.SkuCode, ProductID: req.ProductID, Channel: iapChannelAlipay,
+			DeckCode: req.DeckCode, ReportYear: req.ReportYear,
 		}, iapChannelAlipay)
-		if err != nil {
-			return err
+		if planErr != nil {
+			return planErr
 		}
-		amount = amountAny.(int64)
+		sku = plan.SKU
+		if plan.Amount == nil {
+			return biz("商品未配置价格，无法支付宝下单")
+		}
+		amount = plan.Amount.(int64)
+		currency = plan.Currency
 		if currency == "" {
 			currency = "CNY"
 		}
 		if currency != "CNY" {
 			return biz("支付宝仅支持 CNY")
 		}
-		productID = pid
+		productID = plan.ProductID
+		var reportYear any
+		if plan.ReportYear != nil {
+			reportYear = *plan.ReportYear
+		}
 		orderUUID, err = newOrderUUID()
 		if err != nil {
 			return err
@@ -557,14 +567,36 @@ func (a *App) appAlipayPrepay(w http.ResponseWriter, r *http.Request) error {
 		err = a.Store.QueryRow(r.Context(), `INSERT INTO iap_orders(
 			user_id, uuid, channel, status, sku_id, sku_code, sku_kind,
 			platform, product_id, store_transaction_id, verify_status, credit_status, source,
-			amount_minor, currency, external_order_no, verify_authority)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,'android',$8,'','pending','none','alipay',$9,$10,$11,'')
+			amount_minor, currency, external_order_no, verify_authority, deck_code, deck_codes, report_year)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,'android',$8,'','pending','none','alipay',$9,$10,$11,'',$12,$13,$14)
 			RETURNING id`,
 			uid, orderUUID, iapChannelAlipay, iapStatusPending, sku.ID, sku.Code, sku.Kind,
-			productID, amount, currency, outTradeNo).Scan(&orderID)
+			productID, amount, currency, outTradeNo, plan.DeckCode, mustJSON(plan.DeckCodes), reportYear).Scan(&orderID)
 		if err != nil {
 			return err
 		}
+		subject := sku.DisplayName
+		if subject == "" {
+			subject = sku.Code
+		}
+		orderStr, err := a.Alipay.BuildAppPayOrderStr(outTradeNo, subject, minorToAlipayAmount(amount))
+		if err != nil {
+			return err
+		}
+		writeOK(w, map[string]any{
+			"order_id":     orderID,
+			"order_uuid":   orderUUID,
+			"out_trade_no": outTradeNo,
+			"order_str":    orderStr,
+			"channel":      iapChannelAlipay,
+			"status":       iapStatusPending,
+			"amount_minor": amount,
+			"currency":     currency,
+			"sku_code":     sku.Code,
+			"product_id":   productID,
+			"total_amount": minorToAlipayAmount(amount),
+		})
+		return nil
 	}
 
 	subject := sku.DisplayName
@@ -576,17 +608,17 @@ func (a *App) appAlipayPrepay(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	writeOK(w, map[string]any{
-		"order_id":       orderID,
-		"order_uuid":     orderUUID,
-		"out_trade_no":   outTradeNo,
-		"order_str":      orderStr,
-		"channel":        iapChannelAlipay,
-		"status":         iapStatusPending,
-		"amount_minor":   amount,
-		"currency":       currency,
-		"sku_code":       sku.Code,
-		"product_id":     productID,
-		"total_amount":   minorToAlipayAmount(amount),
+		"order_id":     orderID,
+		"order_uuid":   orderUUID,
+		"out_trade_no": outTradeNo,
+		"order_str":    orderStr,
+		"channel":      iapChannelAlipay,
+		"status":       iapStatusPending,
+		"amount_minor": amount,
+		"currency":     currency,
+		"sku_code":     sku.Code,
+		"product_id":   productID,
+		"total_amount": minorToAlipayAmount(amount),
 	})
 	return nil
 }
@@ -638,11 +670,7 @@ func (a *App) appAlipayQuery(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if snap["credit_status"] == iapCreditCredited {
-		if tasks := a.resumeQuotaAfterCredit(r.Context(), uid); len(tasks) > 0 {
-			snap["resumed_tasks"] = tasks
-		}
-	}
+	a.attachEntitlements(r.Context(), uid, snap)
 	writeOK(w, map[string]any{"order": snap, "trade_status": q.TradeStatus, "fulfilled": true, "idempotent": snap["idempotent"]})
 	return nil
 }
@@ -861,14 +889,27 @@ func (a *App) markAlipayOrderPaid(ctx context.Context, order alipayOrderRow, tra
 			write.CreditStatus = iapCreditDeferred
 			write.Message = "下一期尚未开始"
 		}
+		if sku.Kind == iapKindYear && periodEnd != nil {
+			if periodEnd.After(now) {
+				if err := syncYearDeckPass(ctx, tx, owner, *periodEnd); err != nil {
+					return nil, err
+				}
+			} else if err := clampYearDeckPass(ctx, tx, owner, *periodEnd); err != nil {
+				return nil, err
+			}
+		}
+	}
+	ful, err := loadOrderFulfillment(ctx, tx, order.id)
+	if err != nil {
+		return nil, err
 	}
 	if sku.Kind == iapKindYearlyUnlock {
 		if write.CreditStatus == iapCreditCredited {
-			year := beijingNow().Year()
-			if _, err := tx.Exec(ctx, `INSERT INTO yearly_reports(user_id, year, unlocked, unlock_source, unlocked_at)
-				VALUES ($1,$2,TRUE,'purchase',now())
-				ON CONFLICT (user_id, year) DO UPDATE SET unlocked=TRUE, unlock_source='purchase', unlocked_at=COALESCE(yearly_reports.unlocked_at, now())`,
-				owner, year); err != nil {
+			year := ful.ReportYear
+			if year <= 0 {
+				year = beijingNow().Year()
+			}
+			if err := creditYearlyUnlock(ctx, tx, owner, year); err != nil {
 				return nil, err
 			}
 		}
@@ -899,7 +940,7 @@ func (a *App) markAlipayOrderPaid(ctx context.Context, order alipayOrderRow, tra
 			if err != nil {
 				return nil, err
 			}
-			_, msg, err := applyDeckUnlock(ctx, tx, owner, product, "")
+			msg, err := grantFrozenDecks(ctx, tx, owner, product, ful)
 			if err != nil {
 				return nil, err
 			}

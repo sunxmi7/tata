@@ -29,7 +29,7 @@ App 路由现为 **76** 条（含公开 `GET /uploads/{name}`）、完整契约 
 
 首屏 15 条（`featured`，文档《塔塔_预设问题库_V1》02 节）：最近的我最需要关注什么；TA 对这段关系的真实态度；三个月事业新机会；情绪困扰背后隐藏着什么；和 TA 接下来一个月；为了实现这个愿望可以做些什么；最近值得留意的新机会；职业方向是否继续坚持；这段关系还没看清的事；三个月财务变化；如何改善人际关系；主动迈出一步会怎样；尚未被发现的优势；一个月生活新可能；最需要听见什么样的提醒。详细 id/scene 见 `docs/openapi-app.yaml` 该接口说明。
 
-管理端价位在同一张 `iap_skus`：会员月/年卡、额度补充包（`quota_pack`，仅会员可买，种子 `pack_quota_20/60/100`）、年运解锁、牌组（`deck_year` / `deck_bundle` / `deck_single` / `deck_addon`）。种子已填设计价（分）和 App Store 占位商品号。补充包测试额度 50 / 160 / 300；会员开通赠送额度种子为月卡 100、年卡 1500（进 `quota_balance`，亦供 App 展示）。年卡种子 `is_recommended=true`，并带专属活动权益文案。App `GET /iap/skus` 对非会员隐藏补充包，对年卡隐藏 `yearly_unlock`，月卡和非会员都能看到并购买。也不返回牌组。牌组目录走 `GET /deck-shop`。年运解锁价取已启用且已定价的 `yearly_unlock` SKU。
+管理端价位在同一张 `iap_skus`：会员月/年卡、额度补充包（`quota_pack`，仅会员可买，种子 `pack_quota_20/60/100`）、年运解锁、牌组（`deck_year` / `deck_bundle` / `deck_single` / `deck_addon`）。种子按价目表写回金额（分）和 App Store 商品号：月卡 1990 / `tarot.himoou.member.month`，年卡 8800 / `tarot.himoou.member.year`，年运 1990 / `tarot.himoou.annual.19.9`，额度包 2000/6000/10000 / `tarot.himoou.limit.20/60/100`（额度 50/160/300），四套单牌共用 `tarot.himoou.tarot.6.6`（680），四套打包 `tarot.himoou.tarot.12`（1200）。年度畅享包含在年卡里，不单独售卖。会员开通赠送额度种子为月卡 100、年卡 1500（进 `quota_balance`，亦供 App 展示）。年卡种子 `is_recommended=true`，并带专属活动权益文案。App `GET /iap/skus` 对非会员隐藏补充包，对年卡隐藏 `yearly_unlock`，月卡和非会员都能看到并购买。也不返回牌组。牌组目录走 `GET /deck-shop`。年运解锁价取已启用且已定价的 `yearly_unlock` SKU。
 
 2026-11-06 对照定稿 UI 补接口（对齐项已确认，见 [design/ui-gap-vs-api-2026-11-06.md](./design/ui-gap-vs-api-2026-11-06.md)）：
 - **月度报告**：`GET /api/app/v1/monthly-reports`、`POST /api/app/v1/monthly-reports/save`。统计来自当月 readings；寄语截取已完成解读，不编造。

@@ -409,7 +409,7 @@ func TestDeckPreferenceAndIAPPacks(t *testing.T) {
 	var yearSKU map[string]any
 	for _, sku := range skus {
 		code, _ := sku["code"].(string)
-		if code == "sub_month" && sku["price_amount_minor"].(float64) != 3900 {
+		if code == "sub_month" && sku["price_amount_minor"].(float64) != 1990 {
 			t.Fatalf("month price: %#v", sku)
 		}
 		if sku["kind"] == "year_subscription" {

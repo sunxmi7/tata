@@ -35,11 +35,11 @@ const (
 	iapStatusFailed   = "failed"
 	iapStatusRefunded = "refunded"
 
-	iapAuthorityAPI    = "app_store_api"
-	iapAuthorityLocal  = "local_legacy"
-	iapEnvSandbox      = "Sandbox"
-	iapEnvProduction   = "Production"
-	iapSourceCreate    = "create"
+	iapAuthorityAPI   = "app_store_api"
+	iapAuthorityLocal = "local_legacy"
+	iapEnvSandbox     = "Sandbox"
+	iapEnvProduction  = "Production"
+	iapSourceCreate   = "create"
 )
 
 // AppleIAPConfig 对应 config.yaml 的 apple.iap。勿提交真实密钥。
@@ -66,6 +66,7 @@ type appleStoreTxn struct {
 	ExpiresDate           *time.Time
 	RevocationDate        *time.Time
 	Type                  string
+	AppAccountToken       string
 	RawPayload            map[string]any
 }
 
@@ -277,6 +278,7 @@ func decodeAppleSignedTransaction(jws string) (*appleStoreTxn, error) {
 	txn.BundleID = stringField(raw, "bundleId")
 	txn.Environment = stringField(raw, "environment")
 	txn.Type = stringField(raw, "type")
+	txn.AppAccountToken = stringField(raw, "appAccountToken")
 	if ms, ok := int64Field(raw, "purchaseDate"); ok {
 		txn.PurchaseDate = time.UnixMilli(ms).UTC()
 	}

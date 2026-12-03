@@ -124,7 +124,7 @@ func demoYearlyReport(r *http.Request, year int, mode string) map[string]any {
 	}
 	base := map[string]any{
 		"year": year, "year_member_unlocks": true,
-		"unlock_price_minor": 2880, "unlock_price_currency": "CNY",
+		"unlock_price_minor": 1990, "unlock_price_currency": "CNY",
 		"content_status": "ready",
 		"theme":          bodies["theme"], "domain": bodies["domain"],
 		"rhythm": bodies["rhythm"], "action": bodies["action"],

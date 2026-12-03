@@ -151,9 +151,25 @@ func TestPaywallResumeAfterCredit(t *testing.T) {
 	insertIAPSKUWithReadings(t, store, product, grant)
 	txn := fmt.Sprintf("txn-resume-%d", time.Now().UnixNano())
 	out := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, txn, txn, "receipt-"+txn, nil))
-	tasks, _ := out["resumed_tasks"].([]any)
+	if _, ok := out["resumed_tasks"]; ok {
+		t.Fatalf("credit must not resume: %#v", out["resumed_tasks"])
+	}
+	if out["grant_result"] != "granted" {
+		t.Fatalf("grant result: %#v", out["grant_result"])
+	}
+	if err := store.QueryRow(t.Context(), `SELECT status FROM readings WHERE id=$1`, keptID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "SPREAD_SELECTED" {
+		t.Fatalf("credit continued the reading: %s", status)
+	}
+	if got := quotaOf(t, store, uid); got != 5 {
+		t.Fatalf("quota before continue %d", got)
+	}
+	resumedBody := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/paywall", keptID), map[string]any{"action": "resume"})
+	tasks, _ := resumedBody["resumed_tasks"].([]any)
 	if len(tasks) != 1 {
-		t.Fatalf("resume hook: %#v", out["resumed_tasks"])
+		t.Fatalf("manual continue: %#v", resumedBody)
 	}
 	resumed := tasks[0].(map[string]any)
 	if asID(resumed["reading_id"]) != keptID || resumed["resume_action"] != resumeShuffle || resumed["entitlement"] != entQuota {

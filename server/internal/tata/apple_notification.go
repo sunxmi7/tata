@@ -96,7 +96,7 @@ func (a *App) handleAppleNotification(ctx context.Context, nType, subtype string
 			out["action"] = "auto_renew_updated"
 			return out, nil
 		}
-		uid, err := a.findUserByOriginalTxn(ctx, iapPlatformAppStore, txn.OriginalTransactionID)
+		uid, err := a.findUserForAppleTxn(ctx, txn)
 		if err != nil {
 			return nil, err
 		}
@@ -118,6 +118,7 @@ func (a *App) handleAppleNotification(ctx context.Context, nType, subtype string
 			Channel:               iapChannelApple,
 			Authority:             iapAuthorityAPI,
 			FromNotification:      true,
+			OrderUUID:             strings.TrimSpace(txn.AppAccountToken),
 		}
 		if txn.PurchaseDate.IsZero() {
 			now := time.Now().UTC()
@@ -148,6 +149,20 @@ func (a *App) handleAppleNotification(ctx context.Context, nType, subtype string
 	}
 }
 
+func (a *App) findUserForAppleTxn(ctx context.Context, txn *appleStoreTxn) (int64, error) {
+	if token := strings.TrimSpace(txn.AppAccountToken); token != "" {
+		var uid int64
+		err := a.Store.QueryRow(ctx, `SELECT user_id FROM iap_orders WHERE uuid=$1`, token).Scan(&uid)
+		if err == nil {
+			return uid, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+	}
+	return a.findUserByOriginalTxn(ctx, iapPlatformAppStore, txn.OriginalTransactionID)
+}
+
 func (a *App) findUserByOriginalTxn(ctx context.Context, platform, original string) (int64, error) {
 	var uid int64
 	err := a.Store.QueryRow(ctx, `SELECT user_id FROM subscriptions
@@ -169,9 +184,11 @@ func (a *App) markSubscriptionExpired(ctx context.Context, txn *appleStoreTxn) e
 	if txn.ExpiresDate != nil {
 		end = txn.ExpiresDate.UTC()
 	}
-	_, err := a.Store.Exec(ctx, `UPDATE subscriptions SET status='expired', expires_at=$1
-		WHERE platform=$2 AND store_original_transaction_id=$3`, end, iapPlatformAppStore, txn.OriginalTransactionID)
-	return err
+	if _, err := a.Store.Exec(ctx, `UPDATE subscriptions SET status='expired', expires_at=$1
+		WHERE platform=$2 AND store_original_transaction_id=$3`, end, iapPlatformAppStore, txn.OriginalTransactionID); err != nil {
+		return err
+	}
+	return clampYearDeckPassByOriginal(ctx, a.Store, txn.OriginalTransactionID, end)
 }
 
 func (a *App) touchSubscriptionAutoRenew(ctx context.Context, txn *appleStoreTxn) error {
@@ -193,6 +210,9 @@ func (a *App) markAppleRefund(ctx context.Context, txn *appleStoreTxn) error {
 	}
 	if _, err := tx.Exec(ctx, `UPDATE subscriptions SET status='revoked'
 		WHERE platform=$1 AND store_original_transaction_id=$2`, iapPlatformAppStore, txn.OriginalTransactionID); err != nil {
+		return err
+	}
+	if err := clampYearDeckPassByOriginal(ctx, tx, txn.OriginalTransactionID, time.Now().UTC()); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

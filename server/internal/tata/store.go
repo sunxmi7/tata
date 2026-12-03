@@ -357,7 +357,8 @@ CREATE TABLE IF NOT EXISTS iap_skus (
   ))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS iap_skus_app_store_product_id
-  ON iap_skus(app_store_product_id) WHERE app_store_product_id IS NOT NULL AND app_store_product_id <> '';
+  ON iap_skus(app_store_product_id)
+  WHERE app_store_product_id IS NOT NULL AND app_store_product_id <> '' AND kind <> 'deck_single';
 CREATE UNIQUE INDEX IF NOT EXISTS iap_skus_play_product_id
   ON iap_skus(play_product_id) WHERE play_product_id IS NOT NULL AND play_product_id <> '';
 CREATE TABLE IF NOT EXISTS iap_settings (
@@ -1148,6 +1149,14 @@ ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS end_at TIMESTAMPTZ;
 ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS price_amount_minor BIGINT;
 ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS price_currency TEXT NOT NULL DEFAULT '';
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS deck_code TEXT NOT NULL DEFAULT '';
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS deck_codes TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS report_year INT;
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS grant_result TEXT NOT NULL DEFAULT '';
+DROP INDEX IF EXISTS iap_skus_app_store_product_id;
+CREATE UNIQUE INDEX IF NOT EXISTS iap_skus_app_store_product_id
+  ON iap_skus(app_store_product_id)
+  WHERE app_store_product_id IS NOT NULL AND app_store_product_id <> '' AND kind <> 'deck_single';
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'banners_frequency_chk') THEN
@@ -1252,18 +1261,22 @@ COMMENT ON COLUMN yearly_reports.report_status IS 'pending / generating / ready 
 
 COMMENT ON TABLE iap_skus IS '付费商品目录。会员、额度补充包、年运单买、牌组共用这一张表，用 kind 区分。到账不在这张表。';
 COMMENT ON COLUMN iap_skus.kind IS 'month_subscription 月卡；year_subscription 年卡；quota_pack 额度补充包；yearly_unlock 年运单买；deck_year/deck_bundle/deck_single/deck_addon 牌组。';
-COMMENT ON COLUMN iap_skus.price_amount_minor IS '价格，单位分。测试数据取设计图：月卡 3900、年卡 19800、补充包 2000/6000/10000、年运 2880、牌组 9800/1200/660/300。';
+COMMENT ON COLUMN iap_skus.price_amount_minor IS '价格，单位分。价目：月卡 1990、年卡 8800、补充包 2000/6000/10000、年运 1990、单套 680、四套 1200。';
 COMMENT ON COLUMN iap_skus.quota_grant IS '入账额度，进 quota_balance。会员开通赠送种子 100（月）/1500（年）；补充包 50/160/300。年运和牌组必须为 null。';
 COMMENT ON COLUMN iap_skus.deck_codes IS '牌组商品包含的牌组编码 JSON。年度畅享验单写成 *。';
 COMMENT ON COLUMN iap_skus.period_unit IS '月卡 month、年卡 year；其余空。';
 COMMENT ON COLUMN iap_skus.code IS '稳定编码。种子：sub_month/sub_year，pack_quota_20/60/100，unlock_yearly。';
-COMMENT ON COLUMN iap_skus.app_store_product_id IS 'App Store 商品 ID。验单按票据 product_id 映射本列。种子为占位编码，上架前换成 App Store Connect 正式 ID。';
+COMMENT ON COLUMN iap_skus.app_store_product_id IS 'App Store 商品 ID。验单按票据 product_id 映射本列。四套单牌共用 tarot.himoou.tarot.6.6，因此唯一索引排除 deck_single。年卡与年度畅享是同一个订阅商品。';
 
 COMMENT ON TABLE iap_settings IS 'IAP 开关单行表 id=1。restore_hook_enabled 控制恢复购买。';
 COMMENT ON TABLE iap_orders IS '支付订单中枢（演进自 IAP）。channel=apple_iap|alipay|play；一期真 IAP 走 App Store Server API。兑换码/补发不写入。对应 POST /iap/orders、/iap/verify、/iap/restore 与 ASN。';
 COMMENT ON COLUMN iap_orders.sku_kind IS '下单时拷贝的 iap_skus.kind。';
 COMMENT ON COLUMN iap_orders.credited_quota IS '本次入账额度。年运、牌组、未配置额度为 null。';
-COMMENT ON COLUMN iap_orders.credit_status IS 'none/credited/amount_unconfigured/skipped_expired/deferred。deferred 表示下一期尚未开始。';
+COMMENT ON COLUMN iap_orders.credit_status IS 'none/credited/amount_unconfigured/skipped_expired/deferred。deferred 表示下一期额度尚未开始，不是商店待确认。';
+COMMENT ON COLUMN iap_orders.grant_result IS '客户端发放结果：granted 本次发放，already_processed 已处理过，pending_confirm 商店尚未确认，failed 明确失败。';
+COMMENT ON COLUMN iap_orders.deck_code IS '单套建单时选定的牌组。验单、延迟到账和重复通知只解锁这一套。';
+COMMENT ON COLUMN iap_orders.deck_codes IS '套餐首次购买时冻结的牌组列表 JSON。恢复购买按这份列表发放，不读之后改过的商品行。';
+COMMENT ON COLUMN iap_orders.report_year IS '年运建单时写入的报告年。验单和延迟到账解锁这一年，不按下账当天。';
 COMMENT ON COLUMN iap_orders.price_amount_minor IS '验单成功时快照 SKU 价，单位分。';
 COMMENT ON COLUMN iap_orders.price_currency IS '金额币种，默认 CNY。';
 COMMENT ON COLUMN iap_orders.uuid IS '客户端 create→purchase 关联键。';
@@ -1633,8 +1646,9 @@ func (s *Store) seedTarotistPublic(ctx context.Context) error {
 	return nil
 }
 
-// seedIAP fills the three price families from the UI. Existing admin-set prices
-// and App Store IDs are kept (COALESCE). Apple IDs are placeholders until Connect.
+// seedIAP writes the price-sheet amounts and App Store product ids for the
+// canonical SKU codes. A previous placeholder id is replaced on startup so a
+// database that never ran a one-off price SQL still matches the sheet.
 func (s *Store) seedIAP(ctx context.Context) error {
 	const yearCampaignCopy = "年卡会员可优先参与限定主题活动与线下沙龙，具体场次与名额以活动页公告为准。"
 	type sku struct {
@@ -1644,12 +1658,12 @@ func (s *Store) seedIAP(ctx context.Context) error {
 		recommended                           bool
 	}
 	slots := []sku{
-		{"sub_month", "month_subscription", "月卡", "month", "tata.membership.month", "", 3900, 100, 1, false},
-		{"sub_year", "year_subscription", "年卡", "year", "tata.membership.year", yearCampaignCopy, 19800, 1500, 1, true},
-		{"pack_quota_20", "quota_pack", "额度补充包 20元", "", "tata.quota.20", "", 2000, 50, nil, false},
-		{"pack_quota_60", "quota_pack", "额度补充包 60元", "", "tata.quota.60", "", 6000, 160, nil, false},
-		{"pack_quota_100", "quota_pack", "额度补充包 100元", "", "tata.quota.100", "", 10000, 300, nil, false},
-		{"unlock_yearly", "yearly_unlock", "年运解锁", "", "tata.unlock.yearly", "", 2880, nil, nil, false},
+		{"sub_month", "month_subscription", "月卡", "month", "tarot.himoou.member.month", "", 1990, 100, 1, false},
+		{"sub_year", "year_subscription", "年卡", "year", "tarot.himoou.member.year", yearCampaignCopy, 8800, 1500, 1, true},
+		{"pack_quota_20", "quota_pack", "额度补充包 20元", "", "tarot.himoou.limit.20", "", 2000, 50, nil, false},
+		{"pack_quota_60", "quota_pack", "额度补充包 60元", "", "tarot.himoou.limit.60", "", 6000, 160, nil, false},
+		{"pack_quota_100", "quota_pack", "额度补充包 100元", "", "tarot.himoou.limit.100", "", 10000, 300, nil, false},
+		{"unlock_yearly", "yearly_unlock", "年运解锁", "", "tarot.himoou.annual.19.9", "", 1990, nil, nil, false},
 	}
 	const upsert = `INSERT INTO iap_skus(
 		code, kind, display_name, period_unit, period_count,
@@ -1660,10 +1674,10 @@ func (s *Store) seedIAP(ctx context.Context) error {
 			display_name=EXCLUDED.display_name,
 			period_unit=EXCLUDED.period_unit,
 			period_count=COALESCE(iap_skus.period_count, EXCLUDED.period_count),
-			price_amount_minor=COALESCE(iap_skus.price_amount_minor, EXCLUDED.price_amount_minor),
-			price_currency=COALESCE(iap_skus.price_currency, EXCLUDED.price_currency),
+			price_amount_minor=EXCLUDED.price_amount_minor,
+			price_currency='CNY',
 			quota_grant=COALESCE(iap_skus.quota_grant, EXCLUDED.quota_grant),
-			app_store_product_id=COALESCE(NULLIF(iap_skus.app_store_product_id,''), EXCLUDED.app_store_product_id),
+			app_store_product_id=EXCLUDED.app_store_product_id,
 			copy=CASE WHEN iap_skus.copy='' THEN EXCLUDED.copy ELSE iap_skus.copy END,
 			is_recommended=EXCLUDED.is_recommended,
 			updated_at=now()`
