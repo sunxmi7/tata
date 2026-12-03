@@ -3111,13 +3111,12 @@ components:
       type: object
       additionalProperties: false
       required: [action]
+      description: 未挂到任何线上路由。POST /readings/{id}/paywall 不存在，App 不要调用。
       properties:
         action:
           type: string
           enum: [cancel, resume]
-          description: |
-            cancel：把 pending / unconfigured 的 paywall 标为 cancelled，不生成。
-            resume：再次尝试扣费并继续当时挂起的动作（洗牌、抽牌、解读、今日一牌、追问）。余额或单价仍不足时该任务不会出现在结果里。
+          description: 仅供未注册的处理函数阅读。App 不要发送这个请求。
     FollowupBody:
       type: object
       additionalProperties: false
@@ -3592,11 +3591,11 @@ components:
             granted 本次入账（含 credit_status=deferred，下一期尚未开始）。
             already_processed 这笔已经处理过。
             pending_confirm 商店暂时查不到或网络失败，稍后重试。
-            failed 明确失败。
+            failed 订单已写下但没入账。外层仍是 code=0，原因在 verify_message。票据为空、平台不正确、交易已撤销、Bundle ID 不匹配没有这份快照，是外层 code=1。
         restore_outcome:
           type: string
           enum: [success, no_record, retryable, cross_account, failed]
-          description: 只在恢复购买的每一笔上出现。success 入账或已处理；no_record 商店没有这笔；retryable 可重试；cross_account 交易号属于别的账号；failed 明确拒绝。
+          description: 只在恢复购买的每一笔上出现。success 入账或已处理；no_record 商店没有这笔；retryable 可重试；cross_account 交易号属于别的账号；failed 没入账。整批仍是 code=0。请求被拒时看该条 message；订单快照失败时看 verify_message。
         credit_status:
           type: string
           enum: [none, credited, amount_unconfigured, skipped_expired, deferred]
@@ -3658,7 +3657,7 @@ components:
           description: 年运订单在建单时记下的年份。未填为 null。延迟入账也解锁这一年。
         entitlements:
           $ref: "#/components/schemas/IAPEntitlementsView"
-          description: 额度包、月卡或年卡入账（credited 或 deferred）后附上的当前权益。不自动继续占卜。
+          description: 额度包、月卡或年卡入账（credited 或 deferred）后附上的当前权益。不自动继续占卜。没有 paywall 路由。
         subscription:
           $ref: "#/components/schemas/IAPSubscription"
           description: 当前订阅摘要。无订阅为 null。
@@ -4459,6 +4458,7 @@ components:
           description: 优先级说明文案。
     PaywallResult:
       type: object
+      description: 未挂到任何线上路由。App 不要期待这个响应。
       properties:
         cancelled:
           type: boolean
@@ -6808,12 +6808,14 @@ paths:
         必须登录，且账号未注销、未合并。
         请求带 order_uuid（建单返回）和 environment（Sandbox 或 Production，可省略；大小写不敏感，其他值返回「environment 不正确」）。
         real_verify_enabled 时用 transaction_id 调 App Store Server API。商店暂时查不到或网络失败时仍是 HTTP 200、code=0，grant_result=pending_confirm，客户端稍后重试。
-        明确失败是 code=1，例如票据为空、平台不正确、商品未映射、商品未启用、交易号已被别人使用。
-        grant_result：granted 本次入账；already_processed 这笔已经处理过，不重复发放；pending_confirm 待确认；failed 明确失败。
+        没有订单快照的失败是 code=1，例如票据为空、票据过长、平台不正确、交易号不正确、商品不正确、原始交易号不正确、苹果交易已撤销、苹果交易 Bundle ID 不匹配。交易号已被别人使用时 error_code=cross_account。
+        订单已经写下但没入账时仍是 code=0，grant_result=failed，原因在 data.verify_message，例如商品未映射、商品未启用、入账额度无效、订阅有效期缺失、仅会员可购买额度补充包。信封 message 为空。
+        grant_result：granted 本次入账；already_processed 这笔已经处理过，不重复发放；pending_confirm 待确认；failed 见上，不是外层 code=1。
         credit_status=deferred 表示下一期尚未开始，grant_result 仍是 granted。credit_status=amount_unconfigured 表示发放量未配置，不加额度。
         单牌只解锁订单上的 deck_code。打包解锁建单时冻住的 deck_codes。年运解锁建单时记下的 report_year，跨年入账也用这一年。
         年卡和年度畅享是同一个订阅商品。月卡升年卡时，会员摘要带 pending_sku_kind=year。
-        额度包、会员或升级入账只在响应里带 entitlements，不自动继续挂起的占卜，也不再次扣费或写牌。用户点「继续」走 POST /readings/{id}/paywall，action=resume。
+        额度包、会员或升级入账只在响应里带 entitlements，不自动继续挂起的占卜，也不再次扣费或写牌。响应里没有 resumed_tasks。
+        线上没有 POST /readings/{id}/paywall，不要调用。用户点「继续」时重新请求当时被拦住的接口，解读是 POST /readings/{id}/interpret 或 /interpret/stream。额度够了会扣费并生成；不够仍是 code=1，data.paywall=true，data.kept=true，data.generated=false。
       requestBody:
         required: true
         content:
@@ -6838,7 +6840,7 @@ paths:
                   receipt: demo-receipt
       responses:
         "200":
-          description: code=0 时 data 为订单快照。业务拒绝仍是 code=1、data=null，例如「票据为空」「平台不正确」。
+          description: code=0 且已写订单时 data 为订单快照，grant_result=failed 也在这里，原因看 verify_message。pending_confirm 是 code=0 的精简对象，带 message，没有 error_code。票据为空、平台不正确、交易已撤销是 code=1、data=null。
           content:
             application/json:
               schema:
@@ -6927,7 +6929,7 @@ paths:
               $ref: "#/components/schemas/IAPVerifyBody"
       responses:
         "200":
-          description: 与 POST /iap/verify 相同。code=0 时 data 为订单快照。
+          description: 与 POST /iap/verify 相同。code=0 且已写订单时 data 为订单快照；pending_confirm 是精简对象。
           content:
             application/json:
               schema:
@@ -7501,7 +7503,7 @@ paths:
         - skipped_expired：计算出的到期时间不晚于现在，未入账。
         - none：未入账。verify_status=failed 时读 verify_message，例如「仅会员可购买额度补充包」「商品未启用」「商品未映射」。这种响应仍然 fulfilled=true，因为支付结果已经处理完。
         order.subscription.sku_kind 是 month 或 year，不是 month_subscription。支付宝不写 auto_renew，为 null。
-        额度包、会员或升级入账后，order.entitlements 是当前权益。不自动继续挂起的占卜。
+        额度包、会员或升级入账后，order.entitlements 是当前权益。不自动继续挂起的占卜，响应里没有 resumed_tasks。线上没有 POST /readings/{id}/paywall。用户点「继续」时重新请求当时被拦住的接口，解读是 POST /readings/{id}/interpret 或 /interpret/stream。
         入账后刷新 GET /iap/entitlements。同一单再查不会把额度加第二次。
 
         业务失败 HTTP 200，code=1，data=null。message 包括：登录后才能查单、支付宝未配置、请传 order_uuid 或 out_trade_no、订单不存在、订单不属于当前用户、订单金额未配置、
