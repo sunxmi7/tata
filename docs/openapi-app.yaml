@@ -710,7 +710,9 @@ paths:
           description: 探索主题键。省略则返回主题列表。
       responses:
         '200':
-          description: 列表时 data 为 ExploreTopics；带 theme_key 时 data 为 ExploreTheme。
+          description: |
+            列表时 data 为 ExploreTopics（仅 `themes[]`，每项含 theme_key/title/subtitle；无 groups）。
+            带 theme_key 时 data 为 ExploreTheme（theme_key/title/subtitle/spreads）。
           content:
             application/json:
               schema:
@@ -722,6 +724,41 @@ paths:
                         oneOf:
                           - $ref: '#/components/schemas/ExploreTopics'
                           - $ref: '#/components/schemas/ExploreTheme'
+              examples:
+                主题列表:
+                  summary: 不传 theme_key；data.themes（非 groups）
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      themes:
+                        - theme_key: yes_or_no
+                          title: Yes or No
+                          subtitle: 听听此刻的倾向
+                        - theme_key: either_or
+                          title: 二选一
+                          subtitle: 换个角度看选择
+                主题详情:
+                  summary: ?theme_key=yes_or_no
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      theme_key: yes_or_no
+                      title: Yes or No
+                      subtitle: 听听此刻的倾向
+                      spreads:
+                        - id: 21
+                          name: 单张是非牌阵
+                          card_count: 1
+                          short_sentence: 快速看清当下倾向
+                          description: 看一个明确、范围较小的二元问题，当前倾向是什么。
+                          positions:
+                            - name: 当前倾向
+                              meaning: 此刻更偏向哪一边
+                          quick_questions:
+                            - 他近期会主动联系我吗？
+                            - 这次面试有机会通过吗？
   /api/app/v1/preset-questions:
     get:
       tags: [抽牌]
@@ -2440,24 +2477,6 @@ paths:
                     properties:
                       data:
                         $ref: '#/components/schemas/IAPConfig'
-  /api/app/v1/explore/topics:
-    get:
-      tags: [探索]
-      operationId: appExploreTopics
-      summary: 探索目录
-      description: 返回分组（此刻抉择 / 主题占卜）及条目。illustration 可空。spread.spread_id 可空，stub=true 表示映射未定。公开，不需要登录或匿名令牌。
-      responses:
-        '200':
-          description: data.groups 非空。
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/SuccessMeta'
-                  - type: object
-                    properties:
-                      data:
-                        $ref: '#/components/schemas/ExploreTopics'
   /api/app/v1/redeem:
     post:
       tags: [兑换码]
