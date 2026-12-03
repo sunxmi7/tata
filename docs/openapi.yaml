@@ -3388,7 +3388,7 @@ components:
         receipt:
           type: string
           maxLength: 8192
-          description: 非空。real_verify_enabled 时服务端用 transaction_id 调 App Store Server API，并回写商品号、environment 和到期时间。未开启时只做本地映射，保存票据 SHA-256。
+          description: real_verify_enabled 时以 transaction_id 调 App Store Server API。票据可省略，也可传完整 signedTransaction；为空或超过 8192 时，苹果确认后改存内部标记，不会因此拒单。未开启真验单时必须非空且不超过 8192，只做本地映射并保存票据 SHA-256。
         expires_at:
           type: string
           format: date-time

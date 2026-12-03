@@ -999,7 +999,8 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 		if !appleTxn.PurchaseDate.IsZero() {
 			in.PurchasedAt = &appleTxn.PurchaseDate
 		}
-		if in.Receipt == "" {
+		// StoreKit 2 的 signedTransaction 常超过 8192。苹果已确认交易后只存标记，避免验单被「票据过长」拒掉。
+		if in.Receipt == "" || len(in.Receipt) > 8192 {
 			in.Receipt = "app_store_api:" + in.TransactionID
 		}
 	} else if in.Authority == "" {

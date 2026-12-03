@@ -1,6 +1,7 @@
 package tata
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -211,27 +212,9 @@ func (c *AlipayClient) QueryTrade(ctx context.Context, outTradeNo string) (*alip
 	if err != nil {
 		return nil, biz("支付宝查单失败")
 	}
-	var wrap map[string]json.RawMessage
-	if err := json.Unmarshal(body, &wrap); err != nil {
-		return nil, biz("支付宝查单响应无效")
-	}
-	raw, ok := wrap["alipay_trade_query_response"]
-	if !ok {
-		return nil, biz("支付宝查单响应无效")
-	}
-	var doc struct {
-		Code        string `json:"code"`
-		Msg         string `json:"msg"`
-		SubCode     string `json:"sub_code"`
-		SubMsg      string `json:"sub_msg"`
-		TradeNo     string `json:"trade_no"`
-		OutTradeNo  string `json:"out_trade_no"`
-		TradeStatus string `json:"trade_status"`
-		TotalAmount string `json:"total_amount"`
-		BuyerLogon  string `json:"buyer_logon_id"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, biz("支付宝查单响应无效")
+	doc, err := parseAlipayQueryBody(body)
+	if err != nil {
+		return nil, err
 	}
 	if doc.Code != "10000" {
 		if alipayTradeNotCreated(doc.SubCode, doc.SubMsg) {
@@ -263,6 +246,69 @@ func (c *AlipayClient) QueryTrade(ctx context.Context, outTradeNo string) (*alip
 		SubCode:     doc.SubCode,
 		SubMsg:      doc.SubMsg,
 	}, nil
+}
+
+type alipayQueryDoc struct {
+	Code        string `json:"code"`
+	Msg         string `json:"msg"`
+	SubCode     string `json:"sub_code"`
+	SubMsg      string `json:"sub_msg"`
+	TradeNo     string `json:"trade_no"`
+	OutTradeNo  string `json:"out_trade_no"`
+	TradeStatus string `json:"trade_status"`
+	TotalAmount string `json:"total_amount"`
+	BuyerLogon  string `json:"buyer_logon_id"`
+}
+
+// parseAlipayQueryBody 收下三种网关体：标准 JSON、把业务体再包成字符串的 JSON、表单。
+// 顶层 error_response（验签失败等）按业务错误返回 sub_msg，不再一律说「响应无效」。
+func parseAlipayQueryBody(body []byte) (alipayQueryDoc, error) {
+	var doc alipayQueryDoc
+	body = bytes.TrimSpace(body)
+	body = bytes.TrimPrefix(body, []byte{0xEF, 0xBB, 0xBF})
+	raw, err := alipayQueryRaw(body)
+	if err != nil {
+		return doc, err
+	}
+	if len(raw) > 0 && raw[0] == '"' {
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			return doc, biz("支付宝查单响应无效")
+		}
+		raw = json.RawMessage(s)
+	}
+	if json.Unmarshal(raw, &doc) != nil || doc.Code == "" {
+		return doc, biz("支付宝查单响应无效")
+	}
+	return doc, nil
+}
+
+func alipayQueryRaw(body []byte) (json.RawMessage, error) {
+	if len(body) > 0 && body[0] == '{' {
+		var wrap map[string]json.RawMessage
+		if json.Unmarshal(body, &wrap) != nil {
+			return nil, biz("支付宝查单响应无效")
+		}
+		if raw, ok := wrap["alipay_trade_query_response"]; ok {
+			return raw, nil
+		}
+		if raw, ok := wrap["error_response"]; ok {
+			return raw, nil
+		}
+		return nil, biz("支付宝查单响应无效")
+	}
+	vals, err := url.ParseQuery(string(body))
+	if err != nil {
+		return nil, biz("支付宝查单响应无效")
+	}
+	s := vals.Get("alipay_trade_query_response")
+	if s == "" {
+		s = vals.Get("error_response")
+	}
+	if s == "" {
+		return nil, biz("支付宝查单响应无效")
+	}
+	return json.RawMessage(s), nil
 }
 
 func logAlipay(step, orderUUID, outTradeNo, sku, tradeStatus, subCode, subMsg string, fulfilled bool) {

@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -370,6 +371,55 @@ func TestAlipayQueryTradeNotExistIsUnpaid(t *testing.T) {
 	}
 }
 
+func TestAlipayQueryAcceptsWrappedAndErrorBodies(t *testing.T) {
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)})
+	pubDER, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})
+	bodies := []string{
+		`{"alipay_trade_query_response":"{\"code\":\"40004\",\"msg\":\"Business Failed\",\"sub_code\":\"ACQ.TRADE_NOT_EXIST\",\"sub_msg\":\"交易不存在\"}","sign":"x"}`,
+		`alipay_trade_query_response=%7B%22code%22%3A%2240004%22%2C%22msg%22%3A%22Business%20Failed%22%2C%22sub_code%22%3A%22ACQ.TRADE_NOT_EXIST%22%2C%22sub_msg%22%3A%22%E4%BA%A4%E6%98%93%E4%B8%8D%E5%AD%98%E5%9C%A8%22%7D&sign=x`,
+	}
+	for _, body := range bodies {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.WriteString(w, body)
+		}))
+		client := NewAlipayClient(AlipayConfig{
+			Enabled: true, AppID: "902100000", PrivateKey: string(privPEM), AlipayPublicKey: string(pubPEM),
+			NotifyURL: "https://example.com/notify", Gateway: srv.URL,
+		})
+		client.http = srv.Client()
+		got, qerr := client.QueryTrade(context.Background(), "Twrapped")
+		srv.Close()
+		if qerr != nil {
+			t.Fatal(qerr)
+		}
+		if got.TradeStatus != "TRADE_NOT_EXIST" || got.SubCode != "ACQ.TRADE_NOT_EXIST" {
+			t.Fatalf("wrapped: %#v", got)
+		}
+	}
+	errSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"error_response":{"code":"40002","msg":"Invalid Arguments","sub_code":"isv.invalid-signature","sub_msg":"无效签名"}}`)
+	}))
+	t.Cleanup(errSrv.Close)
+	client := NewAlipayClient(AlipayConfig{
+		Enabled: true, AppID: "902100000", PrivateKey: string(privPEM), AlipayPublicKey: string(pubPEM),
+		NotifyURL: "https://example.com/notify", Gateway: errSrv.URL,
+	})
+	client.http = errSrv.Client()
+	_, qerr := client.QueryTrade(context.Background(), "Tbad")
+	var ge *alipayGatewayError
+	if !errors.As(qerr, &ge) || ge.SubCode != "isv.invalid-signature" || ge.SubMsg != "无效签名" {
+		t.Fatalf("error_response: %v", qerr)
+	}
+}
+
 func TestCreateOrderAppleSkeleton(t *testing.T) {
 	store, ts := newMergeServer(t)
 	email := fmt.Sprintf("create-%d@tata.local", time.Now().UnixNano())
@@ -452,6 +502,25 @@ func TestRealVerifyUsesAppleProductID(t *testing.T) {
 	}
 	if out["environment"] != "Sandbox" || out["credited_quota"].(float64) != 3 {
 		t.Fatalf("credit: %#v", out)
+	}
+	longTxn := txn + "-long"
+	app.AppleStore = &mockAppleStore{
+		real: true, bundle: "com.tata.app",
+		txn: &appleStoreTxn{
+			TransactionID: longTxn, OriginalTransactionID: longTxn, ProductID: product,
+			BundleID: "com.tata.app", Environment: "Sandbox", PurchaseDate: time.Now().UTC(),
+			ExpiresDate: &expires,
+		},
+	}
+	longBody := map[string]any{
+		"platform": "app_store", "product_id": product,
+		"transaction_id": longTxn, "environment": "Sandbox",
+		"receipt": strings.Repeat("a", 9000),
+	}
+	longOut := create(t, ts, token, "/api/app/v1/iap/verify", longBody)
+	gotGrant, _ := longOut["grant_result"].(string)
+	if longOut["verify_status"] != "verified" || (gotGrant != "granted" && gotGrant != "already_processed") {
+		t.Fatalf("long receipt: %#v", longOut)
 	}
 }
 
