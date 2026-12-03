@@ -340,6 +340,35 @@ func TestAlipayRSA2SignVerifyRoundtrip(t *testing.T) {
 	}
 }
 
+func TestAlipayQueryTradeNotExistIsUnpaid(t *testing.T) {
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)})
+	pubDER, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"alipay_trade_query_response":{"code":"40004","msg":"Business Failed","sub_code":"ACQ.TRADE_NOT_EXIST","sub_msg":"交易不存在"}}`)
+	}))
+	t.Cleanup(srv.Close)
+	client := NewAlipayClient(AlipayConfig{
+		Enabled: true, AppID: "902100000", PrivateKey: string(privPEM), AlipayPublicKey: string(pubPEM),
+		NotifyURL: "https://example.com/notify", Gateway: srv.URL,
+	})
+	client.http = srv.Client()
+	got, err := client.QueryTrade(context.Background(), "Tmissing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.TradeStatus != "TRADE_NOT_EXIST" || got.OutTradeNo != "Tmissing" {
+		t.Fatalf("missing trade: %#v", got)
+	}
+}
+
 func TestCreateOrderAppleSkeleton(t *testing.T) {
 	store, ts := newMergeServer(t)
 	email := fmt.Sprintf("create-%d@tata.local", time.Now().UnixNano())

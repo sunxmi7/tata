@@ -219,6 +219,14 @@ func (c *AlipayClient) QueryTrade(ctx context.Context, outTradeNo string) (*alip
 		return nil, biz("支付宝查单响应无效")
 	}
 	if doc.Code != "10000" {
+		if alipayTradeNotCreated(doc.SubCode, doc.SubMsg) {
+			return &alipayTradeQueryResult{
+				OutTradeNo:  outTradeNo,
+				TradeStatus: "TRADE_NOT_EXIST",
+				AppID:       c.cfg.AppID,
+				SellerID:    c.SellerID(),
+			}, nil
+		}
 		msg := doc.SubMsg
 		if msg == "" {
 			msg = doc.Msg
@@ -236,6 +244,10 @@ func (c *AlipayClient) QueryTrade(ctx context.Context, outTradeNo string) (*alip
 		AppID:       c.cfg.AppID,
 		SellerID:    c.SellerID(),
 	}, nil
+}
+
+func alipayTradeNotCreated(subCode, subMsg string) bool {
+	return subCode == "ACQ.TRADE_NOT_EXIST" || subMsg == "交易不存在"
 }
 
 func (c *AlipayClient) VerifyNotify(values url.Values) error {

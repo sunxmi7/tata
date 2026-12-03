@@ -2830,7 +2830,7 @@ paths:
 
         已 verified 或 status=paid：不再请求支付宝，也不再入账。响应 fulfilled=true，trade_status 固定为 TRADE_SUCCESS，idempotent=true，data.order 为订单快照且 order.idempotent=true。
         否则向支付宝 alipay.trade.query 查 out_trade_no：
-        - trade_status 不是 TRADE_SUCCESS 也不是 TRADE_FINISHED：fulfilled=false，只返回 order_uuid、out_trade_no、trade_status。没有 order。常见 WAIT_BUYER_PAY（未付）、TRADE_CLOSED（关闭）。可以过几秒再查。
+        - trade_status 不是 TRADE_SUCCESS 也不是 TRADE_FINISHED：fulfilled=false，只返回 order_uuid、out_trade_no、trade_status。没有 order。常见 WAIT_BUYER_PAY（未付）、TRADE_CLOSED（关闭）、TRADE_NOT_EXIST（预下单之后用户还没在支付宝里确认，沙箱里还没有这笔交易）。可以过几秒再查。TRADE_NOT_EXIST 是 code=0，不是失败。
         - trade_status 为 TRADE_SUCCESS 或 TRADE_FINISHED：按金额与 trade_no 入账。fulfilled=true，idempotent=false（与 order.idempotent 相同），trade_status 保留支付宝原值。data.order 为订单快照。
         金额必须与订单 amount_minor 一致（元字符串，两位小数）。不一致返回「支付宝金额与订单不一致」，不会入账。
 
@@ -2841,7 +2841,7 @@ paths:
         - skipped_expired：计算出的到期时间不晚于现在，未入账。
         - none：未入账。verify_status=failed 时读 verify_message，例如「仅会员可购买额度补充包」「商品未启用」「商品未映射」。这种响应仍然 fulfilled=true，因为支付结果已经处理完。
         order.subscription.sku_kind 是 month 或 year，不是 month_subscription。支付宝不写 auto_renew，为 null。
-        本次新入账且 credit_status=credited、又有挂起的付费解读时，order 上会多 resumed_tasks；否则没有这个字段。
+        额度包、会员或升级入账后，order.entitlements 是当前权益。不自动继续挂起的占卜。
         入账后刷新 GET /iap/entitlements。同一单再查不会把额度加第二次。
 
         业务失败 HTTP 200，code=1，data=null。message 包括：登录后才能查单、支付宝未配置、请传 order_uuid 或 out_trade_no、订单不存在、订单不属于当前用户、订单金额未配置、
