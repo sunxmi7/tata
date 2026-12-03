@@ -43,7 +43,23 @@ info:
     - IAP：订阅发放写入统一 `quota_balance`（累加，不替换）；`quota_pack` 仅会员可买，入账 `quota_balance`；`consumable_pack` 验单失败「塔塔币已下线」。
     - 人工补发 `quota` 写入统一额度，不改 `iap_orders`，也不唤醒 paywall（`resumed_tasks` 恒为空）。
     - 注册奖励已下线。免费用户扣费顺序：今日免费（全局 1 次）→ 邀请奖励 → 人工补发 → 开通会员。会员只扣统一额度。
-    - 推荐 `POST /iap/orders` 预建单；支付宝一次性：`/iap/alipay/prepay`、公开 `/payment/alipay/notify`、`/iap/alipay/query`。详见 docs/payment-sandbox.md。此为 IAP / 支付宝 APP 支付，**不是** Apple Pay。
+    - Android 支付宝为一次性 APP 支付（`alipay.trade.app.pay`），无代扣、无周期扣款。步骤、字段与示例见下方「Android 支付宝」以及 `POST /iap/alipay/prepay`、`POST /iap/alipay/query`、`POST /payment/alipay/notify`。联调注意见 docs/payment-sandbox.md。
+
+    ## Android 支付宝
+    App 按下面顺序接，不必读服务端代码。`order_str` 只交给支付宝 Android SDK。服务端不提供 Apple Pay，也不提供周期扣款。
+
+    1. **登录。** `POST /api/app/v1/auth/login`（或微信、苹果登录）取 `data.accessToken`。之后 Header 写 `Authorization: Bearer <accessToken>`（Bearer 后有一个空格）。缺失或无效为 HTTP 401，`message` 为「未登录或令牌无效」，`error_code=unauthorized`。
+    2. **开关。** `GET /api/app/v1/iap/config` 不需要登录。只看 `data.alipay_enabled`。为 false 时不要展示支付宝，prepay 与 query 都会返回「支付宝未配置」。`channels` 里出现 `alipay` 只说明服务端认识这个渠道。
+    3. **商品。** `GET /api/app/v1/iap/skus` 不需要登录。下单用返回的 `code`（种子月卡 `sub_month`，3900 分，`quota_grant=100`；年卡 `sub_year`，19800 分，`quota_grant=1500`）。价格以本接口为准。`price_currency` 必须是 CNY。`quota_grant` 为 null 时，付款后 `credit_status=amount_unconfigured`，不加额度。非会员列表没有 `quota_pack`。
+    4. **预下单。** `POST /api/app/v1/iap/alipay/prepay`，JSON 里传 `sku_code`，或 `product_id`，或已有 pending 单的 `order_uuid`。成功时 `data.status=pending`。把 `data.order_str` 原样交给支付宝 Android SDK 的 App 支付（`PayTask.payV2`）。不要解码、重排、改金额或自己签名。`total_amount` 是元，两位小数字符串，只用于展示；实付以 `order_str` 内已签名的金额为准。
+    5. **查单。** SDK 返回后马上 `POST /api/app/v1/iap/alipay/query`（`order_uuid` 或 `out_trade_no`）。客户端 SDK 的结果码不发放权益。
+       - 未支付：`fulfilled=false`，有 `trade_status`（如 `WAIT_BUYER_PAY`），没有 `order`。
+       - 本次入账：`fulfilled=true`，`idempotent=false`，`trade_status` 为 `TRADE_SUCCESS` 或 `TRADE_FINISHED`。只有 `order.credit_status=credited` 表示权益已发放。
+       - 已经发过再查：`fulfilled=true`，`trade_status=TRADE_SUCCESS`，`idempotent=true`，不会再次入账。
+    6. **通知。** `POST /api/app/v1/payment/alipay/notify` 是支付宝服务器的 `application/x-www-form-urlencoded` 回调。App 不要调用。正文是纯文本 `success` 或 `fail`，没有 JSON 包络。
+    7. **权益。** `credit_status=credited` 之后 `GET /api/app/v1/iap/entitlements`。会员看 `is_member`、`membership.sku_kind`（`month` 或 `year`）、`expires_at`、`quota_remaining`。支付宝购买不写 `auto_renew`（保持 null），到期不会自动续费。余额也可看 `GET /quota`。
+
+    也可以先 `POST /api/app/v1/iap/orders`，`channel` 显式传 `alipay`，拿到 `order_uuid` 后再 prepay。直接 prepay 传 `sku_code` 会自己建单。`/iap/orders` 不返回 `order_str`。省略 `channel` 时建单默认为 `apple_iap`（App Store 内购）。
     - 恢复购买受 `iap_settings.restore_hook_enabled` 控制（种子默认 true）。`restore_required_first_pack` 只回传，当前 handler 不据此拦截。
     - App P1 占位：兑换记录行字段、活动详情、参与记录、奖励记录均未定稿。列表为空数组，不编造记录。帮助中心按文字稿只保留「使用与占卜」「账号与设置」两类，正文已写入。**Q-B1 已拍砍（2026-11-02）**：不注册 `POST /api/app/v1/push/register`；通知仅 `notification-preferences` + 客户端本地/OS 提醒。
     - 活动列表与帮助中心的「加载失败，请重试」是客户端在请求失败后的状态，重试同一 GET。服务端沿用现有 `code=1` 包络，不另开错误体。
@@ -60,7 +76,9 @@ tags:
   - name: 额度钻石
     description: 免费次数、邀请次数与会员统一额度。免费用户不展示额度余额；会员看 quota_remaining。
   - name: 内购
-    description: 会员订阅、额度补充包与年运解锁。塔塔币包已下线。价格与发放数量未配置时保持 null。
+    description: |
+      会员订阅、额度补充包与年运解锁。塔塔币包已下线。价格与发放数量未配置时保持 null。
+      Android 支付宝一次性 APP 支付：POST /iap/alipay/prepay、POST /iap/alipay/query；通知 POST /payment/alipay/notify 只给支付宝服务器。无代扣、无周期扣款。
   - name: 每日一牌
     description: 今日 / 明日一牌与日历。
   - name: 探索
@@ -3385,18 +3403,32 @@ components:
         credit_status=amount_unconfigured 表示发放额度未配置，对应 credited_quota 为 null，余额不变。
         consumable_pack 验单失败「塔塔币已下线」。quota_pack 非会员失败「仅会员可购买额度补充包」。
         同一 platform+transaction_id 再次提交且已 verified 时 idempotent=true，不重复入账。
+        支付宝查单已支付时，本对象在 data.order 内。未支付的查单没有 order。
+        channel=alipay 时 platform=android，source=alipay，入账后 verify_authority=alipay_notify，store_transaction_id 与 original_transaction_id 都是支付宝 trade_no。
+        credit_status=credited 才表示权益已发放（会员额度已入账、年运已解锁或牌组已解锁）。fulfilled=true 只表示这笔支付宝交易已按支付结果走完履约，仍可能是 none / amount_unconfigured / deferred。
       properties:
         order_id:
           type: integer
           format: int64
           description: 本地订单 id。尚未落单的失败项可能没有。
+        order_uuid:
+          type: string
+          description: 订单 uuid。支付宝 query / prepay 用这个值。
         user_id:
           type: integer
           format: int64
           description: 入账用户 id。
+        channel:
+          type: string
+          enum: [apple_iap, alipay, play]
+          description: 付款渠道。支付宝为 alipay。apple_iap 是 App Store 内购。
+        status:
+          type: string
+          enum: [pending, paid, failed, refunded]
+          description: 订单状态。支付宝入账成功为 paid；履约失败（如非会员买补充包）为 failed。
         idempotent:
           type: boolean
-          description: 同一 platform+transaction_id 已 verified 时为 true，不重复入账。
+          description: 同一笔已 verified 的交易再次提交时为 true，不重复入账。支付宝查单在订单已 verified 或 status=paid 时为 true。
         unit:
           type: string
           example: quota
@@ -3409,7 +3441,8 @@ components:
           description: SKU 种类，见 IAPSKU.kind。
         platform:
           type: string
-          description: app_store 或 play。
+          enum: [app_store, play, android]
+          description: 支付宝订单为 android。App Store 内购为 app_store。Google Play 为 play。
         product_id:
           type: string
           description: 商店商品号，按此映射 SKU。
@@ -3426,7 +3459,12 @@ components:
         credit_status:
           type: string
           enum: [none, credited, amount_unconfigured, skipped_expired, deferred]
-          description: credited 已入账；amount_unconfigured 发放量未配置；skipped_expired 订阅已过期未入账；deferred 当前周期未结束，下一期额度尚未入账。
+          description: |
+            credited 权益已发放（支付宝以此判断到账）。
+            amount_unconfigured 发放量未配置，不加额度。
+            skipped_expired 订阅已过期，未入账。
+            deferred 当前会员周期未结束，本次额度未入账，verify_message 为「下一期尚未开始」。
+            none 未入账。支付宝履约失败时看 verify_status=failed 与 verify_message，例如「仅会员可购买额度补充包」「商品未启用」「商品未映射」。
         credited_quota:
           type: integer
           nullable: true
@@ -3443,14 +3481,28 @@ components:
           description: 订阅周期结束。消耗型为 null。
         source:
           type: string
-          enum: [verify, restore]
-          description: 来自验单还是恢复购买。
+          enum: [verify, restore, create, alipay]
+          description: verify 验单，restore 恢复购买，create 预建单，alipay 支付宝订单。
         verify_message:
           type: string
-          description: 验单说明或失败原因。成功可为空。
+          description: 验单说明或失败原因。成功可为空字符串。
+        environment:
+          type: string
+          description: 苹果验单为 Sandbox 或 Production。支付宝订单为空字符串。
+        verify_authority:
+          type: string
+          description: 支付宝入账后为 alipay_notify。未入账为空字符串。苹果真验单为 app_store_api，本地映射为 local_legacy。
+        paid_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 支付宝入账时间（UTC）。未支付为 null。
         quota_remaining:
           type: integer
           description: 入账后统一额度。
+        balance:
+          type: integer
+          description: 与 quota_remaining 相同。
         subscription:
           $ref: "#/components/schemas/IAPSubscription"
           description: 当前订阅摘要。无订阅为 null。
@@ -3578,13 +3630,218 @@ components:
           type: boolean
     IAPConfig:
       type: object
+      description: |
+        GET /iap/config 的 data。公开接口，App 与管理端同一份。
+        Android 是否展示支付宝只看 alipay_enabled。
       properties:
         restore_hook_enabled:
           type: boolean
-          description: 种子默认 true。false 时 restore 直接失败且不写订单；verify 不受影响。
+          description: 种子默认 true。false 时 restore 直接失败且不写订单；verify 与支付宝不受影响。
         restore_required_first_pack:
           type: boolean
           description: 种子默认 false。只回传，当前恢复逻辑不检查这个开关。
+        real_verify_enabled:
+          type: boolean
+          description: 苹果验单是否走 App Store Server API。与支付宝无关。
+        prefer_sandbox:
+          type: boolean
+          description: 苹果验单是否优先沙箱。支付宝沙箱改的是服务端 alipay.gateway，不看这个字段。
+        alipay_enabled:
+          type: boolean
+          description: |
+            支付宝 APP 支付能否下单。true 需要服务端 alipay.enabled，且 appId、应用私钥、支付宝公钥、notifyUrl 都已填写。
+            false 时 POST /iap/alipay/prepay 与 /iap/alipay/query 返回「支付宝未配置」。
+        channels:
+          type: array
+          description: 服务端认识的渠道。含 alipay 不表示已打开，以 alipay_enabled 为准。
+          items:
+            type: string
+            enum: [apple_iap, alipay, play]
+        note:
+          type: string
+          description: 服务端固定文案。
+          example: 苹果支付指 App Store IAP，不是 Apple Pay。支付宝为 Android APP 一次性支付（无代扣）。
+    IAPCreateOrderBody:
+      type: object
+      additionalProperties: false
+      description: |
+        sku_code 与 product_id 至少填一个。支付宝必须带 channel=alipay。
+        省略 channel 时服务端按 apple_iap 建单。
+      properties:
+        sku_code:
+          type: string
+          description: iap_skus.code，例如 sub_month。有值时按 code 查商品。
+        product_id:
+          type: string
+          description: 无 sku_code 时按 iap_skus.app_store_product_id 查。与 sku_code 同时传时，支付宝响应里的 product_id 用本字段。
+        channel:
+          type: string
+          enum: [apple_iap, alipay]
+          description: 支付宝传 alipay。play 会被拒绝。省略则 apple_iap。
+    IAPCreateOrderData:
+      type: object
+      required: [order_id, order_uuid, product_id, channel, status, sku_code, sku_kind]
+      description: 预建单结果。没有 order_str，也没有金额。status 为 pending。
+      properties:
+        order_id:
+          type: integer
+          format: int64
+          description: 本地订单 id。
+        order_uuid:
+          type: string
+          description: 传给 POST /iap/alipay/prepay 的 order_uuid。
+        product_id:
+          type: string
+          description: 商品号快照。种子月卡为 tata.membership.month；该列为空时等于 sku_code。
+        channel:
+          type: string
+          enum: [apple_iap, alipay]
+        status:
+          type: string
+          enum: [pending]
+        sku_code:
+          type: string
+        sku_kind:
+          type: string
+          description: 例如 month_subscription。
+    AlipayPrepayBody:
+      type: object
+      additionalProperties: false
+      description: |
+        三选一。order_uuid 非空时复用未支付的支付宝订单并重签。
+        否则 sku_code 与 product_id 至少传一个。Android 传 GET /iap/skus 的 code。
+      properties:
+        sku_code:
+          type: string
+          description: iap_skus.code。有值且没有 order_uuid 时按 code 查商品。
+        product_id:
+          type: string
+          description: 没有 sku_code 时按 app_store_product_id 查。与 sku_code 同时传时只覆盖响应中的 product_id。
+        order_uuid:
+          type: string
+          description: 当前用户的支付宝订单。status 须为 pending 或空。有值时忽略 sku_code 与 product_id。
+    AlipayPrepayData:
+      type: object
+      required: [order_id, order_uuid, out_trade_no, order_str, channel, status, amount_minor, currency, sku_code, product_id, total_amount]
+      description: 待支付。把 order_str 原样交给支付宝 SDK。status 为 pending，channel 为 alipay。
+      properties:
+        order_id:
+          type: integer
+          format: int64
+        order_uuid:
+          type: string
+          description: 之后 query 可传此字段。
+        out_trade_no:
+          type: string
+          description: 商户订单号。T 加去掉横线的 uuid。query 和支付宝通知都用它。
+        order_str:
+          type: string
+          description: RSA2 签名后的 APP 支付串。原样传给 PayTask.payV2。
+        channel:
+          type: string
+          enum: [alipay]
+        status:
+          type: string
+          enum: [pending]
+        amount_minor:
+          type: integer
+          format: int64
+          description: 订单金额，单位分。种子月卡 3900。
+        currency:
+          type: string
+          enum: [CNY]
+          description: 新建单只允许 CNY。
+        sku_code:
+          type: string
+        product_id:
+          type: string
+          description: 有 App Store 商品号时用该号，否则用 sku_code。请求里同时带 product_id 时用请求值。
+        total_amount:
+          type: string
+          description: 元，固定两位小数的字符串。等于 amount_minor/100。不要当成 JSON 数字。
+          example: '39.00'
+    AlipayQueryBody:
+      type: object
+      additionalProperties: false
+      description: order_uuid 与 out_trade_no 至少传一个。两个都传时只按 order_uuid 查。
+      properties:
+        order_uuid:
+          type: string
+          description: prepay 或建单返回的订单 uuid。
+        out_trade_no:
+          type: string
+          description: prepay 返回的商户订单号。order_uuid 为空时使用。
+    AlipayQueryUnpaid:
+      type: object
+      additionalProperties: false
+      required: [order_uuid, out_trade_no, trade_status, fulfilled]
+      description: 支付宝交易尚未成功。没有 order，没有入账。
+      properties:
+        order_uuid:
+          type: string
+        out_trade_no:
+          type: string
+        trade_status:
+          type: string
+          description: 支付宝原状态。不是 TRADE_SUCCESS，也不是 TRADE_FINISHED。例如 WAIT_BUYER_PAY、TRADE_CLOSED。
+        fulfilled:
+          type: boolean
+          enum: [false]
+    AlipayQueryPaid:
+      type: object
+      additionalProperties: false
+      required: [order, trade_status, fulfilled, idempotent]
+      description: |
+        支付宝交易已是支付成功或交易完成，服务端已尝试履约。
+        是否发放看 order.credit_status 是否为 credited。
+      properties:
+        order:
+          allOf:
+            - $ref: "#/components/schemas/IAPOrderSnapshot"
+          description: 订单快照。idempotent、credit_status、verify_message 以这里为准。
+        trade_status:
+          type: string
+          description: 首次入账为 TRADE_SUCCESS 或 TRADE_FINISHED。订单早已 paid 再查时固定为 TRADE_SUCCESS。
+        fulfilled:
+          type: boolean
+          enum: [true]
+          description: 支付结果已处理。不表示额度一定已加上。
+        idempotent:
+          type: boolean
+          description: true 表示这次没有新入账。与 order.idempotent 相同；早已 paid 的重放恒为 true。
+    AlipayNotifyForm:
+      type: object
+      description: |
+        支付宝异步通知表单。验签覆盖除 sign、sign_type 外的所有非空字段。
+        下面列出服务端会读取的字段。其余字段 additionalProperties 允许出现，并参与验签。
+      additionalProperties: true
+      properties:
+        sign:
+          type: string
+          description: RSA2 签名，Base64。必填。
+        sign_type:
+          type: string
+          description: 有值时必须为 RSA2。
+          example: RSA2
+        app_id:
+          type: string
+          description: 必须等于服务端 alipay.appId。
+        seller_id:
+          type: string
+          description: 服务端配置了 sellerId 且本字段非空时必须一致。
+        trade_status:
+          type: string
+          description: TRADE_SUCCESS 或 TRADE_FINISHED 才入账。其他状态回 success 且不入账。
+        out_trade_no:
+          type: string
+          description: prepay 返回的商户订单号。
+        trade_no:
+          type: string
+          description: 支付宝交易号。入账时不能为空。
+        total_amount:
+          type: string
+          description: 元，须与订单金额一致。
+          example: '39.00'
     IAPEntitlementsView:
       type: object
       description: |
@@ -6459,6 +6716,8 @@ paths:
         返回当前会员摘要，与 GET /quota 的 is_member / membership 同源。
         非会员：is_member=false，membership / subscription 为 null，不返回额度余额。
         会员：membership 与 subscription 为同一对象；含 sku_kind（month|year）、status=active、expires_at、type_label、auto_renew，以及 quota_remaining / balance。
+        支付宝 query 的 order.credit_status=credited 之后刷新本接口。月卡 sku_kind=month、type_label=月度会员；年卡 sku_kind=year、type_label=年度会员。
+        支付宝购买不写自动续费，auto_renew 为 null。quota_remaining 为入账后的统一额度（种子月卡赠送 100，入账前余额为 0 时见示例）。
       responses:
         "200":
           description: data 为 IAPEntitlementsView。
@@ -6473,6 +6732,43 @@ paths:
                           data:
                             $ref: "#/components/schemas/IAPEntitlementsView"
                   - $ref: "#/components/schemas/ErrorEnvelope"
+              examples:
+                支付宝月卡入账后:
+                  summary: credit_status=credited 之后，种子月卡赠送 100 额度
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      is_member: true
+                      can_buy_pack: true
+                      unit: quota
+                      display_label: 额度
+                      quota_remaining: 100
+                      balance: 100
+                      membership:
+                        sku_kind: month
+                        status: active
+                        expires_at: '2027-01-03T05:00:00Z'
+                        auto_renew: null
+                        type_label: 月度会员
+                      subscription:
+                        sku_kind: month
+                        status: active
+                        expires_at: '2027-01-03T05:00:00Z'
+                        auto_renew: null
+                        type_label: 月度会员
+                非会员:
+                  summary: 无有效订阅
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      is_member: false
+                      can_buy_pack: false
+                      unit: quota
+                      display_label: 额度
+                      membership: null
+                      subscription: null
         "401":
           $ref: "#/components/responses/Unauthorized"
   /api/app/v1/iap/skus:
@@ -6487,6 +6783,10 @@ paths:
         会员字段要点：`is_recommended`（年卡种子 true）、`quota_grant`（月 100 / 年 1500，null 前端不展示且验单不入账）、
         年卡 `benefits` 含 `campaign_perk`（`body` 取 `copy`，种子 `copy_status=ready`）；月卡不含 `campaign_perk`。
         种子已填设计价与 App Store 占位商品号；管理员可改。
+        Android 支付宝下单用 `code` 作为 POST /iap/alipay/prepay 的 sku_code。
+        `price_amount_minor` 单位是分，`price_currency` 必须为 CNY。客户端不要另写价格。
+        `quota_grant` 是到账额度；为 null 时付款后 credit_status=amount_unconfigured，不加额度。
+        只有 `product_id` 下单时，服务端按 `app_store_product_id` 查找，不按 `play_product_id`。
       parameters:
         - name: kind
           in: query
@@ -6508,12 +6808,57 @@ paths:
                         type: array
                         items:
                           $ref: "#/components/schemas/IAPSKU"
+              examples:
+                月卡:
+                  summary: 种子月卡，Android 用 code=sub_month 下单
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      - id: 1
+                        code: sub_month
+                        kind: month_subscription
+                        display_name: 月卡
+                        app_store_product_id: tata.membership.month
+                        play_product_id: null
+                        price_amount_minor: 3900
+                        price_currency: CNY
+                        quota_grant: 100
+                        is_recommended: false
+                        period_unit: month
+                        period_count: 1
+                        copy: ''
+                        enabled: true
+                        unit: quota
+                        display_label: 额度
+                        benefits:
+                          - key: daily_reading
+                            title: 每日塔罗解读
+                            count: 1
+                            included: true
+                          - key: followup
+                            title: 深入追问
+                            count: 5
+                            included: true
+                            copy_status: ready
+                          - key: tarotists
+                            title: 塔罗师
+                            count: 4
+                            included: true
+                          - key: yearly_report
+                            title: 年度运势解锁
+                            count: null
+                            included: false
   /api/app/v1/iap/config:
     get:
       tags: [内购]
       operationId: appIAPConfig
-      summary: 恢复购买开关
-      description: 公开，不需要登录或匿名令牌。
+      summary: 支付与恢复开关
+      description: |
+        公开，不需要登录。与管理端 GET /api/admin/v1/iap/config 同一份数据。
+        Android 展示支付宝前读 alipay_enabled。false 时 prepay/query 返回「支付宝未配置」。
+        channels 固定包含 apple_iap、alipay、play，不代表三个渠道都已打开。
+        note 为服务端固定文案：苹果渠道是 App Store IAP；支付宝是 Android 一次性 APP 支付，无代扣。
       responses:
         "200":
           description: data 为 IAPConfig。
@@ -6526,6 +6871,538 @@ paths:
                     properties:
                       data:
                         $ref: "#/components/schemas/IAPConfig"
+              examples:
+                支付宝已配置:
+                  summary: alipay_enabled 为 true 时可以 prepay
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      restore_hook_enabled: true
+                      restore_required_first_pack: false
+                      real_verify_enabled: false
+                      prefer_sandbox: false
+                      alipay_enabled: true
+                      channels: [apple_iap, alipay, play]
+                      note: 苹果支付指 App Store IAP，不是 Apple Pay。支付宝为 Android APP 一次性支付（无代扣）。
+                支付宝未配置:
+                  summary: 不要展示支付宝
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      restore_hook_enabled: true
+                      restore_required_first_pack: false
+                      real_verify_enabled: false
+                      prefer_sandbox: false
+                      alipay_enabled: false
+                      channels: [apple_iap, alipay, play]
+                      note: 苹果支付指 App Store IAP，不是 Apple Pay。支付宝为 Android APP 一次性支付（无代扣）。
+  /api/app/v1/iap/orders:
+    post:
+      tags: [内购]
+      operationId: appIAPCreateOrder
+      summary: 预建支付订单
+      parameters:
+        - $ref: "#/components/parameters/Authorization"
+      description: |
+        必须登录，且账号未注销、未合并。JSON 拒绝未知字段，失败文案为「请求字段不正确」，error_code=invalid_request_body。
+        Android 支付宝可以不调本接口：POST /iap/alipay/prepay 传 sku_code 会自己建单并返回 order_str。
+        若先建单，channel 必须写 alipay。省略 channel 时默认为 apple_iap（App Store 内购），随后 prepay 会返回「订单渠道不是支付宝」。
+        channel=play 返回「请使用 App Store 渠道建单，或直接验单 play」。其他值返回「支付渠道不正确」。
+        sku_code 与 product_id 至少传一个。有 sku_code 时按 iap_skus.code 查；只有 product_id 时按 app_store_product_id 查。
+        两个都传时按 code 查商品；支付宝渠道下响应里的 product_id 用请求中的 product_id。
+        支付宝还要求商品已启用且 price_amount_minor 已配置，否则「商品未启用」或「商品未配置价格，无法支付宝下单」。
+        成功只返回 pending 单的标识，没有 order_str、没有金额。下一步把 order_uuid 传给 POST /iap/alipay/prepay。
+        业务失败 HTTP 200、code=1、data=null、error_code 为空字符串。无效令牌是 HTTP 401。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IAPCreateOrderBody"
+            examples:
+              支付宝月卡:
+                summary: 显式 channel=alipay，再用返回的 order_uuid 去 prepay
+                value:
+                  sku_code: sub_month
+                  channel: alipay
+              只传商品号:
+                summary: 按 app_store_product_id 查 SKU
+                value:
+                  product_id: tata.membership.month
+                  channel: alipay
+      responses:
+        "200":
+          description: |
+            code=0 时 data 为 IAPCreateOrderData，status=pending。
+            业务错误示例：请传 sku_code 或 product_id、商品未映射、商品未启用、商品未配置价格，无法支付宝下单、
+            登录后才能下单、用户不存在、账号已注销、账号已合并到其他账号、支付渠道不正确、
+            请使用 App Store 渠道建单，或直接验单 play。苹果渠道另有「商品未配置 App Store 商品号」「商品号与 SKU 不一致」。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/SuccessMeta"
+                      - type: object
+                        properties:
+                          data:
+                            $ref: "#/components/schemas/IAPCreateOrderData"
+                  - $ref: "#/components/schemas/ErrorEnvelope"
+              examples:
+                待支付:
+                  summary: 已建支付宝 pending 单，尚无 order_str
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      order_id: 9001
+                      order_uuid: 018f6b2c-4e1a-4b8c-9d0e-1f2a3b4c5d6e
+                      product_id: tata.membership.month
+                      channel: alipay
+                      status: pending
+                      sku_code: sub_month
+                      sku_kind: month_subscription
+                商品未映射:
+                  summary: code 与 product_id 都对不上已启用商品
+                  value:
+                    code: 1
+                    message: 商品未映射
+                    error_code: ''
+                    data: null
+        "401":
+          description: 未登录或令牌无效。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+              example:
+                code: 1
+                message: 未登录或令牌无效
+                error_code: unauthorized
+                data: null
+  /api/app/v1/iap/alipay/prepay:
+    post:
+      tags: [内购]
+      operationId: appAlipayPrepay
+      summary: 支付宝预下单
+      parameters:
+        - $ref: "#/components/parameters/Authorization"
+      description: |
+        必须登录。为当前用户创建或复用一笔支付宝订单，并返回给 Android SDK 的 order_str。
+        这是支付宝 APP 一次性支付（product_code=QUICK_MSECURITY_PAY）。无代扣，无周期扣款，请求里不要带签约字段；未知字段会「请求字段不正确」。
+        Content-Type 为 application/json。
+
+        请求三个字段各自都可以省略，但必须能确定商品或已有订单：
+        - order_uuid 非空时优先：必须是当前用户的订单，channel=alipay，status 为 pending 或空。不重新定价，不新建订单。还没有商户单号时补 out_trade_no。然后重新签名 order_str。此时忽略 sku_code 和 product_id。
+        - 否则 sku_code 非空：按 iap_skus.code 查商品（Android 应使用 GET /iap/skus 的 code）。
+        - 否则 product_id 非空：按 iap_skus.app_store_product_id 查，不按 play_product_id。种子月卡是 tata.membership.month。
+        - 都为空：「请传 sku_code 或 product_id」。
+        sku_code 与 product_id 同时存在且没有 order_uuid 时，SKU 按 code 查，响应 product_id 改为请求里的 product_id。
+
+        新建订单要求商品 enabled，price_amount_minor 已配置，price_currency 为空或 CNY。否则「商品未启用」「商品未配置价格，无法支付宝下单」或「支付宝仅支持 CNY」。
+        金额以商品现价写入，单位分。客户端不能传金额。
+        GET /iap/config 的 alipay_enabled=false 时，本接口返回「支付宝未配置」。
+
+        成功 HTTP 200，code=0，message 为空字符串。data.status 恒为 pending，data.channel 恒为 alipay。
+        order_str 是服务端用 RSA2 签好的查询串（键已排序并 URL 编码）。原样交给支付宝 Android SDK 的 PayTask.payV2，不要解码后再编码。
+        示例里的 sign 不是真实签名。biz_content 含 out_trade_no、total_amount、subject（商品 display_name，空则用 code）、product_code=QUICK_MSECURITY_PAY、timeout_express（默认 30m）。
+        out_trade_no 形如 T 加去掉横线的 order_uuid，长度小于 64。total_amount 是元，两位小数字符串，等于 amount_minor/100。3900 分对应 39.00。
+        请把 order_uuid 和 out_trade_no 存下来，SDK 返回后调用 query。SDK 的结果码不发放权益。
+
+        业务失败仍是 HTTP 200，code=1，data=null，error_code 为空字符串（请求体错误除外）。message 只会出现下面这些：
+        登录后才能下单、支付宝未配置、请求字段不正确（error_code=invalid_request_body）、用户不存在、账号已注销、账号已合并到其他账号、
+        订单不存在、订单渠道不是支付宝、订单状态不可支付、订单金额未配置、请传 sku_code 或 product_id、商品未映射、商品未启用、
+        商品未配置价格，无法支付宝下单、支付宝仅支持 CNY、支付宝商户私钥无效。
+        无效令牌是 HTTP 401，error_code=unauthorized。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AlipayPrepayBody"
+            examples:
+              按商品编码:
+                summary: Android 推荐。种子月卡
+                value:
+                  sku_code: sub_month
+              按商品号:
+                summary: 对应 iap_skus.app_store_product_id
+                value:
+                  product_id: tata.membership.month
+              复用未支付订单:
+                summary: 用户取消后用同一 order_uuid 重新拿 order_str
+                value:
+                  order_uuid: 018f6b2c-4e1a-4b8c-9d0e-1f2a3b4c5d6e
+      responses:
+        "200":
+          description: |
+            code=0 时 data 为 AlipayPrepayData，表示待支付，尚未入账。
+            code=1 时 data 为 null，message 为描述中的中文原因。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/SuccessMeta"
+                      - type: object
+                        properties:
+                          data:
+                            $ref: "#/components/schemas/AlipayPrepayData"
+                  - $ref: "#/components/schemas/ErrorEnvelope"
+              examples:
+                待支付:
+                  summary: status=pending，把 order_str 原样交给支付宝 SDK
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      order_id: 9001
+                      order_uuid: 018f6b2c-4e1a-4b8c-9d0e-1f2a3b4c5d6e
+                      out_trade_no: T018f6b2c4e1a4b8c9d0e1f2a3b4c5d6e
+                      order_str: "app_id=2021000000000000&biz_content=%7B%22out_trade_no%22%3A%22T018f6b2c4e1a4b8c9d0e1f2a3b4c5d6e%22%2C%22product_code%22%3A%22QUICK_MSECURITY_PAY%22%2C%22subject%22%3A%22%E6%9C%88%E5%8D%A1%22%2C%22timeout_express%22%3A%2230m%22%2C%22total_amount%22%3A%2239.00%22%7D&charset=utf-8&format=JSON&method=alipay.trade.app.pay&notify_url=https%3A%2F%2Fexample.com%2Fapi%2Fapp%2Fv1%2Fpayment%2Falipay%2Fnotify&sign=BASE64_RSA2_SIGNATURE&sign_type=RSA2&timestamp=2026-12-03+13%3A00%3A00&version=1.0"
+                      channel: alipay
+                      status: pending
+                      amount_minor: 3900
+                      currency: CNY
+                      sku_code: sub_month
+                      product_id: tata.membership.month
+                      total_amount: '39.00'
+                商品未映射:
+                  summary: 找不到 SKU
+                  value:
+                    code: 1
+                    message: 商品未映射
+                    error_code: ''
+                    data: null
+                支付宝未配置:
+                  summary: alipay_enabled=false
+                  value:
+                    code: 1
+                    message: 支付宝未配置
+                    error_code: ''
+                    data: null
+                请求字段不正确:
+                  summary: 多了未知字段，或 JSON 无法解析
+                  value:
+                    code: 1
+                    message: 请求字段不正确
+                    error_code: invalid_request_body
+                    data: null
+        "401":
+          description: 未登录或令牌无效。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+              example:
+                code: 1
+                message: 未登录或令牌无效
+                error_code: unauthorized
+                data: null
+  /api/app/v1/iap/alipay/query:
+    post:
+      tags: [内购]
+      operationId: appAlipayQuery
+      summary: 查询支付宝订单并补发权益
+      parameters:
+        - $ref: "#/components/parameters/Authorization"
+      description: |
+        必须登录。SDK 返回后调用本接口确认是否到账。通知先到时，本接口用来读已落库的结果。
+        Content-Type 为 application/json。未知字段为「请求字段不正确」，error_code=invalid_request_body。
+        order_uuid 与 out_trade_no 至少传一个。两个都传时只用 order_uuid，不会再用 out_trade_no 回退。
+        订单必须是 channel=alipay。order_uuid 查不到、或不属于当前用户，分别返回「订单不存在」「订单不属于当前用户」。
+        支付宝未配置时返回「支付宝未配置」。
+
+        已 verified 或 status=paid：不再请求支付宝，也不再入账。响应 fulfilled=true，trade_status 固定为 TRADE_SUCCESS，idempotent=true，data.order 为订单快照且 order.idempotent=true。
+        否则向支付宝 alipay.trade.query 查 out_trade_no：
+        - trade_status 不是 TRADE_SUCCESS 也不是 TRADE_FINISHED：fulfilled=false，只返回 order_uuid、out_trade_no、trade_status。没有 order。常见 WAIT_BUYER_PAY（未付）、TRADE_CLOSED（关闭）。可以过几秒再查。
+        - trade_status 为 TRADE_SUCCESS 或 TRADE_FINISHED：按金额与 trade_no 入账。fulfilled=true，idempotent=false（与 order.idempotent 相同），trade_status 保留支付宝原值。data.order 为订单快照。
+        金额必须与订单 amount_minor 一致（元字符串，两位小数）。不一致返回「支付宝金额与订单不一致」，不会入账。
+
+        到账只看 order.credit_status，不看 fulfilled：
+        - credited：权益已发放。会员按 quota_grant 增加统一额度，并写入订阅到期；年运写入当年解锁；牌组写入解锁。种子月卡 credited_quota=100。
+        - amount_unconfigured：钱已确认，但发放量未配置，不加额度。
+        - deferred：当前会员周期还没结束，本次额度未入账。verify_message 为「下一期尚未开始」。
+        - skipped_expired：计算出的到期时间不晚于现在，未入账。
+        - none：未入账。verify_status=failed 时读 verify_message，例如「仅会员可购买额度补充包」「商品未启用」「商品未映射」。这种响应仍然 fulfilled=true，因为支付结果已经处理完。
+        order.subscription.sku_kind 是 month 或 year，不是 month_subscription。支付宝不写 auto_renew，为 null。
+        本次新入账且 credit_status=credited、又有挂起的付费解读时，order 上会多 resumed_tasks；否则没有这个字段。
+        入账后刷新 GET /iap/entitlements。同一单再查不会把额度加第二次。
+
+        业务失败 HTTP 200，code=1，data=null。message 包括：登录后才能查单、支付宝未配置、请传 order_uuid 或 out_trade_no、订单不存在、订单不属于当前用户、订单金额未配置、
+        支付宝查单失败、支付宝查单响应无效、支付宝返回的 sub_msg（没有则用 msg，再没有则「支付宝查单失败」）、
+        支付宝 app_id 不匹配、支付宝金额无效、支付宝金额与订单不一致、支付宝交易号为空。
+        无效令牌是 HTTP 401。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AlipayQueryBody"
+            examples:
+              按订单号:
+                summary: 使用 prepay 返回的 order_uuid
+                value:
+                  order_uuid: 018f6b2c-4e1a-4b8c-9d0e-1f2a3b4c5d6e
+              按商户单号:
+                summary: 使用 prepay 返回的 out_trade_no
+                value:
+                  out_trade_no: T018f6b2c4e1a4b8c9d0e1f2a3b4c5d6e
+      responses:
+        "200":
+          description: |
+            code=0 时 data 是未支付对象或已支付对象，二者字段不同。
+            未支付没有 order。已支付的 order.credit_status=credited 才是已发放。
+            code=1 时 data 为 null。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/SuccessMeta"
+                      - type: object
+                        properties:
+                          data:
+                            $ref: "#/components/schemas/AlipayQueryUnpaid"
+                  - allOf:
+                      - $ref: "#/components/schemas/SuccessMeta"
+                      - type: object
+                        properties:
+                          data:
+                            $ref: "#/components/schemas/AlipayQueryPaid"
+                  - $ref: "#/components/schemas/ErrorEnvelope"
+              examples:
+                未支付:
+                  summary: fulfilled=false，没有 order
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      order_uuid: 018f6b2c-4e1a-4b8c-9d0e-1f2a3b4c5d6e
+                      out_trade_no: T018f6b2c4e1a4b8c9d0e1f2a3b4c5d6e
+                      trade_status: WAIT_BUYER_PAY
+                      fulfilled: false
+                交易关闭:
+                  summary: 同样算未入账
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      order_uuid: 018f6b2c-4e1a-4b8c-9d0e-1f2a3b4c5d6e
+                      out_trade_no: T018f6b2c4e1a4b8c9d0e1f2a3b4c5d6e
+                      trade_status: TRADE_CLOSED
+                      fulfilled: false
+                已支付并入账:
+                  summary: 首次查到 TRADE_SUCCESS，credit_status=credited 表示已发放
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      fulfilled: true
+                      idempotent: false
+                      trade_status: TRADE_SUCCESS
+                      order:
+                        order_id: 9001
+                        order_uuid: 018f6b2c-4e1a-4b8c-9d0e-1f2a3b4c5d6e
+                        user_id: 42
+                        idempotent: false
+                        unit: quota
+                        channel: alipay
+                        status: paid
+                        sku_code: sub_month
+                        sku_kind: month_subscription
+                        platform: android
+                        product_id: tata.membership.month
+                        store_transaction_id: '2026120322001400000000000001'
+                        original_transaction_id: '2026120322001400000000000001'
+                        verify_status: verified
+                        credit_status: credited
+                        credited_quota: 100
+                        quota_remaining: 100
+                        balance: 100
+                        period_start: '2026-12-03T05:00:00Z'
+                        period_end: '2027-01-03T05:00:00Z'
+                        source: alipay
+                        verify_message: ''
+                        environment: ''
+                        verify_authority: alipay_notify
+                        paid_at: '2026-12-03T05:00:00Z'
+                        subscription:
+                          status: active
+                          sku_kind: month
+                          expires_at: '2027-01-03T05:00:00Z'
+                          auto_renew: null
+                幂等重放:
+                  summary: 订单已经 paid，trade_status 固定 TRADE_SUCCESS，不重复入账
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      fulfilled: true
+                      idempotent: true
+                      trade_status: TRADE_SUCCESS
+                      order:
+                        order_id: 9001
+                        order_uuid: 018f6b2c-4e1a-4b8c-9d0e-1f2a3b4c5d6e
+                        user_id: 42
+                        idempotent: true
+                        unit: quota
+                        channel: alipay
+                        status: paid
+                        sku_code: sub_month
+                        sku_kind: month_subscription
+                        platform: android
+                        product_id: tata.membership.month
+                        store_transaction_id: '2026120322001400000000000001'
+                        original_transaction_id: '2026120322001400000000000001'
+                        verify_status: verified
+                        credit_status: credited
+                        credited_quota: 100
+                        quota_remaining: 100
+                        balance: 100
+                        period_start: '2026-12-03T05:00:00Z'
+                        period_end: '2027-01-03T05:00:00Z'
+                        source: alipay
+                        verify_message: ''
+                        environment: ''
+                        verify_authority: alipay_notify
+                        paid_at: '2026-12-03T05:00:00Z'
+                        subscription:
+                          status: active
+                          sku_kind: month
+                          expires_at: '2027-01-03T05:00:00Z'
+                          auto_renew: null
+                已支付但未发放:
+                  summary: 非会员购买额度补充包。fulfilled 仍为 true，credit_status=none
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      fulfilled: true
+                      idempotent: false
+                      trade_status: TRADE_SUCCESS
+                      order:
+                        order_id: 9001
+                        order_uuid: 018f6b2c-4e1a-4b8c-9d0e-1f2a3b4c5d6e
+                        user_id: 42
+                        idempotent: false
+                        unit: quota
+                        channel: alipay
+                        status: failed
+                        sku_code: pack_quota_20
+                        sku_kind: quota_pack
+                        platform: android
+                        product_id: tata.quota.20
+                        store_transaction_id: '2026120322001400000000000001'
+                        original_transaction_id: '2026120322001400000000000001'
+                        verify_status: failed
+                        credit_status: none
+                        credited_quota: null
+                        quota_remaining: 0
+                        balance: 0
+                        period_start: '2026-12-03T05:00:00Z'
+                        period_end: null
+                        source: alipay
+                        verify_message: 仅会员可购买额度补充包
+                        environment: ''
+                        verify_authority: alipay_notify
+                        paid_at: '2026-12-03T05:00:00Z'
+                        subscription: null
+                订单不存在:
+                  summary: 没有 channel=alipay 的这笔订单。别人的订单是「订单不属于当前用户」
+                  value:
+                    code: 1
+                    message: 订单不存在
+                    error_code: ''
+                    data: null
+        "401":
+          description: 未登录或令牌无效。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+              example:
+                code: 1
+                message: 未登录或令牌无效
+                error_code: unauthorized
+                data: null
+  /api/app/v1/payment/alipay/notify:
+    post:
+      tags: [内购]
+      operationId: appAlipayNotify
+      summary: 支付宝服务器异步通知
+      description: |
+        支付宝服务器回调，不是 App 接口。不要带 Authorization，也不要在客户端请求它。
+        Content-Type 为 application/x-www-form-urlencoded。成功与失败都是纯文本，没有 code/data JSON。
+        验签使用除 sign、sign_type 以外的全部非空字段，按键名排序后用 & 拼接，RSA2（SHA256）。多出来的通知字段会参与验签，不能自行删掉。
+
+        服务端读取的字段：
+        - sign：必填。缺失则正文 fail。
+        - sign_type：空则跳过类型检查；有值时必须是 RSA2，否则 fail。
+        - app_id：必须等于服务端配置的 appId，否则 fail。
+        - seller_id：服务端配置了 sellerId 且本字段非空时必须一致，否则 fail。空则不检查。
+        - trade_status：TRADE_SUCCESS 或 TRADE_FINISHED 才入账。其他状态（含 WAIT_BUYER_PAY）直接回 success，不入账，请支付宝不要重试。
+        - out_trade_no：prepay 返回的商户单号。找不到订单则 fail。
+        - trade_no：支付宝交易号。入账时必填，空则 fail。写入订单 store_transaction_id。
+        - total_amount：元字符串，必须等于订单金额（3900 分对应 39.00）。不符则 fail，不入账。
+
+        入账规则与 query 相同，authority 为 alipay_notify。重复通知不会重复发放。
+        响应正文：
+        - success：恰好这 7 个字符，没有换行。用于入账成功，以及非支付终态的确认。
+        - fail：4 个字符后再加一个换行。验签失败、app_id 不符、金额不符、订单不存在、支付宝未配置等。HTTP 仍是 200。支付宝会重试非 success。
+        表单无法解析时 HTTP 400，正文同样是 fail 加换行。
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/AlipayNotifyForm"
+            examples:
+              支付成功:
+                summary: TRADE_SUCCESS，金额与预下单一致
+                value:
+                  app_id: '2021000000000000'
+                  seller_id: '2088000000000000'
+                  out_trade_no: T018f6b2c4e1a4b8c9d0e1f2a3b4c5d6e
+                  trade_no: '2026120322001400000000000001'
+                  trade_status: TRADE_SUCCESS
+                  total_amount: '39.00'
+                  sign_type: RSA2
+                  sign: BASE64_RSA2_SIGNATURE
+              交易完成:
+                summary: TRADE_FINISHED 同样入账
+                value:
+                  app_id: '2021000000000000'
+                  out_trade_no: T018f6b2c4e1a4b8c9d0e1f2a3b4c5d6e
+                  trade_no: '2026120322001400000000000001'
+                  trade_status: TRADE_FINISHED
+                  total_amount: '39.00'
+                  sign_type: RSA2
+                  sign: BASE64_RSA2_SIGNATURE
+      responses:
+        "200":
+          description: 纯文本 success，或 fail 加换行。不是 JSON。
+          content:
+            text/plain:
+              schema:
+                type: string
+                description: success 无换行；fail 后有一个换行。
+              examples:
+                确认成功:
+                  summary: 已入账，或 trade_status 不是支付终态所以只确认
+                  value: success
+                处理失败:
+                  summary: 验签、金额或订单有问题。支付宝应重试
+                  value: "fail\n"
+        "400":
+          description: 表单解析失败。正文为 fail 加换行。
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: "fail\n"
   /api/app/v1/explore/topics:
     get:
       tags: [探索]

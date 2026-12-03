@@ -55,10 +55,10 @@ func (m *mockAlipay) QueryTrade(ctx context.Context, outTradeNo string) (*alipay
 func (m *mockAlipay) VerifyNotify(values url.Values) error { return m.verifyErr }
 
 type mockAppleStore struct {
-	txn            *appleStoreTxn
-	err            error
-	real, prefer   bool
-	bundle         string
+	txn          *appleStoreTxn
+	err          error
+	real, prefer bool
+	bundle       string
 }
 
 func (m *mockAppleStore) Ready() bool             { return true }
@@ -74,7 +74,6 @@ func (m *mockAppleStore) GetTransaction(ctx context.Context, transactionID, envi
 	}
 	return nil, biz("苹果交易不存在")
 }
-
 
 func insertPricedIAPSKU(t *testing.T, store *Store, kind, productID string, priceMinor, grant int) string {
 	t.Helper()
@@ -166,6 +165,81 @@ func TestAlipayPrepayNotifyQueryIdempotent(t *testing.T) {
 	again := create(t, ts, token, "/api/app/v1/iap/alipay/query", map[string]any{"order_uuid": orderUUID})
 	if again["fulfilled"] != true || again["idempotent"] != true {
 		t.Fatalf("query replay: %#v", again)
+	}
+	if err := store.QueryRow(t.Context(), `SELECT quota_balance FROM quota_balances WHERE user_id=$1`, uid).Scan(&pack); err != nil {
+		t.Fatal(err)
+	}
+	if pack != 60 {
+		t.Fatalf("double credit %d", pack)
+	}
+}
+
+func TestAlipayQueryUnpaidThenCredit(t *testing.T) {
+	store, _ := newMergeServer(t)
+	app := testApp(store)
+	mock := &mockAlipay{ready: true, appID: "app-test", orderStr: "signed-order-str"}
+	app.Alipay = mock
+	ts := httptest.NewServer(app.Handler())
+	t.Cleanup(ts.Close)
+
+	email := fmt.Sprintf("alipay-q-%d@tata.local", time.Now().UnixNano())
+	token := register(t, ts, email)
+	uid := userIDByEmail(t, store, email)
+	productID := fmt.Sprintf("test.alipay.q.%d", time.Now().UnixNano())
+	skuCode := insertPricedIAPSKU(t, store, "month_subscription", productID, 600, 60)
+
+	prepay := create(t, ts, token, "/api/app/v1/iap/alipay/prepay", map[string]any{"sku_code": skuCode})
+	if prepay["channel"] != "alipay" || prepay["status"] != "pending" || prepay["currency"] != "CNY" {
+		t.Fatalf("prepay: %#v", prepay)
+	}
+	if prepay["sku_code"] != skuCode || prepay["product_id"] != productID || prepay["total_amount"] != "6.00" {
+		t.Fatalf("prepay fields: %#v", prepay)
+	}
+	if prepay["amount_minor"].(float64) != 600 || prepay["order_str"] != "signed-order-str" {
+		t.Fatalf("prepay amount: %#v", prepay)
+	}
+	orderUUID, _ := prepay["order_uuid"].(string)
+	outTradeNo, _ := prepay["out_trade_no"].(string)
+
+	unpaid := create(t, ts, token, "/api/app/v1/iap/alipay/query", map[string]any{"out_trade_no": outTradeNo})
+	if unpaid["fulfilled"] != false || unpaid["trade_status"] != "WAIT_BUYER_PAY" {
+		t.Fatalf("unpaid: %#v", unpaid)
+	}
+	if unpaid["order_uuid"] != orderUUID || unpaid["out_trade_no"] != outTradeNo {
+		t.Fatalf("unpaid ids: %#v", unpaid)
+	}
+	if _, ok := unpaid["order"]; ok {
+		t.Fatalf("unpaid includes order: %#v", unpaid)
+	}
+
+	mock.query = &alipayTradeQueryResult{
+		TradeNo: "trade-query-1", TradeStatus: "TRADE_SUCCESS", TotalAmount: "6.00", AppID: "app-test",
+	}
+	paid := create(t, ts, token, "/api/app/v1/iap/alipay/query", map[string]any{"order_uuid": orderUUID})
+	if paid["fulfilled"] != true || paid["idempotent"] != false || paid["trade_status"] != "TRADE_SUCCESS" {
+		t.Fatalf("paid: %#v", paid)
+	}
+	order, _ := paid["order"].(map[string]any)
+	if order == nil || order["credit_status"] != "credited" || order["status"] != "paid" || order["channel"] != "alipay" {
+		t.Fatalf("order: %#v", paid)
+	}
+	if order["idempotent"] != false || order["verify_authority"] != "alipay_notify" || order["source"] != "alipay" {
+		t.Fatalf("order meta: %#v", order)
+	}
+	if order["credited_quota"].(float64) != 60 || order["store_transaction_id"] != "trade-query-1" {
+		t.Fatalf("credit: %#v", order)
+	}
+	var pack int
+	if err := store.QueryRow(t.Context(), `SELECT quota_balance FROM quota_balances WHERE user_id=$1`, uid).Scan(&pack); err != nil {
+		t.Fatal(err)
+	}
+	if pack != 60 {
+		t.Fatalf("quota %d", pack)
+	}
+
+	again := create(t, ts, token, "/api/app/v1/iap/alipay/query", map[string]any{"order_uuid": orderUUID})
+	if again["fulfilled"] != true || again["idempotent"] != true || again["trade_status"] != "TRADE_SUCCESS" {
+		t.Fatalf("replay: %#v", again)
 	}
 	if err := store.QueryRow(t.Context(), `SELECT quota_balance FROM quota_balances WHERE user_id=$1`, uid).Scan(&pack); err != nil {
 		t.Fatal(err)
