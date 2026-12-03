@@ -1,0 +1,227 @@
+package tata
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func TestDetectQuestionKinds(t *testing.T) {
+	cases := []struct {
+		q    string
+		kind questionKind
+	}{
+		{"", questionInvalid},
+		{"！！！", questionInvalid},
+		{"12345", questionInvalid},
+		{"啊啊啊啊啊", questionInvalid},
+		{"我应该接受这份工作吗？", questionSpecific},
+		{"他现在对我是什么感觉？", questionSpecific},
+		{"这次考试能顺利通过吗？", questionSpecific},
+		{"我接下来三个月会有新的工作机会吗？", questionSpecific},
+		{"工作", questionBroad},
+		{"我最近的工作怎么样？", questionBroad},
+		{"我想问11月份的运势", questionBroad},
+		{"我和男朋友最近总吵架，还要不要继续", questionSpecific},
+	}
+	for _, tc := range cases {
+		got := detectQuestion(tc.q)
+		if got.Kind != tc.kind {
+			t.Fatalf("%q: kind=%s want %s text=%s", tc.q, got.Kind, tc.kind, got.DetectText)
+		}
+		if got.DetectText == "" {
+			t.Fatalf("%q: empty detect text", tc.q)
+		}
+	}
+	broad := detectQuestion("我想问11月份的运势")
+	if broad.TimeScope == "" || len(broad.Scenes) == 0 || broad.Scenes[0] != "life" {
+		t.Fatalf("time/scenes: %+v", broad)
+	}
+	if broad.DetectText == "你的问题涉及的范围比较广，明确你最关注的方向，可以帮助解读更聚焦，也更容易获得具体的建议。" {
+		t.Fatalf("broad detect text stayed generic: %s", broad.DetectText)
+	}
+
+	careerFortune := detectQuestion("最近事业运势")
+	if careerFortune.Kind != questionBroad || len(careerFortune.Scenes) != 1 || careerFortune.Scenes[0] != "career" {
+		t.Fatalf("career+运势 should stay career-only: %+v", careerFortune)
+	}
+	loveSmooth := detectQuestion("感情会顺利吗")
+	if loveSmooth.Kind != questionSpecific || len(loveSmooth.Scenes) != 1 || loveSmooth.Scenes[0] != "relationship" {
+		t.Fatalf("感情+顺利 should not add career: %+v", loveSmooth)
+	}
+	if exploreThemeToScene("career") != "career" || exploreThemeToScene("yes_or_no") != "" {
+		t.Fatalf("explore theme mapping")
+	}
+}
+
+func TestQuestionSuggestionsVaryByInput(t *testing.T) {
+	store, ts := newMergeServer(t)
+
+	invalid := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{"question": "！！！"})
+	invalidMsgs := messageList(t, invalid)
+	if len(invalidMsgs) != 1 || invalidMsgs[0]["style"] != "detect" {
+		t.Fatalf("invalid messages: %#v", invalidMsgs)
+	}
+	if text, _ := invalidMsgs[0]["text"].(string); !strings.Contains(text, "看不出你想问什么") {
+		t.Fatalf("invalid detect: %#v", invalidMsgs[0])
+	}
+	if invalid["reading_id"] != nil {
+		t.Fatalf("guest detect should not create reading: %#v", invalid)
+	}
+
+	token, uid := registerUser(t, ts, store, "detecthist")
+	handDetect := create(t, ts, token, "/api/app/v1/question-suggestions", map[string]any{"question": "我应该接受这份工作吗？"})
+	rid := asID(handDetect["reading_id"])
+	if rid <= 0 || handDetect["continue"] != "detect" {
+		t.Fatalf("logged-in detect reading: %#v", handDetect)
+	}
+	var listed int
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM readings WHERE id=$1 AND user_id=$2 AND skip_detect=false AND status='QUESTION_CREATED'`, rid, uid).Scan(&listed); err != nil || listed != 1 {
+		t.Fatalf("detect reading not in history store: listed=%d err=%v", listed, err)
+	}
+	hist := listOne(t, ts, token, "/api/app/v1/readings?limit=10")
+	items, _ := hist["items"].([]any)
+	found := false
+	for _, raw := range items {
+		item := raw.(map[string]any)
+		if asID(item["id"]) == rid {
+			found = true
+			if item["continue"] != "detect" || item["question"] != "我应该接受这份工作吗？" {
+				t.Fatalf("history detect item: %#v", item)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("detect reading missing from GET /readings: %#v", hist)
+	}
+
+	// Confirm after detect: POST /readings reuses the detect draft (same id) and marks detect done.
+	finalQ := "我该不该接受这份新工作？"
+	created := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": finalQ, "type": "normal"})
+	if asID(created["id"]) != rid {
+		t.Fatalf("create after detect should reuse draft: detect=%d create=%v", rid, created["id"])
+	}
+	if created["question"] != finalQ || created["continue"] != "spread" || created["skip_detect"] != true {
+		t.Fatalf("reused create payload: %#v", created)
+	}
+	if created["stage"] != "pending_spread" {
+		t.Fatalf("confirm should resume at spread: %#v", created)
+	}
+	var nOpen int
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM readings WHERE user_id=$1 AND type='normal' AND skip_detect=false AND status='QUESTION_CREATED' AND deleted_at IS NULL`, uid).Scan(&nOpen); err != nil || nOpen != 0 {
+		t.Fatalf("expected no open detect draft after confirm, got %d err=%v", nOpen, err)
+	}
+
+	specific := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{"question": "我应该接受这份工作吗？"})
+	specificMsgs := messageList(t, specific)
+	if len(specificMsgs) != 1 || specificMsgs[0]["style"] != "detect" {
+		t.Fatalf("specific messages: %#v", specificMsgs)
+	}
+	if text, _ := specificMsgs[0]["text"].(string); text != "你的问题已经足够具体，可以直接进入选阵占卜。" {
+		t.Fatalf("specific detect: %#v", specificMsgs[0])
+	}
+
+	love := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{"question": "我和他最近怎么样？"})
+	career := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{"question": "我最近的工作怎么样？"})
+	careerYesNo := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{"question": "最近的事业会顺利吗"})
+	loveRec := recommendTexts(t, love)
+	careerRec := recommendTexts(t, career)
+	if len(loveRec) == 0 || len(careerRec) == 0 {
+		t.Fatalf("missing recommendations love=%v career=%v", loveRec, careerRec)
+	}
+	if sameStringSlice(loveRec, careerRec) {
+		t.Fatalf("recommendations identical across topics: %v", loveRec)
+	}
+	for _, text := range careerRec {
+		if strings.Contains(text, "感情") || strings.Contains(text, "关系") || strings.Contains(text, "TA") {
+			t.Fatalf("career recommendations crossed into relationship: %v", careerRec)
+		}
+	}
+	for _, text := range loveRec {
+		if strings.Contains(text, "工作") || strings.Contains(text, "事业") || strings.Contains(text, "职业") {
+			t.Fatalf("love recommendations crossed into career: %v", loveRec)
+		}
+	}
+	// Yes/no career asks stay specific (no recommend chips); theme still resolves to career.
+	if careerYesNoKind := detectQuestion("最近的事业会顺利吗"); careerYesNoKind.Kind != questionSpecific || len(careerYesNoKind.Scenes) == 0 || careerYesNoKind.Scenes[0] != "career" {
+		t.Fatalf("career yes/no detect: %+v", careerYesNoKind)
+	}
+	if len(recommendTexts(t, careerYesNo)) != 0 {
+		t.Fatalf("specific career yes/no should not recommend: %#v", careerYesNo)
+	}
+
+	// Explore theme_key locks recommendations to that scene even if wording looks like love.
+	locked := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{
+		"question": "我和他最近怎么样？", "theme_key": "career",
+	})
+	lockedRec := recommendTexts(t, locked)
+	if len(lockedRec) == 0 {
+		t.Fatalf("theme-locked recommendations empty")
+	}
+	if sameStringSlice(lockedRec, loveRec) {
+		t.Fatalf("theme_key=career should override love lexicon: %v", lockedRec)
+	}
+	for _, text := range lockedRec {
+		if strings.Contains(text, "感情") || strings.Contains(text, "关系") || strings.Contains(text, "TA") {
+			t.Fatalf("theme_key=career must not recommend relationship lines: %v", lockedRec)
+		}
+	}
+	if msg, _ := call(t, ts, "", http.MethodPost, "/api/app/v1/question-suggestions", map[string]any{
+		"question": "最近怎么样", "theme_key": "nope",
+	}); msg != "探索主题不存在" {
+		t.Fatalf("bad theme_key: %s", msg)
+	}
+
+	timed := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{"question": "我想问11月份的运势"})
+	timedRec := recommendTexts(t, timed)
+	if len(timedRec) == 0 {
+		t.Fatalf("timed recommendations: %v", timedRec)
+	}
+	keptTime := false
+	for _, text := range timedRec {
+		if strings.Contains(text, "11月") {
+			keptTime = true
+		}
+		if strings.Contains(text, "感情") || strings.Contains(text, "关系") || strings.Contains(text, "TA") {
+			t.Fatalf("generic fortune timed ask should not pad relationship: %v", timedRec)
+		}
+	}
+	if !keptTime {
+		t.Fatalf("time scope lost: %v", timedRec)
+	}
+}
+
+func TestParseRewriteSuggestions(t *testing.T) {
+	got := parseRewriteSuggestions("1. 最近工作还顺利吗？\n2. 我该不该换工作？\n- 这份工作还要坚持吗？\n杂音")
+	if len(got) != 3 || got[0].body != "最近工作还顺利吗？" || got[2].body != "这份工作还要坚持吗？" {
+		t.Fatalf("%#v", got)
+	}
+}
+
+func recommendTexts(t *testing.T, payload map[string]any) []string {
+	t.Helper()
+	for _, item := range messageList(t, payload) {
+		if item["style"] != "recommend" {
+			continue
+		}
+		opts, _ := item["options"].([]any)
+		out := make([]string, 0, len(opts))
+		for _, raw := range opts {
+			out = append(out, raw.(map[string]any)["text"].(string))
+		}
+		return out
+	}
+	return nil
+}
+
+func sameStringSlice(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}

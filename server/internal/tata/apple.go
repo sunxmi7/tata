@@ -20,9 +20,14 @@ import (
 const appleJWKSURL = "https://appleid.apple.com/auth/keys"
 const appleIssuer = "https://appleid.apple.com"
 
+// AppleConfig 对应 config.yaml 的 apple.*（登录）。teamId/keyId/privateKey 对齐 lumi，
+// 供 Web client_secret 等扩展；当前 iOS 验签只要求 Enabled + ClientID。
 type AppleConfig struct {
-	Enabled  bool
-	ClientID string
+	Enabled    bool
+	ClientID   string
+	TeamID     string
+	KeyID      string
+	PrivateKey string
 }
 
 type appleVerifier interface {

@@ -14,28 +14,29 @@ import (
 	"time"
 )
 
-// IAP credits diamonds (会员点数). Free 次数 stay on rewards / daily_free / ledger.
-// Subscription period refresh and consumable packs use separate buckets.
-// Price and diamond_grant are nullable; this file never invents amounts.
+// IAP verifies one catalog. Membership and quota packs credit quota_balance.
+// Yearly unlock writes yearly_reports. Deck kinds write user_deck_unlocks.
+// Price and grant amounts are nullable; this file never invents amounts.
 
 const (
 	iapPlatformAppStore = "app_store"
 	iapPlatformPlay     = "play"
 	iapBucketSub        = "subscription"
 	iapBucketPack       = "consumable"
+	iapBucketQuota      = "quota"
 	iapVerifyVerified   = "verified"
 	iapVerifyFailed     = "failed"
 	iapCreditNone       = "none"
 	iapCreditCredited   = "credited"
 	iapCreditUnconfig   = "amount_unconfigured"
 	iapCreditExpired    = "skipped_expired"
+	iapCreditDeferred   = "deferred"
 	iapSourceVerify     = "verify"
 	iapSourceRestore    = "restore"
 
 	iapKindMonth        = "month_subscription"
 	iapKindYear         = "year_subscription"
-	iapKindReadingPack  = "reading_pack"
-	iapKindPack         = "consumable_pack"
+	iapKindQuotaPack    = "quota_pack"
 	iapKindYearlyUnlock = "yearly_unlock"
 )
 
@@ -47,6 +48,14 @@ type iapVerifyRequest struct {
 	Receipt               string  `json:"receipt"`
 	ExpiresAt             *string `json:"expires_at"`
 	PurchasedAt           *string `json:"purchased_at"`
+	OrderUUID             string  `json:"order_uuid"`
+	Environment           string  `json:"environment"` // Sandbox | Production
+}
+
+type iapCreateOrderRequest struct {
+	SkuCode   string `json:"sku_code"`
+	ProductID string `json:"product_id"`
+	Channel   string `json:"channel"` // 默认 apple_iap；alipay 二期
 }
 
 type iapRestoreRequest struct {
@@ -63,16 +72,24 @@ type iapPurchase struct {
 	ExpiresAt             *time.Time
 	PurchasedAt           *time.Time
 	Source                string
+	OrderUUID             string
+	Environment           string
+	Channel               string
+	Authority             string
+	FromNotification      bool
 }
 
 type iapSKU struct {
-	ID           int64
-	Code         string
-	Kind         string
-	Bucket       string
-	Grant        sql.NullInt64
-	ReadingGrant sql.NullInt64
-	Enabled      bool
+	ID          int64
+	Code        string
+	Kind        string
+	Grant       sql.NullInt64
+	PeriodUnit  string
+	PeriodCount sql.NullInt64
+	Enabled     bool
+	PriceMinor  sql.NullInt64
+	Currency    sql.NullString
+	DisplayName string
 }
 
 type rowQuery interface {
@@ -80,7 +97,7 @@ type rowQuery interface {
 }
 
 func (a *App) appIAPVerify(w http.ResponseWriter, r *http.Request) error {
-	uid, _, err := a.appActor(r)
+	uid, err := a.appActor(r)
 	if err != nil {
 		return err
 	}
@@ -102,9 +119,9 @@ func (a *App) appIAPVerify(w http.ResponseWriter, r *http.Request) error {
 	if out["credit_status"] == iapCreditCredited {
 		if tasks := a.resumeQuotaAfterCredit(r.Context(), uid); len(tasks) > 0 {
 			out["resumed_tasks"] = tasks
-			if view, viewErr := diamondView(r.Context(), a.Store, uid); viewErr == nil {
-				out["subscription_diamonds"] = view["subscription_diamonds"]
-				out["pack_diamonds"] = view["pack_diamonds"]
+			if view, viewErr := quotaView(r.Context(), a.Store, uid); viewErr == nil {
+				out["quota_remaining"] = view["quota_remaining"]
+				out["balance"] = view["balance"]
 			}
 		}
 	}
@@ -113,7 +130,7 @@ func (a *App) appIAPVerify(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *App) appIAPRestore(w http.ResponseWriter, r *http.Request) error {
-	uid, _, err := a.appActor(r)
+	uid, err := a.appActor(r)
 	if err != nil {
 		return err
 	}
@@ -192,14 +209,14 @@ func (a *App) appIAPRestore(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *App) appIAPEntitlements(w http.ResponseWriter, r *http.Request) error {
-	uid, _, err := a.appActor(r)
+	uid, err := a.appActor(r)
 	if err != nil {
 		return err
 	}
 	if uid == 0 {
-		return biz("登录后才能查看钻石余额")
+		return biz("登录后才能查看权益")
 	}
-	out, err := diamondView(r.Context(), a.Store, uid)
+	out, err := quotaView(r.Context(), a.Store, uid)
 	if err != nil {
 		return err
 	}
@@ -216,12 +233,36 @@ func (a *App) appIAPSKUs(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeOK(w, list)
+	uid, _ := a.appActor(r)
+	member := false
+	if uid > 0 {
+		member, err = hasActiveMembership(r.Context(), a.Store, uid)
+		if err != nil {
+			return err
+		}
+	}
+	filtered := make([]map[string]any, 0, len(list))
+	for _, item := range list {
+		k, _ := item["kind"].(string)
+		if isDeckKind(k) {
+			continue
+		}
+		if k == iapKindQuotaPack && !member {
+			continue
+		}
+		if k == iapKindYearlyUnlock && member {
+			continue
+		}
+		item["unit"] = "quota"
+		item["display_label"] = T(r.Context(), displayLabelQuota)
+		filtered = append(filtered, item)
+	}
+	writeOK(w, filtered)
 	return nil
 }
 
 func (a *App) appIAPConfig(w http.ResponseWriter, r *http.Request) error {
-	out, err := iapConfigView(r.Context(), a.Store)
+	out, err := iapConfigView(r.Context(), a.Store, a)
 	if err != nil {
 		return err
 	}
@@ -229,56 +270,254 @@ func (a *App) appIAPConfig(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// appIAPCreateOrder 支付前建 pending 单，返回 order_uuid + product_id。强制先 create 再 purchase（短期仍兼容无 uuid 的 verify）。
+func (a *App) appIAPCreateOrder(w http.ResponseWriter, r *http.Request) error {
+	uid, err := a.appActor(r)
+	if err != nil {
+		return err
+	}
+	if uid == 0 {
+		return biz("登录后才能下单")
+	}
+	var req iapCreateOrderRequest
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	channel := strings.TrimSpace(req.Channel)
+	if channel == "" {
+		channel = iapChannelApple
+	}
+	switch channel {
+	case iapChannelApple:
+	case iapChannelAlipay:
+		// 一次性 APP 支付；代扣不在本期
+	case iapChannelPlay:
+		return biz("请使用 App Store 渠道建单，或直接验单 play")
+	default:
+		return biz("支付渠道不正确")
+	}
+	var cancelled *time.Time
+	var merged *int64
+	err = a.Store.QueryRow(r.Context(), `SELECT cancelled_at, merged_into FROM app_users WHERE id=$1`, uid).Scan(&cancelled, &merged)
+	if errors.Is(err, sql.ErrNoRows) {
+		return biz("用户不存在")
+	}
+	if err != nil {
+		return err
+	}
+	if cancelled != nil {
+		return biz("账号已注销")
+	}
+	if merged != nil {
+		return biz("账号已合并到其他账号")
+	}
+
+	sku, amount, currency, productID, err := a.resolveCreateSKU(r.Context(), req, channel)
+	if err != nil {
+		return err
+	}
+	orderUUID, err := newOrderUUID()
+	if err != nil {
+		return err
+	}
+	platform := platformForChannel(channel)
+	source := iapSourceCreate
+	if channel == iapChannelAlipay {
+		source = "alipay"
+	}
+	var orderID int64
+	err = a.Store.QueryRow(r.Context(), `INSERT INTO iap_orders(
+		user_id, uuid, channel, status, sku_id, sku_code, sku_kind,
+		platform, product_id, store_transaction_id, verify_status, credit_status, source,
+		amount_minor, currency, verify_authority)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'','pending','none',$10,$11,$12,'')
+		RETURNING id`,
+		uid, orderUUID, channel, iapStatusPending, sku.ID, sku.Code, sku.Kind,
+		platform, productID, source, amount, currency).Scan(&orderID)
+	if err != nil {
+		return err
+	}
+	writeOK(w, map[string]any{
+		"order_id":   orderID,
+		"order_uuid": orderUUID,
+		"product_id": productID,
+		"channel":    channel,
+		"status":     iapStatusPending,
+		"sku_code":   sku.Code,
+		"sku_kind":   sku.Kind,
+	})
+	return nil
+}
+
+func (a *App) resolveCreateSKU(ctx context.Context, req iapCreateOrderRequest, channel string) (*iapSKU, any, string, string, error) {
+	code := strings.TrimSpace(req.SkuCode)
+	productID := strings.TrimSpace(req.ProductID)
+	if code == "" && productID == "" {
+		return nil, nil, "", "", biz("请传 sku_code 或 product_id")
+	}
+	var (
+		sku        iapSKU
+		appProduct sql.NullString
+		price      sql.NullInt64
+		currency   sql.NullString
+		periodUnit string
+		periodCnt  sql.NullInt64
+		name       string
+		err        error
+	)
+	const cols = `id, code, kind, quota_grant, enabled,
+			app_store_product_id, price_amount_minor, price_currency, period_unit, period_count, display_name`
+	if code != "" {
+		err = a.Store.QueryRow(ctx, `SELECT `+cols+` FROM iap_skus WHERE code=$1`, code).Scan(
+			&sku.ID, &sku.Code, &sku.Kind, &sku.Grant, &sku.Enabled,
+			&appProduct, &price, &currency, &periodUnit, &periodCnt, &name)
+	} else {
+		err = a.Store.QueryRow(ctx, `SELECT `+cols+` FROM iap_skus WHERE app_store_product_id=$1`, productID).Scan(
+			&sku.ID, &sku.Code, &sku.Kind, &sku.Grant, &sku.Enabled,
+			&appProduct, &price, &currency, &periodUnit, &periodCnt, &name)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, "", "", biz("商品未映射")
+	}
+	if err != nil {
+		return nil, nil, "", "", err
+	}
+	if !sku.Enabled {
+		return nil, nil, "", "", biz("商品未启用")
+	}
+	sku.PeriodUnit = periodUnit
+	sku.PeriodCount = periodCnt
+	sku.PriceMinor = price
+	sku.Currency = currency
+	sku.DisplayName = name
+	pid := strings.TrimSpace(appProduct.String)
+	if channel == iapChannelApple {
+		if pid == "" {
+			return nil, nil, "", "", biz("商品未配置 App Store 商品号")
+		}
+		if productID != "" && productID != pid {
+			return nil, nil, "", "", biz("商品号与 SKU 不一致")
+		}
+	} else {
+		// 支付宝等：无商店商品号时用 sku code 作为订单快照
+		if pid == "" {
+			pid = sku.Code
+		}
+		if productID != "" {
+			pid = productID
+		}
+	}
+	if channel == iapChannelAlipay && !price.Valid {
+		return nil, nil, "", "", biz("商品未配置价格，无法支付宝下单")
+	}
+	var amount any
+	cur := ""
+	if price.Valid {
+		amount = price.Int64
+	}
+	if currency.Valid {
+		cur = currency.String
+	}
+	return &sku, amount, cur, pid, nil
+}
+
 func (a *App) adminListIAPOrders(w http.ResponseWriter, r *http.Request) error {
 	if _, err := a.adminActor(r, false); err != nil {
 		return err
 	}
-	userID, verify, err := iapOrderFilter(r)
+	filter, err := buildIAPOrderFilter(r)
 	if err != nil {
 		return err
 	}
-	rows, err := a.Store.Query(r.Context(), `SELECT o.id, o.user_id, o.sku_code, o.sku_kind, o.ledger_bucket,
+	page, err := parseAdminPage(r)
+	if err != nil {
+		return err
+	}
+	var total int
+	if err := a.Store.QueryRow(r.Context(), `SELECT count(*) FROM iap_orders o`+filter.where, filter.args...).Scan(&total); err != nil {
+		return err
+	}
+	args := append(append([]any{}, filter.args...), page.Limit, page.Offset)
+	q := `SELECT o.id, o.user_id, o.uuid, o.channel, o.status, o.sku_code, o.sku_kind,
 		o.platform, o.product_id, o.store_transaction_id, o.original_transaction_id,
-		o.verify_status, o.credit_status, o.credited_diamonds, o.credited_readings,
+		o.verify_status, o.credit_status, o.credited_quota,
 		o.period_start, o.period_end, o.source, o.verify_message, o.created_at, o.verified_at,
-		s.status, s.expires_at, s.sku_kind
+		o.environment, o.verify_authority,
+		s.status, s.expires_at, s.sku_kind,
+		o.price_amount_minor, o.price_currency, sk.price_amount_minor, sk.price_currency
 		FROM iap_orders o
 		LEFT JOIN subscriptions s ON s.id = o.subscription_id
-		WHERE ($1 = 0 OR o.user_id = $1) AND ($2 = '' OR o.verify_status = $2)
-		ORDER BY o.id DESC LIMIT 200`, userID, verify)
+		LEFT JOIN iap_skus sk ON sk.id = o.sku_id` + filter.where +
+		fmt.Sprintf(" ORDER BY o.id DESC LIMIT $%d OFFSET $%d", len(filter.args)+1, len(filter.args)+2)
+	rows, err := a.Store.Query(r.Context(), q, args...)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	list := []map[string]any{}
 	for rows.Next() {
-		var id, uid int64
-		var skuCode, skuKind, bucket, platform, productID, txn, original string
-		var verifyStatus, creditStatus, source, message string
-		var credited, readings sql.NullInt64
-		var periodStart, periodEnd, verifiedAt sql.NullTime
-		var created time.Time
-		var subStatus, subKind sql.NullString
-		var subExpires sql.NullTime
-		if err := rows.Scan(&id, &uid, &skuCode, &skuKind, &bucket, &platform, &productID, &txn, &original,
-			&verifyStatus, &creditStatus, &credited, &readings, &periodStart, &periodEnd, &source, &message, &created, &verifiedAt,
-			&subStatus, &subExpires, &subKind); err != nil {
+		item, err := scanAdminIAPOrderRow(rows)
+		if err != nil {
 			return err
 		}
-		list = append(list, map[string]any{
-			"id": id, "user_id": uid, "sku_code": skuCode, "sku_kind": skuKind, "ledger_bucket": bucket,
-			"platform": platform, "product_id": productID, "store_transaction_id": txn, "original_transaction_id": original,
-			"verify_status": verifyStatus, "credit_status": creditStatus, "credited_diamonds": nullInt(credited),
-			"credited_readings": nullInt(readings),
-			"period_start":      nullTime(periodStart), "period_end": nullTime(periodEnd),
-			"source": source, "verify_message": message, "created_at": created, "verified_at": nullTime(verifiedAt),
-			"subscription_status": nullString(subStatus), "subscription_expires_at": nullTime(subExpires),
-			"subscription_sku_kind": nullString(subKind),
-			"unit":                  "diamond",
+		list = append(list, item)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	writeAdminPage(w, list, total, page.Limit, page.Offset)
+	return nil
+}
+
+func (a *App) adminExportIAPOrders(w http.ResponseWriter, r *http.Request) error {
+	act, err := a.adminActor(r, false)
+	if err != nil {
+		return err
+	}
+	filter, err := buildIAPOrderFilter(r)
+	if err != nil {
+		return err
+	}
+	args := append(append([]any{}, filter.args...), 10000)
+	q := `SELECT o.id, o.user_id, o.sku_code, o.sku_kind, o.platform, o.verify_status, o.credit_status,
+		o.created_at, o.verified_at, o.price_amount_minor, o.price_currency, sk.price_amount_minor, sk.price_currency
+		FROM iap_orders o
+		LEFT JOIN iap_skus sk ON sk.id = o.sku_id` + filter.where +
+		fmt.Sprintf(" ORDER BY o.id DESC LIMIT $%d", len(filter.args)+1)
+	rows, err := a.Store.Query(r.Context(), q, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	csvRows := [][]string{}
+	for rows.Next() {
+		var id, uid int64
+		var skuCode, skuKind, platform, verifyStatus, creditStatus string
+		var created time.Time
+		var verified sql.NullTime
+		var orderPrice, skuPrice sql.NullInt64
+		var orderCur, skuCur sql.NullString
+		if err := rows.Scan(&id, &uid, &skuCode, &skuKind, &platform, &verifyStatus, &creditStatus,
+			&created, &verified, &orderPrice, &orderCur, &skuPrice, &skuCur); err != nil {
+			return err
+		}
+		item := map[string]any{}
+		attachIAPOrderPrice(item, orderPrice, orderCur, skuPrice, skuCur)
+		csvRows = append(csvRows, []string{
+			strconv.FormatInt(id, 10), strconv.FormatInt(uid, 10), skuCode, skuKind, platform,
+			verifyStatus, creditStatus, created.Format(time.RFC3339), nullCSV(nullTime(verified)),
+			nullCSV(item["price_amount_minor"]), nullCSV(item["price_currency"]),
+			fmt.Sprint(item["price_estimated"]),
 		})
 	}
-	writeOK(w, list)
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	a.Store.audit(r.Context(), act.id, "export", "iap_order", "", fmt.Sprintf("rows=%d", len(csvRows)))
+	return writeCSV(w, "iap_orders.csv", []string{
+		"id", "user_id", "sku_code", "sku_kind", "platform", "verify_status", "credit_status",
+		"created_at", "verified_at", "price_amount_minor", "price_currency", "price_estimated",
+	}, csvRows)
 }
 
 func (a *App) adminListIAPSKUs(w http.ResponseWriter, r *http.Request) error {
@@ -305,10 +544,10 @@ type iapSKUBody struct {
 	PlayProductID     string `json:"play_product_id"`
 	PriceAmountMinor  *int64 `json:"price_amount_minor"`
 	PriceCurrency     string `json:"price_currency"`
-	DiamondGrant      *int   `json:"diamond_grant"`
-	ReadingGrant      *int   `json:"reading_grant"`
+	QuotaGrant        *int   `json:"quota_grant"`
 	PeriodCount       *int   `json:"period_count"`
 	Copy              string `json:"copy"`
+	IsRecommended     *bool  `json:"is_recommended"`
 	Enabled           *bool  `json:"enabled"`
 }
 
@@ -327,11 +566,11 @@ func (a *App) adminCreateIAPSKU(w http.ResponseWriter, r *http.Request) error {
 	}
 	var id int64
 	err = a.Store.QueryRow(r.Context(), `INSERT INTO iap_skus(
-		code, kind, ledger_bucket, display_name, app_store_product_id, play_product_id,
-		price_amount_minor, price_currency, diamond_grant, reading_grant, period_unit, period_count, copy, enabled)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
-		row.code, row.kind, row.bucket, row.name, row.appID, row.playID,
-		row.price, row.currency, row.grant, row.readingGrant, row.periodUnit, row.periodCount, row.copy, row.enabled).Scan(&id)
+		code, kind, display_name, app_store_product_id, play_product_id,
+		price_amount_minor, price_currency, quota_grant, period_unit, period_count, copy, is_recommended, enabled)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+		row.code, row.kind, row.name, row.appID, row.playID,
+		row.price, row.currency, row.grant, row.periodUnit, row.periodCount, row.copy, row.recommended, row.enabled).Scan(&id)
 	if err != nil {
 		return mapIAPSKUWriteErr(err)
 	}
@@ -375,10 +614,10 @@ func (a *App) adminUpdateIAPSKU(w http.ResponseWriter, r *http.Request) error {
 	}
 	tag, err := a.Store.Exec(r.Context(), `UPDATE iap_skus SET
 		display_name=$1, app_store_product_id=$2, play_product_id=$3,
-		price_amount_minor=$4, price_currency=$5, diamond_grant=$6, reading_grant=$7,
-		period_count=$8, copy=$9, enabled=$10, updated_at=now()
+		price_amount_minor=$4, price_currency=$5, quota_grant=$6,
+		period_count=$7, copy=$8, is_recommended=$9, enabled=$10, updated_at=now()
 		WHERE id=$11`,
-		row.name, row.appID, row.playID, row.price, row.currency, row.grant, row.readingGrant, row.periodCount, row.copy, row.enabled, id)
+		row.name, row.appID, row.playID, row.price, row.currency, row.grant, row.periodCount, row.copy, row.recommended, row.enabled, id)
 	if err != nil {
 		return mapIAPSKUWriteErr(err)
 	}
@@ -395,9 +634,9 @@ func (a *App) adminUpdateIAPSKU(w http.ResponseWriter, r *http.Request) error {
 }
 
 type iapSKUWrite struct {
-	code, kind, bucket, name, periodUnit, copy                       string
-	appID, playID, currency, price, grant, readingGrant, periodCount any
-	enabled                                                          bool
+	code, kind, name, periodUnit, copy                 string
+	appID, playID, currency, price, grant, periodCount any
+	recommended, enabled                               bool
 }
 
 func validateIAPSKUBody(req iapSKUBody, creating bool) (iapSKUWrite, error) {
@@ -413,23 +652,21 @@ func validateIAPSKUBody(req iapSKUBody, creating bool) (iapSKUWrite, error) {
 	if runeLen(copyText) > 2000 {
 		return iapSKUWrite{}, biz("商品文案过长")
 	}
-	out := iapSKUWrite{kind: kind, name: name, copy: copyText, enabled: req.Enabled == nil || *req.Enabled}
+	out := iapSKUWrite{
+		kind: kind, name: name, copy: copyText,
+		recommended: req.IsRecommended != nil && *req.IsRecommended,
+		enabled:     req.Enabled == nil || *req.Enabled,
+	}
 	if creating {
 		code := strings.TrimSpace(req.Code)
 		if !validIAPCode(code) {
 			return iapSKUWrite{}, biz("商品编码不正确")
 		}
 		out.code = code
-		out.bucket, out.periodUnit = iapKindMeta(kind)
+		out.periodUnit = iapPeriod(kind)
 	}
-	if (kind == iapKindYearlyUnlock || kind == iapKindReadingPack) && req.DiamondGrant != nil {
-		if kind == iapKindReadingPack {
-			return iapSKUWrite{}, biz("次卡不能发放钻石")
-		}
-		return iapSKUWrite{}, biz("年运解锁不能发放钻石")
-	}
-	if kind != iapKindReadingPack && req.ReadingGrant != nil {
-		return iapSKUWrite{}, biz("只有次卡可以发放解读次数")
+	if req.QuotaGrant != nil && !grantsQuota(kind) {
+		return iapSKUWrite{}, biz("这个商品不入账额度")
 	}
 	out.appID = emptyAsNil(strings.TrimSpace(req.AppStoreProductID))
 	out.playID = emptyAsNil(strings.TrimSpace(req.PlayProductID))
@@ -447,17 +684,11 @@ func validateIAPSKUBody(req iapSKUBody, creating bool) (iapSKUWrite, error) {
 		out.price = *req.PriceAmountMinor
 		out.currency = currency
 	}
-	if req.DiamondGrant != nil {
-		if *req.DiamondGrant <= 0 {
-			return iapSKUWrite{}, biz("钻石发放须为正整数")
+	if req.QuotaGrant != nil {
+		if *req.QuotaGrant <= 0 {
+			return iapSKUWrite{}, biz("入账额度须为正整数")
 		}
-		out.grant = *req.DiamondGrant
-	}
-	if req.ReadingGrant != nil {
-		if *req.ReadingGrant <= 0 {
-			return iapSKUWrite{}, biz("解读次数须为正整数")
-		}
-		out.readingGrant = *req.ReadingGrant
+		out.grant = *req.QuotaGrant
 	}
 	if req.PeriodCount != nil {
 		if *req.PeriodCount <= 0 {
@@ -470,10 +701,10 @@ func validateIAPSKUBody(req iapSKUBody, creating bool) (iapSKUWrite, error) {
 
 func validIAPKind(kind string) bool {
 	switch kind {
-	case iapKindMonth, iapKindYear, iapKindReadingPack, iapKindPack, iapKindYearlyUnlock:
+	case iapKindMonth, iapKindYear, iapKindQuotaPack, iapKindYearlyUnlock:
 		return true
 	}
-	return false
+	return isDeckKind(kind)
 }
 
 func validIAPCode(code string) bool {
@@ -487,17 +718,6 @@ func validIAPCode(code string) bool {
 		return false
 	}
 	return true
-}
-
-func iapKindMeta(kind string) (bucket, period string) {
-	switch kind {
-	case iapKindMonth:
-		return iapBucketSub, "month"
-	case iapKindYear:
-		return iapBucketSub, "year"
-	default:
-		return iapBucketPack, ""
-	}
 }
 
 func parseIAPKindQuery(r *http.Request) (string, error) {
@@ -538,7 +758,7 @@ func (a *App) loadIAPSKU(ctx context.Context, id int64) (map[string]any, error) 
 	return nil, biz("商品不存在")
 }
 
-func (a *App) adminIAPDiamonds(w http.ResponseWriter, r *http.Request) error {
+func (a *App) adminIAPQuota(w http.ResponseWriter, r *http.Request) error {
 	if _, err := a.adminActor(r, false); err != nil {
 		return err
 	}
@@ -547,12 +767,18 @@ func (a *App) adminIAPDiamonds(w http.ResponseWriter, r *http.Request) error {
 	if err != nil || userID <= 0 {
 		return biz("用户 id 不正确")
 	}
-	view, err := diamondView(r.Context(), a.Store, userID)
+	view, err := quotaView(r.Context(), a.Store, userID)
 	if err != nil {
 		return err
 	}
+	quota, err := loadQuotaBalance(r.Context(), a.Store, userID)
+	if err != nil {
+		return err
+	}
+	view["quota_remaining"] = quota
+	view["balance"] = quota
 	rows, err := a.Store.Query(r.Context(), `SELECT id, bucket, delta, balance_after, order_id, store_transaction_id, reason, created_at
-		FROM diamond_ledger WHERE user_id=$1 ORDER BY id DESC LIMIT 50`, userID)
+		FROM quota_ledger WHERE user_id=$1 ORDER BY id DESC LIMIT 50`, userID)
 	if err != nil {
 		return err
 	}
@@ -585,7 +811,7 @@ func (a *App) adminIAPConfig(w http.ResponseWriter, r *http.Request) error {
 	if _, err := a.adminActor(r, false); err != nil {
 		return err
 	}
-	out, err := iapConfigView(r.Context(), a.Store)
+	out, err := iapConfigView(r.Context(), a.Store, a)
 	if err != nil {
 		return err
 	}
@@ -611,6 +837,8 @@ func (req iapVerifyRequest) purchase(source string) (iapPurchase, error) {
 		ExpiresAt:             expires,
 		PurchasedAt:           purchased,
 		Source:                source,
+		OrderUUID:             strings.TrimSpace(req.OrderUUID),
+		Environment:           strings.TrimSpace(req.Environment),
 	}, nil
 }
 
@@ -620,14 +848,54 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 	in.TransactionID = strings.TrimSpace(in.TransactionID)
 	in.OriginalTransactionID = strings.TrimSpace(in.OriginalTransactionID)
 	in.Receipt = strings.TrimSpace(in.Receipt)
+	in.OrderUUID = strings.TrimSpace(in.OrderUUID)
+	in.Environment = strings.TrimSpace(in.Environment)
 	if in.Source != iapSourceVerify && in.Source != iapSourceRestore {
 		in.Source = iapSourceVerify
+	}
+	if in.Platform == "" {
+		in.Platform = iapPlatformAppStore
 	}
 	if in.Platform != iapPlatformAppStore && in.Platform != iapPlatformPlay {
 		return nil, biz("平台不正确")
 	}
+	if in.Channel == "" {
+		in.Channel = channelForPlatform(in.Platform)
+	}
 	if in.TransactionID == "" || len(in.TransactionID) > 128 {
 		return nil, biz("交易号不正确")
+	}
+	realVerify := in.Platform == iapPlatformAppStore && a.AppleStore != nil && a.AppleStore.RealVerifyEnabled() && !in.FromNotification
+	if realVerify {
+		appleTxn, err := a.AppleStore.GetTransaction(ctx, in.TransactionID, in.Environment)
+		if err != nil {
+			return nil, mapAppleVerifyErr(err)
+		}
+		if bid := a.AppleStore.BundleID(); bid != "" && appleTxn.BundleID != "" && appleTxn.BundleID != bid {
+			return nil, biz("苹果交易 Bundle ID 不匹配")
+		}
+		if appleTxn.RevocationDate != nil {
+			return nil, biz("苹果交易已撤销")
+		}
+		in.ProductID = appleTxn.ProductID
+		in.OriginalTransactionID = appleTxn.OriginalTransactionID
+		in.Environment = appleTxn.Environment
+		in.Authority = iapAuthorityAPI
+		if appleTxn.ExpiresDate != nil {
+			in.ExpiresAt = appleTxn.ExpiresDate
+		}
+		if !appleTxn.PurchaseDate.IsZero() {
+			in.PurchasedAt = &appleTxn.PurchaseDate
+		}
+		if in.Receipt == "" {
+			in.Receipt = "app_store_api:" + in.TransactionID
+		}
+	} else if in.Authority == "" {
+		if in.FromNotification {
+			in.Authority = iapAuthorityAPI
+		} else {
+			in.Authority = iapAuthorityLocal
+		}
 	}
 	if in.ProductID == "" || len(in.ProductID) > 128 {
 		return nil, biz("商品不正确")
@@ -675,25 +943,13 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 	defer tx.Rollback(ctx)
 
 	var orderID int64
-	err = tx.QueryRow(ctx, `INSERT INTO iap_orders(
-		user_id, platform, product_id, store_transaction_id, original_transaction_id,
-		verify_status, credit_status, source, receipt_sha256)
-		VALUES ($1,$2,$3,$4,$5,'pending','none',$6,$7)
-		ON CONFLICT (platform, store_transaction_id) DO NOTHING
-		RETURNING id`,
-		uid, in.Platform, in.ProductID, in.TransactionID, in.OriginalTransactionID, in.Source, receiptHash).Scan(&orderID)
-	if errors.Is(err, sql.ErrNoRows) {
-		var owner int64
-		var status string
-		err = tx.QueryRow(ctx, `SELECT id, user_id, verify_status FROM iap_orders
-			WHERE platform=$1 AND store_transaction_id=$2 FOR UPDATE`, in.Platform, in.TransactionID).Scan(&orderID, &owner, &status)
+	if in.OrderUUID != "" {
+		var already bool
+		orderID, already, err = a.attachPendingOrder(ctx, tx, uid, in, receiptHash)
 		if err != nil {
 			return nil, err
 		}
-		if owner != uid {
-			return nil, biz("交易号已使用")
-		}
-		if status == iapVerifyVerified {
+		if already {
 			snap, err := iapOrderSnapshot(ctx, tx, orderID, true)
 			if err != nil {
 				return nil, err
@@ -703,8 +959,43 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 			}
 			return snap, nil
 		}
-	} else if err != nil {
-		return nil, err
+	} else {
+		orderUUID, uerr := newOrderUUID()
+		if uerr != nil {
+			return nil, uerr
+		}
+		err = tx.QueryRow(ctx, `INSERT INTO iap_orders(
+			user_id, uuid, channel, status, platform, product_id, store_transaction_id, original_transaction_id,
+			verify_status, credit_status, source, receipt_sha256, environment, verify_authority)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending','none',$9,$10,$11,$12)
+			ON CONFLICT (platform, store_transaction_id) WHERE (store_transaction_id <> '') DO NOTHING
+			RETURNING id`,
+			uid, orderUUID, in.Channel, iapStatusPending, in.Platform, in.ProductID, in.TransactionID, in.OriginalTransactionID,
+			in.Source, receiptHash, in.Environment, in.Authority).Scan(&orderID)
+		if errors.Is(err, sql.ErrNoRows) {
+			var owner int64
+			var status string
+			err = tx.QueryRow(ctx, `SELECT id, user_id, verify_status FROM iap_orders
+				WHERE platform=$1 AND store_transaction_id=$2 FOR UPDATE`, in.Platform, in.TransactionID).Scan(&orderID, &owner, &status)
+			if err != nil {
+				return nil, err
+			}
+			if owner != uid {
+				return nil, biz("交易号已使用")
+			}
+			if status == iapVerifyVerified {
+				snap, err := iapOrderSnapshot(ctx, tx, orderID, true)
+				if err != nil {
+					return nil, err
+				}
+				if err := tx.Commit(ctx); err != nil {
+					return nil, err
+				}
+				return snap, nil
+			}
+		} else if err != nil {
+			return nil, err
+		}
 	}
 
 	sku, err := findSKU(ctx, tx, in.Platform, in.ProductID)
@@ -719,33 +1010,31 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 			msg = "商品未启用"
 			attached = sku
 		}
-		if err := finishIAPOrder(ctx, tx, orderID, iapOrderWrite{VerifyStatus: iapVerifyFailed, CreditStatus: iapCreditNone, Message: msg, SKU: attached}); err != nil {
+		if err := finishIAPOrder(ctx, tx, orderID, iapOrderWrite{
+			VerifyStatus: iapVerifyFailed, CreditStatus: iapCreditNone, Message: msg, SKU: attached,
+			Status: iapStatusFailed, Environment: in.Environment, Authority: in.Authority, Channel: in.Channel,
+		}); err != nil {
 			return nil, err
 		}
 		return commitIAPSnapshot(ctx, tx, uid, orderID, in, false)
 	}
 	if sku.Grant.Valid && sku.Grant.Int64 < 0 {
 		if err := finishIAPOrder(ctx, tx, orderID, iapOrderWrite{
-			VerifyStatus: iapVerifyFailed, CreditStatus: iapCreditNone, Message: "钻石发放数量无效", SKU: sku,
-		}); err != nil {
-			return nil, err
-		}
-		return commitIAPSnapshot(ctx, tx, uid, orderID, in, false)
-	}
-	if sku.ReadingGrant.Valid && sku.ReadingGrant.Int64 < 0 {
-		if err := finishIAPOrder(ctx, tx, orderID, iapOrderWrite{
-			VerifyStatus: iapVerifyFailed, CreditStatus: iapCreditNone, Message: "解读次数无效", SKU: sku,
+			VerifyStatus: iapVerifyFailed, CreditStatus: iapCreditNone, Message: "入账额度无效", SKU: sku,
+			Status: iapStatusFailed, Environment: in.Environment, Authority: in.Authority, Channel: in.Channel,
 		}); err != nil {
 			return nil, err
 		}
 		return commitIAPSnapshot(ctx, tx, uid, orderID, in, false)
 	}
 
+	membership := sku.Kind == iapKindMonth || sku.Kind == iapKindYear
 	var periodEnd *time.Time
-	if sku.Bucket == iapBucketSub {
+	if membership {
 		if in.ExpiresAt == nil {
 			if err := finishIAPOrder(ctx, tx, orderID, iapOrderWrite{
 				VerifyStatus: iapVerifyFailed, CreditStatus: iapCreditNone, Message: "订阅有效期缺失", SKU: sku,
+				Status: iapStatusFailed, Environment: in.Environment, Authority: in.Authority, Channel: in.Channel,
 			}); err != nil {
 				return nil, err
 			}
@@ -765,18 +1054,27 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 		SKU:          sku,
 		PeriodStart:  &periodStart,
 		PeriodEnd:    periodEnd,
+		Status:       iapStatusPaid,
+		Environment:  in.Environment,
+		Authority:    in.Authority,
+		Channel:      in.Channel,
+		PaidAt:       &now,
 	}
-	if sku.Bucket == iapBucketSub {
+	if membership {
 		status := "active"
 		if !periodEnd.After(now) {
 			status = "expired"
 			write.CreditStatus = iapCreditExpired
 		}
-		subID, err := upsertIAPSubscription(ctx, tx, uid, sku, in, periodStart, *periodEnd, status, orderID)
+		subID, held, err := upsertIAPSubscription(ctx, tx, uid, sku, in, periodStart, *periodEnd, status, orderID)
 		if err != nil {
 			return nil, err
 		}
 		write.SubscriptionID = &subID
+		if held {
+			write.CreditStatus = iapCreditDeferred
+			write.Message = "下一期尚未开始"
+		}
 	}
 	if sku.Kind == iapKindYearlyUnlock {
 		if write.CreditStatus == iapCreditCredited {
@@ -788,16 +1086,41 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 				return nil, err
 			}
 		}
-	} else if sku.Kind == iapKindReadingPack {
+	} else if sku.Kind == iapKindQuotaPack {
 		if write.CreditStatus == iapCreditCredited {
-			if !sku.ReadingGrant.Valid {
+			member, err := hasActiveMembership(ctx, tx, uid)
+			if err != nil {
+				return nil, err
+			}
+			if !member {
+				write.VerifyStatus = iapVerifyFailed
+				write.CreditStatus = iapCreditNone
+				write.Message = "仅会员可购买额度补充包"
+			} else if !sku.Grant.Valid {
 				write.CreditStatus = iapCreditUnconfig
 			} else {
-				grant := int(sku.ReadingGrant.Int64)
-				write.ReadingCredited = &grant
-				if err := creditRedeemFree(ctx, tx, uid, grant); err != nil {
+				grant := int(sku.Grant.Int64)
+				write.Credited = &grant
+				oid := orderID
+				if _, err := creditQuota(ctx, tx, uid, grant, &oid, in.TransactionID, "iap_quota_pack"); err != nil {
 					return nil, err
 				}
+			}
+		}
+	} else if isDeckKind(sku.Kind) {
+		if write.CreditStatus == iapCreditCredited {
+			product, err := loadDeckProductByCode(ctx, tx, sku.Code)
+			if err != nil {
+				return nil, err
+			}
+			_, msg, err := applyDeckUnlock(ctx, tx, uid, product, "")
+			if err != nil {
+				return nil, err
+			}
+			if msg != "" {
+				write.VerifyStatus = iapVerifyFailed
+				write.CreditStatus = iapCreditNone
+				write.Message = msg
 			}
 		}
 	} else if write.CreditStatus == iapCreditCredited && !sku.Grant.Valid {
@@ -805,8 +1128,8 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 	} else if write.CreditStatus == iapCreditCredited {
 		grant := int(sku.Grant.Int64)
 		write.Credited = &grant
-		reason := diamondReason(in.Source, sku.Bucket)
-		if err := applyDiamonds(ctx, tx, uid, sku.Bucket, grant, periodEnd, in.Platform+":"+in.TransactionID, in.TransactionID, orderID, reason); err != nil {
+		oid := orderID
+		if _, err := creditQuota(ctx, tx, uid, grant, &oid, in.TransactionID, quotaReason(in.Source, sku.Kind)); err != nil {
 			return nil, err
 		}
 	}
@@ -816,6 +1139,69 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 	return commitIAPSnapshot(ctx, tx, uid, orderID, in, false)
 }
 
+func mapAppleVerifyErr(err error) error {
+	var be *bizError
+	if errors.As(err, &be) {
+		return err
+	}
+	return biz("苹果验单失败")
+}
+
+func (a *App) attachPendingOrder(ctx context.Context, tx Tx, uid int64, in iapPurchase, receiptHash string) (int64, bool, error) {
+	var orderID, owner int64
+	var productID, verifyStatus, status, storeTxn string
+	err := tx.QueryRow(ctx, `SELECT id, user_id, product_id, verify_status, status, store_transaction_id FROM iap_orders
+		WHERE uuid=$1 FOR UPDATE`, in.OrderUUID).Scan(&orderID, &owner, &productID, &verifyStatus, &status, &storeTxn)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, biz("订单不存在")
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	if owner != uid {
+		return 0, false, biz("订单不属于当前用户")
+	}
+	if verifyStatus == iapVerifyVerified {
+		if storeTxn != "" && storeTxn != in.TransactionID {
+			return 0, false, biz("订单已绑定其他交易")
+		}
+		return orderID, true, nil
+	}
+	if status != "" && status != iapStatusPending && status != iapStatusFailed {
+		return 0, false, biz("订单状态不可支付")
+	}
+	if productID != "" && productID != in.ProductID {
+		return 0, false, biz("订单商品与苹果交易不一致")
+	}
+	var existingID, existingOwner int64
+	var existingVerify string
+	err = tx.QueryRow(ctx, `SELECT id, user_id, verify_status FROM iap_orders
+		WHERE platform=$1 AND store_transaction_id=$2`, in.Platform, in.TransactionID).Scan(&existingID, &existingOwner, &existingVerify)
+	if err == nil {
+		if existingID != orderID {
+			if existingOwner != uid {
+				return 0, false, biz("交易号已使用")
+			}
+			return existingID, existingVerify == iapVerifyVerified, nil
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return 0, false, err
+	}
+	src := in.Source
+	if src == iapSourceCreate {
+		src = iapSourceVerify
+	}
+	_, err = tx.Exec(ctx, `UPDATE iap_orders SET
+		store_transaction_id=$1, original_transaction_id=$2, product_id=$3,
+		channel=$4, environment=$5, verify_authority=$6, receipt_sha256=$7,
+		source=$8, verify_status='pending', status=$9, updated_at=now()
+		WHERE id=$10`,
+		in.TransactionID, in.OriginalTransactionID, in.ProductID,
+		in.Channel, in.Environment, in.Authority, receiptHash,
+		src, iapStatusPending, orderID)
+	return orderID, false, err
+}
+
 func commitIAPSnapshot(ctx context.Context, tx Tx, uid, orderID int64, in iapPurchase, idempotent bool) (map[string]any, error) {
 	snap, err := iapOrderSnapshot(ctx, tx, orderID, idempotent)
 	if err != nil {
@@ -823,7 +1209,7 @@ func commitIAPSnapshot(ctx context.Context, tx Tx, uid, orderID int64, in iapPur
 	}
 	detail, err := json.Marshal(map[string]any{
 		"order_id": orderID, "verify_status": snap["verify_status"], "credit_status": snap["credit_status"],
-		"ledger_bucket": snap["ledger_bucket"], "transaction_id": in.TransactionID, "source": in.Source,
+		"sku_kind": snap["sku_kind"], "transaction_id": in.TransactionID, "source": in.Source,
 	})
 	if err != nil {
 		return nil, err
@@ -839,31 +1225,43 @@ func commitIAPSnapshot(ctx context.Context, tx Tx, uid, orderID int64, in iapPur
 }
 
 type iapOrderWrite struct {
-	VerifyStatus    string
-	CreditStatus    string
-	Message         string
-	SKU             *iapSKU
-	Credited        *int
-	ReadingCredited *int
-	PeriodStart     *time.Time
-	PeriodEnd       *time.Time
-	SubscriptionID  *int64
+	VerifyStatus   string
+	CreditStatus   string
+	Message        string
+	SKU            *iapSKU
+	Credited       *int
+	PeriodStart    *time.Time
+	PeriodEnd      *time.Time
+	SubscriptionID *int64
+	Status         string
+	Environment    string
+	Authority      string
+	Channel        string
+	PaidAt         *time.Time
 }
 
 func finishIAPOrder(ctx context.Context, tx Tx, orderID int64, w iapOrderWrite) error {
 	var skuID any
-	code, kind, bucket := "", "", ""
+	code, kind := "", ""
+	var price any
+	currency := ""
 	if w.SKU != nil {
 		skuID = w.SKU.ID
-		code, kind, bucket = w.SKU.Code, w.SKU.Kind, w.SKU.Bucket
+		code, kind = w.SKU.Code, w.SKU.Kind
+		var amount sql.NullInt64
+		var cur sql.NullString
+		_ = tx.QueryRow(ctx, `SELECT price_amount_minor, price_currency FROM iap_skus WHERE id=$1`, w.SKU.ID).Scan(&amount, &cur)
+		if amount.Valid {
+			price = amount.Int64
+			currency = strings.TrimSpace(cur.String)
+			if currency == "" {
+				currency = "CNY"
+			}
+		}
 	}
 	var credited any
 	if w.Credited != nil {
 		credited = *w.Credited
-	}
-	var readings any
-	if w.ReadingCredited != nil {
-		readings = *w.ReadingCredited
 	}
 	var verifiedAt any
 	if w.VerifyStatus == iapVerifyVerified {
@@ -873,18 +1271,35 @@ func finishIAPOrder(ctx context.Context, tx Tx, orderID int64, w iapOrderWrite) 
 	if w.SubscriptionID != nil {
 		subID = *w.SubscriptionID
 	}
+	status := w.Status
+	if status == "" {
+		if w.VerifyStatus == iapVerifyVerified {
+			status = iapStatusPaid
+		} else if w.VerifyStatus == iapVerifyFailed {
+			status = iapStatusFailed
+		}
+	}
 	_, err := tx.Exec(ctx, `UPDATE iap_orders SET
-		sku_id=$1, sku_code=$2, sku_kind=$3, ledger_bucket=$4,
-		verify_status=$5, credit_status=$6, credited_diamonds=$7, credited_readings=$8,
-		period_start=$9, period_end=$10, subscription_id=$11,
-		verify_message=$12, verified_at=$13, updated_at=now()
-		WHERE id=$14`,
-		skuID, code, kind, bucket, w.VerifyStatus, w.CreditStatus, credited, readings,
-		w.PeriodStart, w.PeriodEnd, subID, w.Message, verifiedAt, orderID)
+		sku_id=$1, sku_code=$2, sku_kind=$3,
+		verify_status=$4, credit_status=$5, credited_quota=$6,
+		period_start=$7, period_end=$8, subscription_id=$9,
+		verify_message=$10, verified_at=$11,
+		price_amount_minor=COALESCE($12, price_amount_minor),
+		price_currency=CASE WHEN $12 IS NULL THEN price_currency ELSE $13 END,
+		status=CASE WHEN $14='' THEN status ELSE $14 END,
+		environment=CASE WHEN $15='' THEN environment ELSE $15 END,
+		verify_authority=CASE WHEN $16='' THEN verify_authority ELSE $16 END,
+		channel=CASE WHEN $17='' THEN channel ELSE $17 END,
+		paid_at=COALESCE($18, paid_at),
+		updated_at=now()
+		WHERE id=$19`,
+		skuID, code, kind, w.VerifyStatus, w.CreditStatus, credited,
+		w.PeriodStart, w.PeriodEnd, subID, w.Message, verifiedAt, price, currency,
+		status, w.Environment, w.Authority, w.Channel, w.PaidAt, orderID)
 	return err
 }
 
-func upsertIAPSubscription(ctx context.Context, tx Tx, uid int64, sku *iapSKU, in iapPurchase, start, end time.Time, status string, orderID int64) (int64, error) {
+func upsertIAPSubscription(ctx context.Context, tx Tx, uid int64, sku *iapSKU, in iapPurchase, start, end time.Time, status string, orderID int64) (int64, bool, error) {
 	skuKind := "month"
 	if sku.Kind == "year_subscription" {
 		skuKind = "year"
@@ -898,56 +1313,36 @@ func upsertIAPSubscription(ctx context.Context, tx Tx, uid int64, sku *iapSKU, i
 			user_id, sku_kind, status, starts_at, expires_at, sku_id, platform, store_original_transaction_id, last_order_id)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
 			uid, skuKind, status, start, end, sku.ID, in.Platform, in.OriginalTransactionID, orderID).Scan(&id)
-		return id, err
+		return id, false, err
 	}
 	if err != nil {
-		return 0, err
+		return 0, false, err
+	}
+	var curStatus string
+	var curExp time.Time
+	if err = tx.QueryRow(ctx, `SELECT status, expires_at FROM subscriptions WHERE id=$1`, id).Scan(&curStatus, &curExp); err != nil {
+		return 0, false, err
+	}
+	now := time.Now().UTC()
+	if status == "active" && curStatus == "active" && curExp.After(now) && end.After(curExp) {
+		var pending any
+		if sku.Grant.Valid && sku.Grant.Int64 > 0 {
+			pending = int(sku.Grant.Int64)
+		}
+		_, err = tx.Exec(ctx, `UPDATE subscriptions
+			SET pending_expires_at=$1, pending_quota=$2, pending_order_id=$3, pending_sku_kind=$4
+			WHERE id=$5`, end, pending, orderID, skuKind, id)
+		return id, true, err
 	}
 	_, err = tx.Exec(ctx, `UPDATE subscriptions
-		SET sku_kind=$1, status=$2, expires_at=$3, sku_id=$4, last_order_id=$5
+		SET sku_kind=$1, status=$2, expires_at=$3, sku_id=$4, last_order_id=$5,
+			pending_expires_at=NULL, pending_quota=NULL, pending_order_id=NULL, pending_sku_kind=''
 		WHERE id=$6`, skuKind, status, end, sku.ID, orderID, id)
-	return id, err
+	return id, false, err
 }
 
-func applyDiamonds(ctx context.Context, tx Tx, uid int64, bucket string, grant int, periodEnd *time.Time, periodKey, txn string, orderID int64, reason string) error {
-	if _, err := tx.Exec(ctx, `INSERT INTO diamond_balances(user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, uid); err != nil {
-		return err
-	}
-	var subBal, packBal int
-	if err := tx.QueryRow(ctx, `SELECT subscription_diamonds, pack_diamonds
-		FROM diamond_balances WHERE user_id=$1 FOR UPDATE`, uid).Scan(&subBal, &packBal); err != nil {
-		return err
-	}
-	var delta, after int
-	switch bucket {
-	case iapBucketSub:
-		delta = grant - subBal
-		after = grant
-		var end any
-		if periodEnd != nil {
-			end = *periodEnd
-		}
-		if _, err := tx.Exec(ctx, `UPDATE diamond_balances
-			SET subscription_diamonds=$1, subscription_period_end=$2, subscription_period_key=$3, updated_at=now()
-			WHERE user_id=$4`, after, end, periodKey, uid); err != nil {
-			return err
-		}
-	case iapBucketPack:
-		delta = grant
-		after = packBal + grant
-		if _, err := tx.Exec(ctx, `UPDATE diamond_balances SET pack_diamonds=$1, updated_at=now() WHERE user_id=$2`, after, uid); err != nil {
-			return err
-		}
-	default:
-		return fmt.Errorf("unknown diamond bucket %s", bucket)
-	}
-	_, err := tx.Exec(ctx, `INSERT INTO diamond_ledger(user_id, bucket, delta, balance_after, order_id, store_transaction_id, reason)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)`, uid, bucket, delta, after, orderID, txn, reason)
-	return err
-}
-
-func diamondReason(source, bucket string) string {
-	if bucket == iapBucketPack {
+func quotaReason(source, kind string) string {
+	if kind == iapKindQuotaPack {
 		if source == iapSourceRestore {
 			return "iap_restore_pack_grant"
 		}
@@ -960,12 +1355,12 @@ func diamondReason(source, bucket string) string {
 }
 
 func findSKU(ctx context.Context, q rowQuery, platform, productID string) (*iapSKU, error) {
-	query := `SELECT id, code, kind, ledger_bucket, diamond_grant, reading_grant, enabled FROM iap_skus WHERE app_store_product_id=$1`
+	query := `SELECT id, code, kind, quota_grant, enabled FROM iap_skus WHERE app_store_product_id=$1`
 	if platform == iapPlatformPlay {
-		query = `SELECT id, code, kind, ledger_bucket, diamond_grant, reading_grant, enabled FROM iap_skus WHERE play_product_id=$1`
+		query = `SELECT id, code, kind, quota_grant, enabled FROM iap_skus WHERE play_product_id=$1`
 	}
 	var sku iapSKU
-	err := q.QueryRow(ctx, query, productID).Scan(&sku.ID, &sku.Code, &sku.Kind, &sku.Bucket, &sku.Grant, &sku.ReadingGrant, &sku.Enabled)
+	err := q.QueryRow(ctx, query, productID).Scan(&sku.ID, &sku.Code, &sku.Kind, &sku.Grant, &sku.Enabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -975,29 +1370,40 @@ func findSKU(ctx context.Context, q rowQuery, platform, productID string) (*iapS
 	return &sku, nil
 }
 
+func loadDeckProductByCode(ctx context.Context, q rowQuery, code string) (deckProduct, error) {
+	var p deckProduct
+	err := q.QueryRow(ctx, `SELECT code, kind, display_name, COALESCE(price_amount_minor, 0), COALESCE(price_currency, 'CNY'),
+		deck_codes, covers_future, deduct_owned, note, enabled, sort_order
+		FROM iap_skus WHERE code=$1`, code).Scan(
+		&p.Code, &p.Kind, &p.Name, &p.Price, &p.Currency, &p.DeckCodes, &p.CoversFuture, &p.DeductOwned, &p.Note, &p.Enabled, &p.Sort)
+	return p, err
+}
+
 func iapOrderSnapshot(ctx context.Context, q rowQuery, orderID int64, idempotent bool) (map[string]any, error) {
 	var uid int64
-	var skuCode, skuKind, bucket, platform, productID, txn, original string
-	var verifyStatus, creditStatus, source, message string
-	var credited, readings sql.NullInt64
-	var periodStart, periodEnd, verifiedAt sql.NullTime
+	var orderUUID, channel, status, skuCode, skuKind, platform, productID, txn, original string
+	var verifyStatus, creditStatus, source, message, env, authority string
+	var credited sql.NullInt64
+	var periodStart, periodEnd, verifiedAt, paidAt sql.NullTime
 	var created time.Time
 	var subStatus, subKind sql.NullString
 	var subExpires sql.NullTime
 	var auto sql.NullBool
-	var subDiamonds, packDiamonds int
-	err := q.QueryRow(ctx, `SELECT o.user_id, o.sku_code, o.sku_kind, o.ledger_bucket,
+	var quotaBal int
+	err := q.QueryRow(ctx, `SELECT o.user_id, o.uuid, o.channel, o.status, o.sku_code, o.sku_kind,
 		o.platform, o.product_id, o.store_transaction_id, o.original_transaction_id,
-		o.verify_status, o.credit_status, o.credited_diamonds, o.credited_readings,
+		o.verify_status, o.credit_status, o.credited_quota,
 		o.period_start, o.period_end, o.source, o.verify_message, o.created_at, o.verified_at,
+		o.environment, o.verify_authority, o.paid_at,
 		s.status, s.expires_at, s.sku_kind, s.auto_renew,
-		COALESCE(d.subscription_diamonds, 0), COALESCE(d.pack_diamonds, 0)
+		COALESCE(d.quota_balance, 0)
 		FROM iap_orders o
 		LEFT JOIN subscriptions s ON s.id = o.subscription_id
-		LEFT JOIN diamond_balances d ON d.user_id = o.user_id
-		WHERE o.id=$1`, orderID).Scan(&uid, &skuCode, &skuKind, &bucket, &platform, &productID, &txn, &original,
-		&verifyStatus, &creditStatus, &credited, &readings, &periodStart, &periodEnd, &source, &message, &created, &verifiedAt,
-		&subStatus, &subExpires, &subKind, &auto, &subDiamonds, &packDiamonds)
+		LEFT JOIN quota_balances d ON d.user_id = o.user_id
+		WHERE o.id=$1`, orderID).Scan(&uid, &orderUUID, &channel, &status, &skuCode, &skuKind, &platform, &productID, &txn, &original,
+		&verifyStatus, &creditStatus, &credited, &periodStart, &periodEnd, &source, &message, &created, &verifiedAt,
+		&env, &authority, &paidAt,
+		&subStatus, &subExpires, &subKind, &auto, &quotaBal)
 	if err != nil {
 		return nil, err
 	}
@@ -1011,60 +1417,59 @@ func iapOrderSnapshot(ctx context.Context, q rowQuery, orderID int64, idempotent
 		}
 	}
 	return map[string]any{
-		"order_id": orderID, "user_id": uid, "idempotent": idempotent, "unit": "diamond",
-		"sku_code": skuCode, "sku_kind": skuKind, "ledger_bucket": bucket,
+		"order_id": orderID, "order_uuid": orderUUID, "user_id": uid, "idempotent": idempotent, "unit": "quota",
+		"channel": channel, "status": status,
+		"sku_code": skuCode, "sku_kind": skuKind,
 		"platform": platform, "product_id": productID,
 		"store_transaction_id": txn, "original_transaction_id": original,
 		"verify_status": verifyStatus, "credit_status": creditStatus,
-		"credited_diamonds": nullInt(credited),
-		"credited_readings": nullInt(readings),
-		"period_start":      nullTime(periodStart), "period_end": nullTime(periodEnd),
+		"credited_quota":  nullInt(credited),
+		"quota_remaining": quotaBal,
+		"balance":         quotaBal,
+		"period_start":    nullTime(periodStart), "period_end": nullTime(periodEnd),
 		"source": source, "verify_message": message,
-		"subscription_diamonds": subDiamonds, "pack_diamonds": packDiamonds,
+		"environment": env, "verify_authority": authority, "paid_at": nullTime(paidAt),
 		"subscription": subscription,
 	}, nil
 }
 
-func diamondView(ctx context.Context, q rowQuery, uid int64) (map[string]any, error) {
-	var sub, pack int
-	var periodEnd sql.NullTime
-	err := q.QueryRow(ctx, `SELECT subscription_diamonds, pack_diamonds, subscription_period_end FROM diamond_balances WHERE user_id=$1`, uid).
-		Scan(&sub, &pack, &periodEnd)
-	if errors.Is(err, sql.ErrNoRows) {
-		sub, pack = 0, 0
-		err = nil
-	}
+func quotaView(ctx context.Context, q rowQuery, uid int64) (map[string]any, error) {
+	quota, err := loadQuotaBalance(ctx, q, uid)
 	if err != nil {
 		return nil, err
 	}
-	var kind, status string
-	var exp time.Time
-	var auto sql.NullBool
-	err = q.QueryRow(ctx, `SELECT sku_kind, status, expires_at, auto_renew FROM subscriptions
-		WHERE user_id=$1 AND status='active' AND expires_at > now() AND merge_state NOT IN ('superseded','expired')
-		ORDER BY expires_at DESC LIMIT 1`, uid).Scan(&kind, &status, &exp, &auto)
-	var subscription any
-	if err == nil {
-		subscription = map[string]any{
-			"sku_kind": kind, "status": status, "expires_at": exp, "auto_renew": nullBool(auto),
-		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
+	kind, exp, auto, member, err := loadActiveMembership(ctx, q, uid)
+	if err != nil {
 		return nil, err
 	}
-	return map[string]any{
-		"unit":                    "diamond",
-		"display_label":           T(ctx, displayLabelTataCoin),
-		"balance":                 sub + pack,
-		"subscription_diamonds":   sub,
-		"pack_diamonds":           pack,
-		"subscription_period_end": nullTime(periodEnd),
-		"subscription":            subscription,
-	}, nil
+	out := map[string]any{
+		"is_member":     member,
+		"unit":          "quota",
+		"display_label": T(ctx, displayLabelQuota),
+		"can_buy_pack":  member,
+		"membership":    nil,
+		"subscription":  nil,
+	}
+	if member {
+		label := "月度会员"
+		if kind == "year" {
+			label = "年度会员"
+		}
+		sub := map[string]any{
+			"sku_kind": kind, "status": "active", "expires_at": exp, "auto_renew": nullBool(auto),
+			"type_label": label,
+		}
+		out["membership"] = sub
+		out["subscription"] = sub
+		out["quota_remaining"] = quota
+		out["balance"] = quota
+	}
+	return out, nil
 }
 
 func (a *App) listIAPSKUs(ctx context.Context, enabledOnly bool, kind string) ([]map[string]any, error) {
-	query := `SELECT id, code, kind, ledger_bucket, display_name, app_store_product_id, play_product_id,
-		price_amount_minor, price_currency, diamond_grant, reading_grant, period_unit, period_count, copy, enabled
+	query := `SELECT id, code, kind, display_name, app_store_product_id, play_product_id,
+		price_amount_minor, price_currency, quota_grant, period_unit, period_count, copy, note, deck_codes, covers_future, is_recommended, enabled
 		FROM iap_skus`
 	where := []string{}
 	args := []any{}
@@ -1081,9 +1486,13 @@ func (a *App) listIAPSKUs(ctx context.Context, enabledOnly bool, kind string) ([
 	query += ` ORDER BY CASE kind
 		WHEN 'month_subscription' THEN 1
 		WHEN 'year_subscription' THEN 2
-		WHEN 'reading_pack' THEN 3
+		WHEN 'quota_pack' THEN 3
 		WHEN 'yearly_unlock' THEN 4
-		ELSE 5 END, COALESCE(reading_grant, diamond_grant, 0), id`
+		WHEN 'deck_year' THEN 5
+		WHEN 'deck_bundle' THEN 6
+		WHEN 'deck_single' THEN 7
+		WHEN 'deck_addon' THEN 8
+		ELSE 9 END, COALESCE(quota_grant, 0), sort_order, id`
 	rows, err := a.Store.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -1095,28 +1504,45 @@ func (a *App) listIAPSKUs(ctx context.Context, enabledOnly bool, kind string) ([
 	list := []map[string]any{}
 	for rows.Next() {
 		var id int64
-		var code, kind, bucket, name, periodUnit, copyText string
+		var code, kind, name, periodUnit, copyText, note, deckCodes string
 		var appID, playID, currency sql.NullString
-		var price, grant, readingGrant, periodCount sql.NullInt64
-		var enabled bool
-		if err := rows.Scan(&id, &code, &kind, &bucket, &name, &appID, &playID, &price, &currency, &grant, &readingGrant, &periodUnit, &periodCount, &copyText, &enabled); err != nil {
+		var price, grant, periodCount sql.NullInt64
+		var coversFuture, recommended, enabled bool
+		if err := rows.Scan(&id, &code, &kind, &name, &appID, &playID, &price, &currency, &grant, &periodUnit, &periodCount, &copyText, &note, &deckCodes, &coversFuture, &recommended, &enabled); err != nil {
 			return nil, err
 		}
 		list = append(list, map[string]any{
-			"id": id, "code": code, "kind": kind, "ledger_bucket": bucket, "display_name": name,
+			"id": id, "code": code, "kind": kind, "display_name": name,
 			"app_store_product_id": nullString(appID), "play_product_id": nullString(playID),
 			"price_amount_minor": nullInt(price), "price_currency": nullString(currency),
-			"diamond_grant": nullInt(grant), "reading_grant": nullInt(readingGrant),
+			"quota_grant": nullInt(grant),
 			"period_unit": periodUnit, "period_count": nullInt(periodCount),
-			"copy": copyText, "enabled": enabled, "unit": "diamond", "display_label": T(ctx, displayLabelTataCoin),
+			"copy": copyText, "note": note, "deck_codes": deckCodeList(deckCodes), "covers_future": coversFuture,
+			"is_recommended": recommended,
+			"enabled":        enabled, "unit": "quota", "display_label": T(ctx, displayLabelQuota),
 			"benefits": skuBenefits(ctx, kind, tarotistCount, followupLimit, followupReady, copyText),
 		})
 	}
 	return list, rows.Err()
 }
 
+func deckCodeList(raw string) []string {
+	var codes []string
+	if json.Unmarshal([]byte(raw), &codes) != nil {
+		return []string{}
+	}
+	out := make([]string, 0, len(codes))
+	for _, code := range codes {
+		code = strings.TrimSpace(code)
+		if code != "" {
+			out = append(out, code)
+		}
+	}
+	return out
+}
+
 func skuBenefits(ctx context.Context, kind string, tarotistCount, followupLimit int, followupReady bool, skuCopy string) []map[string]any {
-	if kind == iapKindPack || kind == iapKindYearlyUnlock || kind == iapKindReadingPack {
+	if isDeckKind(kind) || kind == iapKindYearlyUnlock || kind == iapKindQuotaPack {
 		return []map[string]any{}
 	}
 	year := kind == "year_subscription"
@@ -1125,30 +1551,39 @@ func skuBenefits(ctx context.Context, kind string, tarotistCount, followupLimit 
 		followup["count"] = followupLimit
 		followup["copy_status"] = "ready"
 	}
-	perk := map[string]any{"key": "campaign_perk", "title": T(ctx, "专属活动权益"), "count": nil, "included": year, "body": nil, "copy_status": "pending"}
-	if year {
-		if body := strings.TrimSpace(skuCopy); body != "" {
-			perk["body"] = body
-			perk["copy_status"] = "ready"
-		}
-	}
-	return []map[string]any{
+	out := []map[string]any{
 		{"key": "daily_reading", "title": T(ctx, "每日塔罗解读"), "count": 1, "included": true},
 		followup,
 		{"key": "tarotists", "title": T(ctx, "塔罗师"), "count": tarotistCount, "included": true},
 		{"key": "yearly_report", "title": T(ctx, "年度运势解锁"), "count": nil, "included": year},
-		perk,
 	}
+	if year {
+		perk := map[string]any{"key": "campaign_perk", "title": T(ctx, "专属活动权益"), "count": nil, "included": true, "body": nil, "copy_status": "pending"}
+		if body := strings.TrimSpace(skuCopy); body != "" {
+			perk["body"] = body
+			perk["copy_status"] = "ready"
+		}
+		out = append(out, perk)
+	}
+	return out
 }
 
-func iapConfigView(ctx context.Context, q rowQuery) (map[string]any, error) {
+func iapConfigView(ctx context.Context, q rowQuery, a *App) (map[string]any, error) {
 	hook, required, err := loadIAPSettings(ctx, q)
 	if err != nil {
 		return nil, err
 	}
+	realVerify := a != nil && a.AppleStore != nil && a.AppleStore.RealVerifyEnabled()
+	preferSandbox := a != nil && a.AppleStore != nil && a.AppleStore.PreferSandbox()
+	alipayReady := a != nil && a.Alipay != nil && a.Alipay.Ready()
 	return map[string]any{
 		"restore_hook_enabled":        hook,
 		"restore_required_first_pack": required,
+		"real_verify_enabled":         realVerify,
+		"prefer_sandbox":              preferSandbox,
+		"alipay_enabled":              alipayReady,
+		"channels":                    []string{iapChannelApple, iapChannelAlipay, iapChannelPlay},
+		"note":                        "苹果支付指 App Store IAP，不是 Apple Pay。支付宝为 Android APP 一次性支付（无代扣）。",
 	}, nil
 }
 
@@ -1159,6 +1594,133 @@ func loadIAPSettings(ctx context.Context, q rowQuery) (bool, bool, error) {
 		return true, false, nil
 	}
 	return hook, required, err
+}
+
+type iapOrderListFilter struct {
+	where string
+	args  []any
+}
+
+func buildIAPOrderFilter(r *http.Request) (iapOrderListFilter, error) {
+	f := iapOrderListFilter{where: " WHERE 1=1", args: []any{}}
+	add := func(cond string, v any) {
+		f.args = append(f.args, v)
+		f.where += fmt.Sprintf(" AND %s $%d", cond, len(f.args))
+	}
+	if raw := strings.TrimSpace(r.URL.Query().Get("user_id")); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			return iapOrderListFilter{}, biz("用户 id 不正确")
+		}
+		add("o.user_id =", id)
+	}
+	verify := strings.TrimSpace(r.URL.Query().Get("verify_status"))
+	switch verify {
+	case "", "pending", iapVerifyVerified, iapVerifyFailed:
+		if verify != "" {
+			add("o.verify_status =", verify)
+		}
+	default:
+		return iapOrderListFilter{}, biz("验单状态不正确")
+	}
+	if platform := strings.TrimSpace(r.URL.Query().Get("platform")); platform != "" {
+		if platform != iapPlatformAppStore && platform != iapPlatformPlay {
+			return iapOrderListFilter{}, biz("平台不正确")
+		}
+		add("o.platform =", platform)
+	}
+	if sku := strings.TrimSpace(r.URL.Query().Get("sku_code")); sku != "" {
+		add("o.sku_code =", sku)
+	}
+	if channel := strings.TrimSpace(r.URL.Query().Get("channel")); channel != "" {
+		switch channel {
+		case iapChannelApple, iapChannelAlipay, iapChannelPlay:
+			add("o.channel =", channel)
+		default:
+			return iapOrderListFilter{}, biz("支付渠道不正确")
+		}
+	}
+	from, to, err := parseTimeRange(r, "from", "to")
+	if err != nil {
+		return iapOrderListFilter{}, err
+	}
+	if from != nil {
+		add("o.created_at >=", *from)
+	}
+	if to != nil {
+		add("o.created_at <=", *to)
+	}
+	return f, nil
+}
+
+func scanAdminIAPOrderRow(rows *sql.Rows) (map[string]any, error) {
+	var id, uid int64
+	var orderUUID, channel, status, skuCode, skuKind, platform, productID, txn, original string
+	var verifyStatus, creditStatus, source, message, env, authority string
+	var credited sql.NullInt64
+	var periodStart, periodEnd, verifiedAt sql.NullTime
+	var created time.Time
+	var subStatus, subKind sql.NullString
+	var subExpires sql.NullTime
+	var orderPrice, skuPrice sql.NullInt64
+	var orderCur, skuCur sql.NullString
+	if err := rows.Scan(&id, &uid, &orderUUID, &channel, &status, &skuCode, &skuKind, &platform, &productID, &txn, &original,
+		&verifyStatus, &creditStatus, &credited, &periodStart, &periodEnd, &source, &message, &created, &verifiedAt,
+		&env, &authority,
+		&subStatus, &subExpires, &subKind,
+		&orderPrice, &orderCur, &skuPrice, &skuCur); err != nil {
+		return nil, err
+	}
+	item := map[string]any{
+		"id": id, "user_id": uid, "order_uuid": orderUUID, "channel": channel, "status": status,
+		"sku_code": skuCode, "sku_kind": skuKind,
+		"platform": platform, "product_id": productID, "store_transaction_id": txn, "original_transaction_id": original,
+		"verify_status": verifyStatus, "credit_status": creditStatus, "credited_quota": nullInt(credited),
+		"period_start": nullTime(periodStart), "period_end": nullTime(periodEnd),
+		"source": source, "verify_message": message, "created_at": created, "verified_at": nullTime(verifiedAt),
+		"environment": env, "verify_authority": authority,
+		"subscription_status": nullString(subStatus), "subscription_expires_at": nullTime(subExpires),
+		"subscription_sku_kind": nullString(subKind),
+		"unit":                  "quota",
+	}
+	attachIAPOrderPrice(item, orderPrice, orderCur, skuPrice, skuCur)
+	return item, nil
+}
+
+func scanIAPOrderPriceRow(rows *sql.Rows) (map[string]any, error) {
+	var id int64
+	var skuCode, verifyStatus, creditStatus, platform string
+	var created time.Time
+	var orderPrice, skuPrice sql.NullInt64
+	var orderCur, skuCur sql.NullString
+	if err := rows.Scan(&id, &skuCode, &verifyStatus, &creditStatus, &platform, &created,
+		&orderPrice, &orderCur, &skuPrice, &skuCur); err != nil {
+		return nil, err
+	}
+	item := map[string]any{
+		"id": id, "sku_code": skuCode, "verify_status": verifyStatus, "credit_status": creditStatus,
+		"platform": platform, "created_at": created,
+	}
+	attachIAPOrderPrice(item, orderPrice, orderCur, skuPrice, skuCur)
+	return item, nil
+}
+
+func attachIAPOrderPrice(item map[string]any, orderPrice sql.NullInt64, orderCur sql.NullString, skuPrice sql.NullInt64, skuCur sql.NullString) {
+	if orderPrice.Valid {
+		item["price_amount_minor"] = orderPrice.Int64
+		item["price_currency"] = nullString(orderCur)
+		item["price_estimated"] = false
+		return
+	}
+	if skuPrice.Valid {
+		item["price_amount_minor"] = skuPrice.Int64
+		item["price_currency"] = nullString(skuCur)
+		item["price_estimated"] = true
+		return
+	}
+	item["price_amount_minor"] = nil
+	item["price_currency"] = nil
+	item["price_estimated"] = false
 }
 
 func iapOrderFilter(r *http.Request) (int64, string, error) {
