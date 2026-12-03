@@ -51,9 +51,9 @@ info:
     1. **登录。** `POST /api/app/v1/auth/login`（或微信、苹果登录）取 `data.accessToken`。之后 Header 写 `Authorization: Bearer <accessToken>`（Bearer 后有一个空格）。缺失或无效为 HTTP 401，`message` 为「未登录或令牌无效」，`error_code=unauthorized`。
     2. **开关。** `GET /api/app/v1/iap/config` 不需要登录。只看 `data.alipay_enabled`。为 false 时不要展示支付宝，prepay 与 query 都会返回「支付宝未配置」。`channels` 里出现 `alipay` 只说明服务端认识这个渠道。
     3. **商品。** `GET /api/app/v1/iap/skus` 不需要登录。下单用返回的 `code`（种子月卡 `sub_month`，1990 分，`quota_grant=100`；年卡 `sub_year`，8800 分，`quota_grant=1500`）。价格以本接口为准。`price_currency` 必须是 CNY。`quota_grant` 为 null 时，付款后 `credit_status=amount_unconfigured`，不加额度。非会员列表没有 `quota_pack`。
-    4. **预下单。** `POST /api/app/v1/iap/alipay/prepay`，JSON 里传 `sku_code`，或 `product_id`，或已有 pending 单的 `order_uuid`。成功时 `data.status=pending`。把 `data.order_str` 原样交给支付宝 Android SDK 的 App 支付（`PayTask.payV2`）。不要解码、重排、改金额或自己签名。`total_amount` 是元，两位小数字符串，只用于展示；实付以 `order_str` 内已签名的金额为准。
-    5. **查单。** SDK 返回后马上 `POST /api/app/v1/iap/alipay/query`（`order_uuid` 或 `out_trade_no`）。客户端 SDK 的结果码不发放权益。
-       - 未支付：`fulfilled=false`，有 `trade_status`（如 `WAIT_BUYER_PAY`），没有 `order`。
+    4. **预下单。** `POST /api/app/v1/iap/alipay/prepay`，JSON 里传 `sku_code`，或 `product_id`，或已有 pending 单的 `order_uuid`。单牌再传 `deck_code`，年运可传 `report_year`。成功时 `data.status=pending`，同时 `data.order_str` 已经能拉起。`status=pending` 不是「支付确认中」。拿到非空 `order_str` 后马上交给 `PayTask.payV2`，不要先查单。不要解码、重排、改金额或自己签名。`total_amount` 是元，两位小数字符串，只用于展示；实付以 `order_str` 内已签名的金额为准。
+    5. **查单。** 用户从支付宝回来之后再 `POST /api/app/v1/iap/alipay/query`（`order_uuid` 或 `out_trade_no`）。客户端 SDK 的结果码不发放权益。拉起之前查到 `trade_status=TRADE_NOT_EXIST` 是正常的：`code=0`、`fulfilled=false`、没有 `order`，表示支付宝里还没有这笔交易。不要显示成支付确认中，也不要因此不调用 `PayTask.payV2`。
+       - 未支付：`fulfilled=false`，有 `trade_status`（如 `WAIT_BUYER_PAY`、`TRADE_NOT_EXIST`），没有 `order`。
        - 本次入账：`fulfilled=true`，`idempotent=false`，`trade_status` 为 `TRADE_SUCCESS` 或 `TRADE_FINISHED`。只有 `order.credit_status=credited` 表示权益已发放。
        - 已经发过再查：`fulfilled=true`，`trade_status=TRADE_SUCCESS`，`idempotent=true`，不会再次入账。
     6. **通知。** `POST /api/app/v1/payment/alipay/notify` 是支付宝服务器的 `application/x-www-form-urlencoded` 回调。App 不要调用。正文是纯文本 `success` 或 `fail`，没有 JSON 包络。
@@ -2688,6 +2688,91 @@ components:
           type: array
           items:
             type: integer
+    DeckShop:
+      type: object
+      description: GET /deck-shop 的 data。价格单位是分。未登录时 bundle_owned 为 false，decks.unlocked 只反映公开状态。
+      properties:
+        ledger:
+          type: string
+          enum: [deck_price]
+        currency:
+          type: string
+          enum: [CNY]
+        bundle_owned:
+          type: boolean
+          description: 这个账号是否买过四套打包。未登录为 false。
+        products:
+          type: array
+          items:
+            type: object
+            properties:
+              code:
+                type: string
+              kind:
+                type: string
+                enum: [deck_year, deck_bundle, deck_single, deck_addon]
+              name:
+                type: string
+              price_amount_minor:
+                type: integer
+              currency:
+                type: string
+              deck_codes:
+                type: array
+                items:
+                  type: string
+              covers_future:
+                type: boolean
+              deduct_owned:
+                type: boolean
+              note:
+                type: string
+              enabled:
+                type: boolean
+              app_store_product_id:
+                type: string
+                nullable: true
+              purchase_ready:
+                type: boolean
+                description: false 时不要拉起 App Store。deck_year 和 deck_addon 恒为 false。
+              included_with_sku:
+                type: string
+                description: 只有 deck_year 返回，值为 sub_year。
+              owned:
+                type: boolean
+                description: 只有四套打包返回，与 bundle_owned 相同。
+              ledger:
+                type: string
+                enum: [deck_price]
+        decks:
+          type: array
+          description: 需要解锁的牌组。默认莱德韦特不在这里。
+          items:
+            type: object
+            properties:
+              code:
+                type: string
+              name:
+                type: string
+              tags:
+                type: array
+                items:
+                  type: string
+              unlock_required:
+                type: boolean
+              unlocked:
+                type: boolean
+        default_deck:
+          type: object
+          nullable: true
+          properties:
+            code:
+              type: string
+            name:
+              type: string
+            priced:
+              type: boolean
+              enum: [false]
     DeckPreference:
       type: object
       properties:
@@ -3371,7 +3456,7 @@ components:
     IAPVerifyBody:
       type: object
       additionalProperties: false
-      required: [platform, product_id, transaction_id, receipt]
+      required: [platform, product_id, transaction_id]
       properties:
         platform:
           type: string
@@ -3889,7 +3974,7 @@ components:
           type: string
         trade_status:
           type: string
-          description: 支付宝原状态。不是 TRADE_SUCCESS，也不是 TRADE_FINISHED。例如 WAIT_BUYER_PAY、TRADE_CLOSED。
+          description: 支付宝原状态。不是 TRADE_SUCCESS，也不是 TRADE_FINISHED。例如 TRADE_NOT_EXIST（还没在支付宝创建）、WAIT_BUYER_PAY、TRADE_CLOSED。TRADE_NOT_EXIST 仍是 code=0、fulfilled=false，不是支付确认中。
         fulfilled:
           type: boolean
           enum: [false]
@@ -6736,16 +6821,113 @@ paths:
             schema:
               $ref: "#/components/schemas/IAPVerifyBody"
             examples:
-              成功:
-                summary: 本地验单
+              真验单:
+                summary: 带建单 order_uuid。真验单可以不传 receipt
                 value:
                   platform: app_store
-                  product_id: unmapped
+                  product_id: tarot.himoou.member.month
+                  transaction_id: txn-demo
+                  order_uuid: 018f6b2c-4e1a-4b8c-9d0e-1f2a3b4c5d6e
+                  environment: Sandbox
+              本地映射:
+                summary: 未开真验单时 receipt 必填且不超过 8192
+                value:
+                  platform: app_store
+                  product_id: tarot.himoou.member.month
                   transaction_id: txn-demo
                   receipt: demo-receipt
       responses:
         "200":
           description: code=0 时 data 为订单快照。业务拒绝仍是 code=1、data=null，例如「票据为空」「平台不正确」。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/SuccessMeta"
+                      - type: object
+                        properties:
+                          data:
+                            $ref: "#/components/schemas/IAPOrderSnapshot"
+                  - $ref: "#/components/schemas/ErrorEnvelope"
+              examples:
+                已入账:
+                  summary: grant_result=granted。月卡、年卡、额度包还会带 entitlements
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      order_uuid: 018f6b2c-4e1a-4b8c-9d0e-1f2a3b4c5d6e
+                      grant_result: granted
+                      credit_status: credited
+                      verify_status: verified
+                      sku_code: sub_month
+                      sku_kind: month_subscription
+                      product_id: tarot.himoou.member.month
+                      environment: Sandbox
+                      credited_quota: 100
+                      entitlements:
+                        is_member: true
+                        can_buy_pack: true
+                        membership:
+                          sku_kind: month
+                          status: active
+                          type_label: 月度会员
+                下一期未开始:
+                  summary: credit_status=deferred 仍是 granted，不是 pending_confirm
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      grant_result: granted
+                      credit_status: deferred
+                      verify_status: verified
+                      verify_message: 下一期尚未开始
+                      sku_kind: year_subscription
+                待确认:
+                  summary: 仍是 code=0。用同一 transaction_id 再验，不要新开一单
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      grant_result: pending_confirm
+                      verify_status: pending
+                      credit_status: none
+                      transaction_id: txn-demo
+                      order_uuid: 018f6b2c-4e1a-4b8c-9d0e-1f2a3b4c5d6e
+                      environment: Sandbox
+                      message: 苹果交易不存在
+                已经处理过:
+                  summary: 不重复发放
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      grant_result: already_processed
+                      idempotent: true
+                      verify_status: verified
+                      credit_status: credited
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/app/v1/iap/apple/purchase:
+    post:
+      tags: [购买]
+      operationId: appIAPApplePurchase
+      summary: 验单并入账（与 verify 相同）
+      parameters:
+        - $ref: "#/components/parameters/Authorization"
+      description: |
+        与 POST /iap/verify 是同一个处理函数。请求体、grant_result、entitlements 和错误都看 verify。
+        苹果支付结束后把 order_uuid（同时写入 StoreKit appAccountToken）和 transaction_id 传到这里。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IAPVerifyBody"
+      responses:
+        "200":
+          description: 与 POST /iap/verify 相同。code=0 时 data 为订单快照。
           content:
             application/json:
               schema:
@@ -6779,12 +6961,15 @@ paths:
               $ref: "#/components/schemas/IAPRestoreBody"
             examples:
               成功:
-                summary: 恢复购买
+                summary: 每笔带原来的 order_uuid
                 value:
                   platform: app_store
                   purchases:
-                    - product_id: unmapped
+                    - platform: app_store
+                      product_id: tarot.himoou.member.month
                       transaction_id: txn-demo
+                      order_uuid: 018f6b2c-4e1a-4b8c-9d0e-1f2a3b4c5d6e
+                      environment: Sandbox
                       receipt: demo-receipt
       responses:
         "200":
@@ -6808,6 +6993,27 @@ paths:
                                     items:
                                       $ref: "#/components/schemas/IAPOrderSnapshot"
                   - $ref: "#/components/schemas/ErrorEnvelope"
+              examples:
+                逐笔结果:
+                  summary: 整次仍是 code=0。看每笔 restore_outcome
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      restore_hook_enabled: true
+                      restore_required_first_pack: false
+                      results:
+                        - transaction_id: txn-ok
+                          grant_result: granted
+                          restore_outcome: success
+                        - transaction_id: txn-missing
+                          grant_result: pending_confirm
+                          restore_outcome: no_record
+                          message: 苹果交易不存在
+                        - transaction_id: txn-other
+                          grant_result: failed
+                          restore_outcome: cross_account
+                          message: 交易号已使用
         "401":
           $ref: "#/components/responses/Unauthorized"
   /api/app/v1/iap/entitlements:
@@ -6863,6 +7069,34 @@ paths:
                         expires_at: '2027-01-03T05:00:00Z'
                         auto_renew: null
                         type_label: 月度会员
+                月卡升年卡:
+                  summary: 当前仍是月卡。pending_sku_kind=year 表示年卡周期还没开始
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      is_member: true
+                      can_buy_pack: true
+                      unit: quota
+                      display_label: 额度
+                      quota_remaining: 100
+                      balance: 100
+                      membership:
+                        sku_kind: month
+                        status: active
+                        expires_at: '2027-01-03T05:00:00Z'
+                        auto_renew: true
+                        type_label: 月度会员
+                        pending_sku_kind: year
+                        pending_expires_at: '2028-01-03T05:00:00Z'
+                      subscription:
+                        sku_kind: month
+                        status: active
+                        expires_at: '2027-01-03T05:00:00Z'
+                        auto_renew: true
+                        type_label: 月度会员
+                        pending_sku_kind: year
+                        pending_expires_at: '2028-01-03T05:00:00Z'
                 非会员:
                   summary: 无有效订阅
                   value:
@@ -7038,6 +7272,16 @@ paths:
                 value:
                   sku_code: sub_month
                   channel: alipay
+              苹果月卡:
+                summary: 省略 channel 时也是 apple_iap。order_uuid 交给 StoreKit 的 appAccountToken
+                value:
+                  sku_code: sub_month
+              苹果单牌:
+                summary: 共用商品号时必须带 deck_code
+                value:
+                  sku_code: deck_single_star
+                  deck_code: star-realm
+                  channel: apple_iap
               只传商品号:
                 summary: 按 app_store_product_id 查 SKU
                 value:
@@ -7075,6 +7319,12 @@ paths:
                       status: pending
                       sku_code: sub_month
                       sku_kind: month_subscription
+                      amount_minor: 1990
+                      currency: CNY
+                      deck_code: ''
+                      deck_codes: []
+                      report_year: null
+                      purchase_ready: true
                 商品未映射:
                   summary: code 与 product_id 都对不上已启用商品
                   value:
@@ -7114,6 +7364,8 @@ paths:
 
         新建订单要求商品 enabled，price_amount_minor 已配置，price_currency 为空或 CNY。否则「商品未启用」「商品未配置价格，无法支付宝下单」或「支付宝仅支持 CNY」。
         金额以商品现价写入，单位分。客户端不能传金额。
+        单牌传 deck_code（四套共用商品号时必填，否则「请指定牌组」）。年运可传 report_year（2000–2100），省略则用下单时的北京时间年份。
+        成功后先把 order_str 交给 PayTask.payV2。不要先查单。status=pending 只表示还没付，不是支付确认中。
         GET /iap/config 的 alipay_enabled=false 时，本接口返回「支付宝未配置」。
 
         成功 HTTP 200，code=0，message 为空字符串。data.status 恒为 pending，data.channel 恒为 alipay。
@@ -7138,6 +7390,16 @@ paths:
                 summary: Android 推荐。种子月卡
                 value:
                   sku_code: sub_month
+              单牌:
+                summary: 四套共用商品号时必须带 deck_code
+                value:
+                  sku_code: deck_single_star
+                  deck_code: star-realm
+              年运:
+                summary: report_year 省略则用下单时的北京时间年份
+                value:
+                  sku_code: unlock_yearly
+                  report_year: 2026
               按商品号:
                 summary: 对应 iap_skus.app_store_product_id
                 value:
@@ -7295,6 +7557,16 @@ paths:
                       out_trade_no: T018f6b2c4e1a4b8c9d0e1f2a3b4c5d6e
                       trade_status: WAIT_BUYER_PAY
                       fulfilled: false
+                交易尚未创建:
+                  summary: 预下单后、用户还没在支付宝确认。code=0，不是支付确认中
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      order_uuid: 018f6b2c-4e1a-4b8c-9d0e-1f2a3b4c5d6e
+                      out_trade_no: T018f6b2c4e1a4b8c9d0e1f2a3b4c5d6e
+                      trade_status: TRADE_NOT_EXIST
+                      fulfilled: false
                 交易关闭:
                   summary: 同样算未入账
                   value:
@@ -7330,6 +7602,7 @@ paths:
                         original_transaction_id: '2026120322001400000000000001'
                         verify_status: verified
                         credit_status: credited
+                        grant_result: granted
                         credited_quota: 100
                         quota_remaining: 100
                         balance: 100
@@ -7340,6 +7613,18 @@ paths:
                         environment: ''
                         verify_authority: alipay_notify
                         paid_at: '2026-12-03T05:00:00Z'
+                        deck_code: ''
+                        deck_codes: []
+                        report_year: null
+                        entitlements:
+                          is_member: true
+                          can_buy_pack: true
+                          quota_remaining: 100
+                          balance: 100
+                          membership:
+                            sku_kind: month
+                            status: active
+                            type_label: 月度会员
                         subscription:
                           status: active
                           sku_kind: month
@@ -8439,7 +8724,63 @@ paths:
         未解锁的牌组不会出现在 GET /deck-preference 的 available 里。默认莱德韦特 priced=false，不在售卖列表里。
       responses:
         "200":
-          description: data 含 ledger、currency、products、decks、default_deck、bundle_owned。
+          description: data 为 DeckShop。登录后 bundle_owned 和 decks.unlocked 对应当前账号。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMeta"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/DeckShop"
+              examples:
+                未购买:
+                  summary: deck_year 不能单独买。四套单牌共用一个商品号
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      ledger: deck_price
+                      currency: CNY
+                      bundle_owned: false
+                      products:
+                        - code: deck_year
+                          kind: deck_year
+                          name: 年度畅享
+                          price_amount_minor: 8800
+                          currency: CNY
+                          purchase_ready: false
+                          included_with_sku: sub_year
+                          app_store_product_id: null
+                          deck_codes: [star-realm, moon-journey, forest-song, secret-flower]
+                        - code: deck_bundle_4
+                          kind: deck_bundle
+                          name: 四套打包
+                          price_amount_minor: 1200
+                          currency: CNY
+                          purchase_ready: true
+                          app_store_product_id: tarot.himoou.tarot.12
+                          owned: false
+                          deck_codes: [star-realm, moon-journey, forest-song, secret-flower]
+                        - code: deck_single_star
+                          kind: deck_single
+                          name: 星辰之境
+                          price_amount_minor: 680
+                          currency: CNY
+                          purchase_ready: true
+                          app_store_product_id: tarot.himoou.tarot.6.6
+                          deck_codes: [star-realm]
+                      decks:
+                        - code: star-realm
+                          name: 星辰之境
+                          unlock_required: true
+                          unlocked: false
+                          tags: []
+                      default_deck:
+                        code: rider-waite
+                        name: 莱德韦特
+                        priced: false
   /api/app/v1/deck-preference:
     get:
       tags: [占卜解读]
@@ -8467,6 +8808,36 @@ paths:
                           data:
                             $ref: "#/components/schemas/DeckPreference"
                   - $ref: "#/components/schemas/ErrorEnvelope"
+              examples:
+                年卡畅享:
+                  summary: 长期解锁优先于年卡。bundle_owned 用来藏起打包购买
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      code: rider-waite
+                      bundle_owned: true
+                      year_pass:
+                        active: true
+                        expires_at: '2027-12-03T00:00:00Z'
+                        pending: true
+                        pending_sku_kind: year
+                        pending_expires_at: '2028-01-03T00:00:00Z'
+                      available:
+                        - code: rider-waite
+                          name: 莱德韦特
+                          available: true
+                          access: included
+                        - code: star-realm
+                          name: 星辰之境
+                          available: true
+                          access: single
+                        - code: moon-journey
+                          name: 月影之旅
+                          available: true
+                          access: year_card
+                          access_ends_at: '2027-12-03T00:00:00Z'
+                      custom_deck: null
         "401":
           $ref: "#/components/responses/Unauthorized"
     put:
