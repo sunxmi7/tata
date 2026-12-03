@@ -699,7 +699,8 @@ paths:
         公开，不需要登录。普通占卜牌阵走 GET /spreads，不在这里。
         不传 theme_key：返回 11 个主题摘要（themes，不含 spreads）。
         传 theme_key：返回该主题详情（含 spreads[].quick_questions / positions）。未知键返回「探索主题不存在」。
-        Yes or No / 二选一等入口的快捷预设问题取自对应主题的 quick_questions，不走 GET /preset-questions。
+        Yes or No / 二选一等入口的快捷问题取自对应主题 spreads[].quick_questions，不走 GET /preset-questions。
+        点选快捷问题后应立刻 POST /readings（type/source=explore + theme_key + question），直接建单，不要只填入输入框。
       parameters:
         - name: theme_key
           in: query
@@ -712,7 +713,7 @@ paths:
         '200':
           description: |
             列表时 data 为 ExploreTopics（仅 `themes[]`，每项含 theme_key/title/subtitle；无 groups）。
-            带 theme_key 时 data 为 ExploreTheme（theme_key/title/subtitle/spreads）。
+            带 theme_key 时 data 为 ExploreTheme（theme_key/title/subtitle/spreads；含 quick_questions）。
           content:
             application/json:
               schema:
@@ -4318,7 +4319,12 @@ components:
             additionalProperties: true
         quick_questions:
           type: array
-          description: 该入口快捷预设问题。点击后填入输入框，不直接提交。
+          description: |
+            该探索入口的快捷问题文案（字符串数组）。来自 GET /explore/topics?theme_key= 的 spreads[]。
+            App 点选后应**点击直接建单**：立刻 POST /readings，
+            `{question:<文案>, type:explore, source:explore, theme_key:<当前主题>}`
+            （可选 draw_mode）→ skip_detect=true、continue=spread。不要只填入输入框。
+            手输探索问题才可先走 /question-suggestions（可带 theme_key）。
           items:
             type: string
             example: 他近期会主动联系我吗？

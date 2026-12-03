@@ -146,12 +146,13 @@
 
 ## 3. 探索
 
-这期没有 `GET /explore/topics`。开局直接 `POST /readings`，未登录带 `device_id`，已登录带令牌。
+公开目录：`GET /api/app/v1/explore/topics`（不需要登录）。列表为 `data.themes`（无 `groups`）；带 `theme_key` 返回详情与 `spreads[].quick_questions`。
 
-- [ ] `GET /api/app/v1/explore/topics`：应 404
-- [ ] 探索主题下的牌阵仍可从 `GET /spreads` 或运营配置里认
+- [ ] `GET /api/app/v1/explore/topics`：code=0，`themes` 约 11 项（theme_key/title/subtitle）
+- [ ] `GET /api/app/v1/explore/topics?theme_key=yes_or_no`：含 spreads 与 quick_questions
+- [ ] 普通 `GET /spreads` 仍是更多牌阵 `groups`，不是探索主题目录
 
-点进主题后开局走抽牌，不要另找探索专用创建接口。
+点选快捷问题或进入主题后开局：`POST /readings`（不要另找探索专用创建接口）。未登录带 `device_id`，已登录带令牌。
 
 `POST /api/app/v1/readings`
 
@@ -159,11 +160,12 @@
 {
   "question": "这件事该不该做",
   "type": "explore",
-  "source": "explore"
+  "source": "explore",
+  "theme_key": "yes_or_no"
 }
 ```
 
-- [ ] code=0，记下 READING_ID
+- [ ] code=0，记下 READING_ID；`skip_detect=true`、`continue=spread`
 - [ ] 探索这次不在创建时扣费（quota_outcome 为 deferred 一类）
 
 后面选阵 / 抽牌 / 解读与第 4 节相同。

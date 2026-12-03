@@ -212,6 +212,26 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
 
 这是题库，不是对话消息。**点击直接建单**：把点中的 `body` 作为 `question`，立刻 `POST /readings` 且 `source=preset`（`skip_detect=true`、`continue=spread`），不要只填入输入框，也不要先走 `/question-suggestions`。完整步骤见上文流程 A。
 
+### 探索目录与快捷问题
+
+`GET /api/app/v1/explore/topics`
+
+- 不传 `theme_key`：`data.themes[]`（每项 `theme_key` / `title` / `subtitle`）。**没有** `groups`。
+- 传 `theme_key`：该主题详情，含 `spreads[].quick_questions`（字符串数组）与 `positions`。
+
+**点选 `quick_questions` 某一句 = 点击直接建单**（与普通预设同思路，source 不同）：
+
+```json
+{
+  "question": "他近期会主动联系我吗？",
+  "type": "explore",
+  "source": "explore",
+  "theme_key": "yes_or_no"
+}
+```
+
+→ `skip_detect=true`、`continue=spread`。不要只填入输入框。探索手输才可先走 `/question-suggestions`（可带 `theme_key`）。普通「更多牌阵」走 `GET /spreads`（`data.groups` 基础/多维），与探索目录无关。
+
 ### 问题推荐
 
 `POST /api/app/v1/question-suggestions`
@@ -289,7 +309,7 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
 { "question": "最近的我，最需要关注什么？", "type": "normal", "source": "preset", "draw_mode": "normal" }
 ```
 
-探索此刻抉择 / 主题占卜：
+探索此刻抉择 / 主题占卜（可无 question；点选快捷题时带上 question，见上文「探索目录与快捷问题」）：
 
 ```json
 { "type": "explore", "source": "explore", "theme_key": "yes_or_no" }

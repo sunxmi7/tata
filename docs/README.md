@@ -61,7 +61,7 @@ App 路由现为 **76** 条（含公开 `GET /uploads/{name}`）、完整契约 
 - **78 张牌**：`GET /cards?deck=` 对应「查看全部 78 张」。
 - **自定义塔罗牌**：`GET/POST /custom-decks`、`GET/PUT /custom-decks/{id}`、`POST .../use`。图片 `POST /uploads?folder=custom`。
 - **年运分享**：`GET /yearly-reports/{id}/share` 给分享图品牌/标题/昵称/报告正文，不编造关键词。
-- **探索牌阵文字总结**：`GET /spreads` 增加 theme_key / theme_title / theme_subtitle / short_sentence，运营填，不编造。
+- **探索目录**：`GET /explore/topics` 返回 `data.themes`（详情含 `spreads[].quick_questions`）；点选快捷题直接 `POST /readings`（explore）建单。普通「更多牌阵」才是 `GET /spreads` 的 `data.groups`（基础/多维；`theme_key=''`）。
 
 定稿 HTTP 字段已齐。还剩运营填文案/图与 Connect 商品号。登录多步 UI（Q-N1）后置；删号 UI（Q-B7）占位。邮箱密码登录未做（产品为验证码登录）。
 
@@ -72,7 +72,7 @@ PRD 1.0.4 对照（2026-11-21）：权益差最大，年运 12+4 已对齐。接
 2026-11-17 额度体系调整（对齐《塔塔 App 新人体验、每日免费次数及额度体系调整》一至五）：
 - 取消塔塔币与注册奖励。免费 / 会员每次提问按当前身份分流。
 - 免费：全局每日 1 次（普通 ≤3 张 + 今日/明日）；探索 / 年运 / AI / 超过三张需会员。邀请独立次数，最多 5×3，不过日清。
-- 会员：不享受每日免费，统一扣 `quota_balance`。补充包仅会员可买并入额度；会员过期后额度冻结不扣。
+- 会员：不享受每日免费，统一扣 `quota_balance`。补充包仅会员可买并入额度；会员过期后可用额度**清零丢弃（不冻结）**，转非会员契约（见 `GET /quota` 文档）。
 - 新人：设备引导体验与 AI 试用（仅提问，禁止追问）独立，不扣每日/额度。
 - 待确认数字：每次扣额度、剩余百分比分母等未配齐的仍不编造。`quota_cost` 为 null 时会员扣费停住；SKU `quota_grant` 为 null 时验单 `amount_unconfigured`。
 
