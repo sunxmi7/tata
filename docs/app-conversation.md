@@ -210,7 +210,7 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
 
 `GET /api/app/v1/preset-questions`
 
-这是题库，不是对话消息。用户点中的 `body` 作为创建占卜的 `question`。
+这是题库，不是对话消息。**点击直接建单**：把点中的 `body` 作为 `question`，立刻 `POST /readings` 且 `source=preset`（`skip_detect=true`、`continue=spread`），不要只填入输入框，也不要先走 `/question-suggestions`。完整步骤见上文流程 A。
 
 ### 问题推荐
 

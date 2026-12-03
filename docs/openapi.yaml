@@ -2813,7 +2813,9 @@ components:
           type: string
         body:
           type: string
-          description: 问题正文。点击后填入输入框，不直接提交。
+          description: |
+            问题正文。点击后直接建单：作为 POST /readings 的 question，并带 source=preset
+            （skip_detect=true、continue=spread）。不要只填入输入框。
         scene:
           type: string
           description: 场景类型。relationship=感情关系，career=事业与工作，study=学业与考试，growth=自我成长，social=人际关系，life=生活与选择。
@@ -5714,7 +5716,11 @@ paths:
             enum: [relationship, career, study, growth, social, life]
           description: 按场景筛选。只传 scene 码，不传中文。非法值返回「场景不正确」。
       description: |
-        来源《塔塔_预设问题库_V1》。点击后填入输入框，不直接提交。公开，不需要登录。按场景查询只传 ?scene= 码。
+        来源《塔塔_预设问题库_V1》。公开，不需要登录。按场景查询只传 ?scene= 码。
+        App 点选某条后应**点击直接建单**：立刻 `POST /readings`，
+        `{question:<body>, type:normal, source:preset}`（可选 draw_mode）→
+        `skip_detect=true`、`continue=spread`，不要只填入输入框、也不要再走 `/question-suggestions`。
+        手输问题才走检测流程。详见 `docs/app-conversation.md` 流程 A。
 
         **featured（首屏默认 15 条，单独数组，混合排列，UI 可不展示分类标签）：**
         1. featured_01 growth 最近的我，最需要关注什么？
