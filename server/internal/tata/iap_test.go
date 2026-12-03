@@ -837,16 +837,22 @@ func TestAdminIAPSKUCreateByKindAndPrice(t *testing.T) {
 		t.Fatalf("app reading pack filter: %#v", timesList)
 	}
 	yearView := listOne(t, ts, token, "/api/app/v1/yearly-reports/2026")
-	if yearView["unlock_price_minor"].(float64) != 2880 || yearView["unlock_price_currency"] != "CNY" || yearView["standalone_purchase"] != false || yearView["unlocked"] != true {
-		t.Fatalf("yearly price from sku: %#v", yearView)
+	if yearView["unlock_price_minor"].(float64) != 2880 || yearView["unlock_price_currency"] != "CNY" || yearView["standalone_purchase"] != true || yearView["unlocked"] != false {
+		t.Fatalf("month member yearly price: %#v", yearView)
 	}
 	memberSKUs := list(t, ts, token, "/api/app/v1/iap/skus?kind=yearly_unlock")
-	if len(memberSKUs) != 0 {
-		t.Fatalf("member saw yearly unlock: %#v", memberSKUs)
+	foundMemberUnlock := false
+	for _, row := range memberSKUs {
+		if row["code"] == "yearunlock_"+suffix || row["kind"] == "yearly_unlock" {
+			foundMemberUnlock = true
+		}
 	}
-	opened := create(t, ts, token, "/api/app/v1/yearly-reports/2026/unlock", map[string]any{})
-	if opened["unlocked"] != true {
-		t.Fatalf("member unlock: %#v", opened)
+	if !foundMemberUnlock {
+		t.Fatalf("month member missing yearly unlock: %#v", memberSKUs)
+	}
+	msg, _ = call(t, ts, token, http.MethodPost, "/api/app/v1/yearly-reports/2026/unlock", map[string]any{})
+	if !strings.Contains(msg, "内购") {
+		t.Fatalf("month member free unlock: %s", msg)
 	}
 	id := asID(month["id"])
 	must(t, ts, admin.access, http.MethodPut, fmt.Sprintf("/api/admin/v1/iap/skus/%d", id), map[string]any{

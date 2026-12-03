@@ -235,8 +235,13 @@ func (a *App) appIAPSKUs(w http.ResponseWriter, r *http.Request) error {
 	}
 	uid, _ := a.appActor(r)
 	member := false
+	yearSub := false
 	if uid > 0 {
 		member, err = hasActiveMembership(r.Context(), a.Store, uid)
+		if err != nil {
+			return err
+		}
+		yearSub, err = a.hasYearSubscription(r.Context(), uid)
 		if err != nil {
 			return err
 		}
@@ -250,7 +255,8 @@ func (a *App) appIAPSKUs(w http.ResponseWriter, r *http.Request) error {
 		if k == iapKindQuotaPack && !member {
 			continue
 		}
-		if k == iapKindYearlyUnlock && member {
+		// 年卡免费解锁年运，目录里不卖 yearly_unlock。月卡和非会员都能看到并购买。
+		if k == iapKindYearlyUnlock && yearSub {
 			continue
 		}
 		item["unit"] = "quota"

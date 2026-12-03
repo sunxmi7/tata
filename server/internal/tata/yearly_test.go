@@ -220,13 +220,23 @@ func TestYearlyStandalonePurchaseCompletes(t *testing.T) {
 	seedGift(t, store, memberID, 1)
 	resetDiamondCost(t, store)
 	setDiamondCost(t, store, 3)
-	hidden := list(t, ts, memberToken, "/api/app/v1/iap/skus?kind=yearly_unlock")
-	if len(hidden) != 0 {
-		t.Fatalf("member yearly sku: %#v", hidden)
+	visible := list(t, ts, memberToken, "/api/app/v1/iap/skus?kind=yearly_unlock")
+	if len(visible) == 0 {
+		t.Fatal("month member should see yearly_unlock")
 	}
 	view := listOne(t, ts, memberToken, "/api/app/v1/yearly-reports/2026")
-	if view["unlocked"] != true || view["standalone_purchase"] != false {
-		t.Fatalf("member yearly: %#v", view)
+	if view["unlocked"] != false || view["standalone_purchase"] != true {
+		t.Fatalf("month member still buys yearly: %#v", view)
+	}
+	blocked, _ := call(t, ts, memberToken, http.MethodPut, "/api/app/v1/yearly-reports/2026/profile", map[string]any{
+		"birth_date": "1990-01-01", "birth_time": "10:00", "birth_place": "北京",
+	})
+	if !strings.Contains(blocked, "内购") {
+		t.Fatalf("month member unlocked without purchase: %s", blocked)
+	}
+	if _, err := store.Exec(t.Context(), `INSERT INTO yearly_reports(user_id, year, unlocked, unlock_source, unlocked_at)
+		VALUES ($1, 2026, TRUE, 'purchase', now())`, memberID); err != nil {
+		t.Fatal(err)
 	}
 	putOne(t, ts, memberToken, "/api/app/v1/yearly-reports/2026/profile", map[string]any{
 		"birth_date": "1990-01-01", "birth_time": "10:00", "birth_place": "北京",

@@ -114,7 +114,7 @@ tags:
   - name: 月度报告
     description: 按月汇总探索次数、陪伴天数、关注主题与寄语（寄语截取自当月已完成解读，不编造）。支持保存月报。
   - name: 年度运势
-    description: 年运按 Pixso 1034:13493 四步：解锁卖点 → 填出生日期/时间/地点 → 抽十二宫 12 张（自我到潜意识）→ 抽四季 4 张（春夏秋冬）→ 生成报告。路径仍为 /rhythm 与 /domains。年卡免费解锁；单独购买价取 yearly_unlock SKU。卖点四段取 app_config，空则 pending。生成正文走模型，不编造。
+    description: 年运按 Pixso 1034:13493 四步：解锁卖点 → 填出生日期/时间/地点 → 抽十二宫 12 张（自我到潜意识）→ 抽四季 4 张（春夏秋冬）→ 生成报告。路径仍为 /rhythm 与 /domains。年卡免费解锁。月卡和非会员都能看到并购买 yearly_unlock。卖点四段取 app_config，空则 pending。生成正文走模型，不编造。
   - name: 功能心愿单
     description: 提交功能心愿（含图片上传）。
   - name: 帮助中心
@@ -2486,7 +2486,7 @@ paths:
       description: |
         公开，不需要登录或匿名令牌。
         只返回 enabled=true。kind 可按类型过滤：month_subscription、year_subscription、quota_pack、yearly_unlock、deck_*。
-        非会员隐藏 `quota_pack`；会员隐藏 `yearly_unlock`；牌组不在此目录（走 `/deck-shop`）。
+        非会员隐藏 `quota_pack`。年卡隐藏 `yearly_unlock`（年卡免费解锁）。月卡和非会员都返回 `yearly_unlock`，可以购买。牌组不在此目录（走 `/deck-shop`）。
         会员字段要点：`is_recommended`（年卡种子 true）、`quota_grant`（月 100 / 年 1500，null 前端不展示且验单不入账）、
         年卡 `benefits` 含 `campaign_perk`（`body` 取 `copy`，种子 `copy_status=ready`）；月卡不含 `campaign_perk`。
         种子已填设计价与 App Store 占位商品号；管理员可改。
@@ -3740,7 +3740,7 @@ paths:
       operationId: appYearlyReport
       summary: 年度运势
       description: |
-        必须登录。路径 id 为年份。年卡有效则 unlocked=true。
+        必须登录。路径 id 为年份。年卡有效则 unlocked=true，并落 yearly_reports 行。月卡和非会员 unlocked=false，standalone_purchase=true，需购买 yearly_unlock。
         单独购买价格取已启用的 yearly_unlock SKU（种子 ¥28.8）。卖点四段取 app_config yearly.{year}.*，未填 content_status=pending。
         解锁后四步：profile（出生日期/时间/地点）→ rhythm（十二宫 12）→ domains（四季 4）→ generate。step 指出当前步。
         演示：`?demo=1`/`ready` 返回已生成短样例（非 LLM 全文），`?demo=locked` 返回未解锁卖点页；或临时配置 `reports.demo=true`（默认 false；开启后不再读 yearly_reports.report，正式环境禁止长期开启）。
@@ -3800,7 +3800,7 @@ paths:
       tags: [年度运势]
       operationId: appUnlockYearlyReport
       summary: 解锁年度运势
-      description: 必须登录。年卡有效则免费解锁；已定价则提示通过内购单独解锁；未定价则「年卡未开通，单独购买价格未配置」。
+      description: 必须登录。仅年卡免费解锁。月卡和非会员不在这里解锁：已定价则提示通过内购购买 yearly_unlock；未定价则「年卡未开通，单独购买价格未配置」。
       parameters:
         - $ref: '#/components/parameters/Authorization'
         - $ref: '#/components/parameters/PathId'
@@ -5512,15 +5512,15 @@ components:
           description: 年份，例如 2026。
         unlocked:
           type: boolean
-          description: 是否已解锁年运（占用当年资格）。有效会员 GET 时会落 yearly_reports 行。
+          description: 是否已解锁年运（占用当年资格）。年卡 GET 时会落 yearly_reports 行。月卡和非会员须购买 yearly_unlock 后才为 true。
         unlock_source:
           type: string
-          description: 解锁来源 year_subscription / membership / purchase。未解锁为空。
+          description: 解锁来源。year_subscription 为年卡免费；purchase 为月卡或非会员购买 yearly_unlock。未解锁为空。
         unlocked_at:
           type: string
           format: date-time
           nullable: true
-          description: 正式受理时间。首次解锁/购入/会员视同解锁写入，之后不覆盖。未受理为 null。
+          description: 正式受理时间。年卡首次 GET 或购入写入，之后不覆盖。未受理为 null。
         usage_status:
           type: string
           enum: [locked, pending, generating, ready, failed]
@@ -5529,7 +5529,10 @@ components:
             与 unlocked、report_status 同源，便于客户端单字段展示。
         year_member_unlocks:
           type: boolean
-          description: 年卡是否自动解锁年运。
+          description: 年卡是否自动解锁年运。恒为 true，表示年卡免费。月卡不走这条。
+        standalone_purchase:
+          type: boolean
+          description: 当前账号是否走单独购买。年卡为 false。月卡和非会员为 true，未购买时 unlocked=false。
         unlock_price_minor:
           type: integer
           format: int64
