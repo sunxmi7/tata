@@ -212,8 +212,9 @@ func TestAlipayQueryUnpaidThenCredit(t *testing.T) {
 		t.Fatalf("unpaid includes order: %#v", unpaid)
 	}
 
+	tradeNo := fmt.Sprintf("trade-query-%d", time.Now().UnixNano())
 	mock.query = &alipayTradeQueryResult{
-		TradeNo: "trade-query-1", TradeStatus: "TRADE_SUCCESS", TotalAmount: "6.00", AppID: "app-test",
+		TradeNo: tradeNo, TradeStatus: "TRADE_SUCCESS", TotalAmount: "6.00", AppID: "app-test",
 	}
 	paid := create(t, ts, token, "/api/app/v1/iap/alipay/query", map[string]any{"order_uuid": orderUUID})
 	if paid["fulfilled"] != true || paid["idempotent"] != false || paid["trade_status"] != "TRADE_SUCCESS" {
@@ -226,7 +227,7 @@ func TestAlipayQueryUnpaidThenCredit(t *testing.T) {
 	if order["idempotent"] != false || order["verify_authority"] != "alipay_notify" || order["source"] != "alipay" {
 		t.Fatalf("order meta: %#v", order)
 	}
-	if order["credited_quota"].(float64) != 60 || order["store_transaction_id"] != "trade-query-1" {
+	if order["credited_quota"].(float64) != 60 || order["store_transaction_id"] != tradeNo {
 		t.Fatalf("credit: %#v", order)
 	}
 	var pack int
