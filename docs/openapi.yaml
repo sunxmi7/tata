@@ -77,7 +77,7 @@ tags:
     description: 免费次数、邀请次数与会员统一额度。免费用户不展示额度余额；会员看 quota_remaining。
   - name: 内购
     description: |
-      会员订阅、额度补充包与年运解锁。塔塔币包已下线。价格与发放数量未配置时保持 null。
+      会员订阅、额度补充包与年运解锁。价格与发放数量未配置时保持 null。
       Android 支付宝一次性 APP 支付：POST /iap/alipay/prepay、POST /iap/alipay/query；通知 POST /payment/alipay/notify 只给支付宝服务器。无代扣、无周期扣款。
   - name: 每日一牌
     description: 今日 / 明日一牌与日历。

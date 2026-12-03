@@ -96,9 +96,10 @@ tags:
       今日/明日一牌与日历月视图。凡当前用户未删除且 business_date 非空的占卜都进日历：
       daily / normal / tarotist / explore（含此刻抉择与主题占卜），不漏探索。
       日详情项含牌名、正逆位、短文、多张缩略图、占卜师与时分；explore 另看 conversation_type / theme_key。
-  - name: 塔塔币购买
+  - name: 购买
     description: |
-      塔塔币包已下线。Android 支付宝一次性 APP 支付在本分组：POST /iap/alipay/prepay、POST /iap/alipay/query。
+      会员、额度补充包、年运，以及 Android 支付宝一次性 APP 支付。
+      POST /iap/alipay/prepay、POST /iap/alipay/query 在本分组。
       异步通知 POST /payment/alipay/notify 只给支付宝服务器，App 不要调。
       无代扣、无周期扣款。额度余额看 GET /quota。
   - name: 会员中心
@@ -1049,7 +1050,7 @@ paths:
                           $ref: '#/components/schemas/TarotistPublic'
   /api/app/v1/quota:
     get:
-      tags: [首页, 我的中心, 塔塔币购买, 会员中心]
+      tags: [首页, 我的中心, 购买, 会员中心]
       operationId: appQuota
       summary: 当前额度
       parameters:
@@ -2381,7 +2382,7 @@ paths:
           $ref: '#/components/responses/Unauthorized'
   /api/app/v1/iap/verify:
     post:
-      tags: [塔塔币购买, 会员中心]
+      tags: [购买, 会员中心]
       operationId: appIAPVerify
       summary: 验单并入账额度
       parameters:
@@ -2425,7 +2426,7 @@ paths:
           $ref: '#/components/responses/Unauthorized'
   /api/app/v1/iap/restore:
     post:
-      tags: [塔塔币购买]
+      tags: [购买]
       operationId: appIAPRestore
       summary: 恢复购买
       parameters:
@@ -2479,7 +2480,7 @@ paths:
           $ref: '#/components/responses/Unauthorized'
   /api/app/v1/iap/skus:
     get:
-      tags: [塔塔币购买, 会员中心]
+      tags: [购买, 会员中心]
       operationId: appIAPSKUs
       summary: 已启用的 SKU
       description: |
@@ -2557,7 +2558,7 @@ paths:
                             included: false
   /api/app/v1/iap/config:
     get:
-      tags: [塔塔币购买]
+      tags: [购买]
       operationId: appIAPConfig
       summary: 支付与恢复开关
       description: |
@@ -2606,7 +2607,7 @@ paths:
                       note: 苹果支付指 App Store IAP，不是 Apple Pay。支付宝为 Android APP 一次性支付（无代扣）。
   /api/app/v1/iap/orders:
     post:
-      tags: [塔塔币购买, 会员中心]
+      tags: [购买, 会员中心]
       operationId: appIAPCreateOrder
       summary: 预建支付订单
       parameters:
@@ -2690,7 +2691,7 @@ paths:
                 data: null
   /api/app/v1/iap/alipay/prepay:
     post:
-      tags: [塔塔币购买, 会员中心]
+      tags: [购买, 会员中心]
       operationId: appAlipayPrepay
       summary: 支付宝预下单
       parameters:
@@ -2809,7 +2810,7 @@ paths:
                 data: null
   /api/app/v1/iap/alipay/query:
     post:
-      tags: [塔塔币购买, 会员中心]
+      tags: [购买, 会员中心]
       operationId: appAlipayQuery
       summary: 查询支付宝订单并补发权益
       parameters:
@@ -3036,7 +3037,7 @@ paths:
                 data: null
   /api/app/v1/payment/alipay/notify:
     post:
-      tags: [塔塔币购买]
+      tags: [购买]
       operationId: appAlipayNotify
       summary: 支付宝服务器异步通知
       description: |
