@@ -1,10 +1,14 @@
 # PRD 1.0.4 对照清单（接口 + 后台 + UI）
 
-对照 `/Users/xiaomengsun/Downloads/塔塔prd-1.0.4.md`、`server/internal/tata`、`admin/apps/web-antd`，以及当前打开的 Pixso 文件（页「塔塔1.0.0」）。日期 2026-11-21。
+> **文档性质（勿当现行 App 规格）：** 本文是 **2026-11-21** 的「PRD ↔ 当时现网」差距快照，保留「要改 / 现网不同」的历史语境，**不要**整篇改写成现行契约。  
+> **现行口径以这些为准：** `docs/openapi-app.yaml`、`docs/app-conversation.md`、`docs/README.md`。  
+> **已知过时「现网」描述（已用代码纠正，见各节补注）：** 会员到期后余额「留着/冻结」→ 现行为 `expireQuotaLots` **清零丢弃（不冻结）**；探索目录与快捷题以 `GET /explore/topics` 的 `themes` / `quick_questions` 为准（点选直接建单），不是填入输入框、也不是 `GET /spreads` 的 `groups`。
+
+对照 `/Users/xiaomengsun/Downloads/塔塔prd-1.0.4.md`、`server/internal/tata`、`admin/apps/web-antd`，以及当时打开的 Pixso 文件（页「塔塔1.0.0」）。日期 2026-11-21。
 
 价格先用设计稿上的数字做 mock，不当成最终定价。已经点头的写在对应小节，第 8 节按此开工。
 
-**读法：** 「要改」= 已确认，现网不同。「后台」= 第 17 章要能查、能配，现有页面还是旧账本或没有入口。「UI」= 设计稿和需求打架；没打开过文案的屏标「未核对」。「先空着」= 第 6 节，对应功能停住。价格 mock 在第 5 节。
+**读法：** 「要改」= 已确认，当时现网不同。「后台」= 第 17 章要能查、能配，现有页面还是旧账本或没有入口。「UI」= 设计稿和需求打架；没打开过文案的屏标「未核对」。「先空着」= 第 6 节，对应功能停住。价格 mock 在第 5 节。
 
 差得最大的是权益，不是年运牌阵。年运十二宫 12 张加四季 4 张已经对齐。
 
@@ -51,11 +55,13 @@ PRD 第 25.2 / 第 26 章：会员额度池 → 注册赠送 → 邀请。池内
 
 现网免费用户是今日免费 → 邀请 → 人工补发。会员只看 `quota_balance`，不够直接付费墙，不会再看邀请。没有注册赠送这一档。
 
-### 2.4 会员池不分批，到期是冻结
+### 2.4 会员池不分批；当时现网「到期后余额留着」
 
 PRD 第 26 章：套餐赠送和每笔补充包分开记账；到期全部失效，不保留、不冻结、不恢复。提前买下一期时，旧额度不转入新期。
 
-现网只有 `quota_balances.quota_balance` 一个数。`hasActiveMembership` 为假时不能扣，余额留着。IAP 补充包入的是这一个数，没有「这笔补充包跟哪一期会员」的批次。
+**当时现网（2026-11-21 快照）：** 只有 `quota_balances.quota_balance` 一个数。`hasActiveMembership` 为假时不能扣，余额留着。IAP 补充包入的是这一个数，没有「这笔补充包跟哪一期会员」的批次。
+
+**现行补注（对齐代码，勿再写冻结）：** 已有 `quota_lots` 分批；无有效会员时 `expireQuotaLots` 将 lot remaining 与 `quota_balance` **清零丢弃（不冻结）**；新周期 `iap_period_refresh` 先清零再入账、不结转。App 契约见 `GET /quota` 的 `quota_remaining` / `quota_total`。
 
 已定：多笔补充包按最早到期先扣。到期按用户时区，默认 Asia/Shanghai。邀请单笔到期用同一口径。
 
@@ -135,7 +141,9 @@ PRD：100% 本地，从已配置牌阵里推 1 个，用户可换。无匹配不
 
 现网没有 App 推荐接口。`spreads.recommended` 是全表最多一张的角标，种子标在「时间流」。选阵是客户端传 `spread_id`。模型任务 `recommend` 只在供应商绑定里，App 选阵不调用。后台「调用测试」是前端模拟数据，不打供应商，不写占卜记录。
 
-探索牌阵：PRD 是先选主题牌阵再抽，问题检测只拦乱码，选阵后再出快捷问题。文字总结版的 11 个主题、22 套已写入 `spreads`（`theme_key` 非空），`GET /explore/topics` 按主题返回。额度未标。`quick_questions` 已 seed 默认文案，管理端牌阵表单可改；重启 seed 不覆盖已有运营配置。权益上探索已经排除赠送/邀请。
+探索牌阵：PRD 是先选主题牌阵再抽，问题检测只拦乱码，选阵后再出快捷问题。文字总结版的 11 个主题、22 套已写入 `spreads`（`theme_key` 非空），`GET /explore/topics` 按主题返回（列表 `data.themes`，无 `groups`）。额度未标。`quick_questions` 已 seed 默认文案，管理端牌阵表单可改；重启 seed 不覆盖已有运营配置。权益上探索已经排除赠送/邀请。
+
+**现行补注：** App 点选 `quick_questions` 应立刻 `POST /readings`（`type`/`source=explore` + `theme_key` + `question`）直接建单，不是「填入输入框、不直接提交」。普通「更多牌阵」才是 `GET /spreads` 的 `data.groups`。
 
 ### 2.13 灵数没有「这一问专属的 78 张」
 

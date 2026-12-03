@@ -142,7 +142,7 @@ const [Form, formApi] = useVbenForm({
     {
       component: 'Textarea',
       componentProps: {
-        placeholder: '每行一条；探索牌阵问题页点击后填入输入框，不直接提交',
+        placeholder: '每行一条；App 点选后作为 question 直接 POST /readings（explore）建单',
         rows: 4,
       },
       defaultValue: '',

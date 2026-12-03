@@ -3,8 +3,10 @@
 机器可读契约（OpenAPI 3.0.3）：
 - **Apifox（App 端）**：[openapi-app.yaml](./openapi-app.yaml)
 - **完整契约（App + 管理端）**：[openapi.yaml](./openapi.yaml)
+- **App 会话话术**：[app-conversation.md](./app-conversation.md)
 
-路径、方法、请求体和响应形状来自 `server/internal/tata/routes.go` 及对应 handler，只收录已注册的接口。
+路径、方法、请求体和响应形状来自 `server/internal/tata/routes.go` 及对应 handler，只收录已注册的接口。  
+`design/` 下带日期的对照/PRD 清单是历史快照；若与上列契约冲突，以上列为准（见各文件文首补注）。
 
 2026-10-28 起 App P0 壳层路径包括：`GET/PUT /api/app/v1/profile`（name/bio/avatar_url、account_display）、`GET /api/app/v1/explore/topics`（11 个探索主题、22 套牌阵）、`POST /api/app/v1/redeem`、`GET /api/app/v1/wallet/ledger`、`POST /api/app/v1/uploads`、`POST /api/app/v1/wishlist`、`POST /api/app/v1/feedback`、`GET/PUT /api/app/v1/notification-preferences`。额度账本的 UI 展示名为「额度」（`display_label`）。塔塔币已下线。
 
