@@ -290,11 +290,11 @@ func (a *App) yearlyActor(r *http.Request) (int64, int, error) {
 }
 
 func (a *App) requireYearlyUnlocked(ctx context.Context, uid int64, year int) error {
-	member, err := hasActiveMembership(ctx, a.Store, uid)
+	yearSub, err := a.hasYearSubscription(ctx, uid)
 	if err != nil {
 		return err
 	}
-	if member {
+	if yearSub {
 		return nil
 	}
 	row, err := a.loadYearlyRow(ctx, uid, year)

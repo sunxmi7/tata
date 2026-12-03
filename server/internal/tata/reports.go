@@ -162,11 +162,7 @@ func (a *App) appUnlockYearlyReport(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
-	member, err := hasActiveMembership(r.Context(), a.Store, uid)
-	if err != nil {
-		return err
-	}
-	if !member && !yearSub {
+	if !yearSub {
 		price, _, err := a.yearlyUnlockPrice(r.Context())
 		if err != nil {
 			return err
@@ -176,10 +172,7 @@ func (a *App) appUnlockYearlyReport(w http.ResponseWriter, r *http.Request) erro
 		}
 		return biz("年卡未开通，请通过内购单独解锁")
 	}
-	source := "membership"
-	if yearSub {
-		source = "year_subscription"
-	}
+	source := "year_subscription"
 	if _, err := a.Store.Exec(r.Context(), `INSERT INTO yearly_reports(user_id, year, unlocked, unlock_source, unlocked_at)
 		VALUES ($1,$2,TRUE,$3,now())
 		ON CONFLICT (user_id, year) DO UPDATE SET unlocked=TRUE,
@@ -375,26 +368,18 @@ func (a *App) buildYearlyReport(ctx context.Context, uid int64, year int, r *htt
 	if err != nil {
 		return nil, err
 	}
-	member, err := hasActiveMembership(ctx, a.Store, uid)
-	if err != nil {
-		return nil, err
-	}
 	var unlocked bool
 	var source string
 	err = a.Store.QueryRow(ctx, `SELECT unlocked, unlock_source FROM yearly_reports WHERE user_id=$1 AND year=$2`, uid, year).Scan(&unlocked, &source)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	if member {
+	if yearSub {
 		src := source
 		if src == "" {
-			if yearSub {
-				src = "year_subscription"
-			} else {
-				src = "membership"
-			}
+			src = "year_subscription"
 		}
-		// Active membership counts as accepted: persist the yearly row + unlocked_at (first write wins).
+		// 只有年卡免费解锁。月卡要单独购买 yearly_unlock，GET 不落行。
 		if err := a.ensureYearlyRow(ctx, uid, year, src); err != nil {
 			return nil, err
 		}
@@ -429,7 +414,7 @@ func (a *App) buildYearlyReport(ctx context.Context, uid int64, year int, r *htt
 		"year_member_unlocks":   true,
 		"unlock_price_minor":    priceMinor,
 		"unlock_price_currency": priceCurrency,
-		"standalone_purchase":   !member,
+		"standalone_purchase":   !yearSub,
 		"content_status":        status,
 		"theme":                 bodies["theme"],
 		"domain":                bodies["domain"],
