@@ -22,7 +22,7 @@
 | `readingflow/prompts/explore.md` | 探索 |
 | `readingflow.InterpretRulesVersion` | `interpret-rules-v1-2026-11-25` |
 
-塔罗师仍用人设短提示（规则适用范围不含塔罗师）。年报 **不纳入** 本规则包，继续独立 `buildYearlyPrompt`。
+塔罗师仍用人设短提示（规则适用范围不含塔罗师）。年报不纳入短篇规则包，系统提示是 `readingflow/prompts/yearly.md`（`YearlySystem`，版本 `yearly-rules-1.0.0`），用户材料在 `buildYearlyPrompt`。生成前由 `validateYearlyCards` 核对 16 张牌。
 
 ## 牌位轻量展开（已定）
 

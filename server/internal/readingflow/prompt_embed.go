@@ -16,3 +16,6 @@ var promptDailyTomorrow string
 
 //go:embed prompts/explore.md
 var promptExplore string
+
+//go:embed prompts/yearly.md
+var promptYearly string

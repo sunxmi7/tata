@@ -35,6 +35,21 @@ func TestInterpretSystemModes(t *testing.T) {
 	}
 }
 
+func TestYearlySystemIndependent(t *testing.T) {
+	text := YearlySystem()
+	for _, want := range []string{"十二宫", "四季", "不开放补抽", "年度整体概览", "全年综合总结", YearlyRulesVersion} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("yearly system missing %q", want)
+		}
+	}
+	if strings.Contains(text, InterpretRulesVersion) || strings.Contains(text, "不得把「整体解读」和「逐张解读」拆成两个重复模块") {
+		t.Fatalf("yearly system reused short-reading rules")
+	}
+	if strings.Contains(InterpretSystem(ModeNormal), "年度整体概览") {
+		t.Fatalf("normal system picked up yearly rules")
+	}
+}
+
 func TestInterpretationLeakReason(t *testing.T) {
 	if got := InterpretationLeakReason("今天整体偏稳，适合把精力放在具体事务上。"); got != "" {
 		t.Fatalf("clean text flagged: %s", got)

@@ -579,11 +579,19 @@ func (a *App) executeYearly(uid int64, year int, row yearlyRow) {
 		run.finish(nil, nil)
 		return
 	}
+	if err := validateYearlyCards(row.rhythmJSON, row.domainJSON); err != nil {
+		fail(err)
+		return
+	}
 	run.jobID = a.insertAIJob(bg, "yearly", 0, uid, year, 0)
 	bg = mergeAIBill(bg, aiBill{UserID: uid, JobID: run.jobID, Kind: "yearly"})
-	prompt := buildYearlyPrompt(year, row.birthDate, row.birthTime, row.birthPlace, row.gender, row.rhythmJSON, row.domainJSON)
+	// 年报使用独立长报告规则。任务名仍是 interpret，沿用解读供应商绑定。
+	prompt := buildYearlyPrompt(year, row.rhythmJSON, row.domainJSON)
 	lastWrite := time.Now().Add(-time.Second)
-	_, _, text, callErr := a.runEinoStream(bg, "interpret", prompt, func(chunk string) error {
+	_, _, text, callErr := a.runEinoStreamVars(bg, "interpret", map[string]any{
+		"question": prompt,
+		"system":   readingflow.YearlySystem(),
+	}, func(chunk string) error {
 		partial := run.appendDelta(chunk)
 		if time.Since(lastWrite) >= 200*time.Millisecond {
 			lastWrite = time.Now()
@@ -595,6 +603,15 @@ func (a *App) executeYearly(uid int64, year int, row yearlyRow) {
 	if callErr != nil {
 		fail(callErr)
 		return
+	}
+	if reason := readingflow.InterpretationLeakReason(text); reason != "" {
+		if cleaned, ok := readingflow.StripInterpretationLeak(text); ok && readingflow.InterpretationLeakReason(cleaned) == "" {
+			text = cleaned
+		} else {
+			_, _ = a.Store.Exec(bg, `UPDATE yearly_reports SET report='', report_status='failed' WHERE user_id=$1 AND year=$2`, uid, year)
+			fail(fmt.Errorf("解读输出异常:%s", reason))
+			return
+		}
 	}
 	if _, err := a.Store.Exec(bg, `UPDATE yearly_reports SET report_status='ready', report=$1, fail_reason=NULL, generated_at=now()
 		WHERE user_id=$2 AND year=$3`, text, uid, year); err != nil {

@@ -261,14 +261,8 @@ func (a *App) appYearlyGenerateStream(w http.ResponseWriter, r *http.Request) er
 	if err != nil {
 		return err
 	}
-	if !row.profileAt.Valid {
-		return biz("请先填写基本信息")
-	}
-	if row.rhythmJSON == "" {
-		return biz("请先抽完十二宫牌阵")
-	}
-	if row.domainJSON == "" {
-		return biz("请先抽完四季牌阵")
+	if err := yearlyDrawReady(row); err != nil {
+		return err
 	}
 	if row.reportStatus == "ready" && strings.TrimSpace(row.report) != "" {
 		view, err := a.buildYearlyReport(r.Context(), uid, year, r)
