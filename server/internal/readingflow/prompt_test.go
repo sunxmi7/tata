@@ -50,6 +50,21 @@ func TestYearlySystemIndependent(t *testing.T) {
 	}
 }
 
+func TestFollowupSystemIndependent(t *testing.T) {
+	text := FollowupSystem()
+	for _, want := range []string{"追问", "补抽", "[[补抽]]", FollowupRulesVersion} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("followup system missing %q", want)
+		}
+	}
+	if strings.Contains(text, InterpretRulesVersion) || strings.Contains(text, "年度整体概览") {
+		t.Fatalf("followup system reused another pack")
+	}
+	if strings.Contains(InterpretSystem(ModeNormal), "[[补抽]]") {
+		t.Fatalf("normal system picked up followup marker")
+	}
+}
+
 func TestInterpretationLeakReason(t *testing.T) {
 	if got := InterpretationLeakReason("今天整体偏稳，适合把精力放在具体事务上。"); got != "" {
 		t.Fatalf("clean text flagged: %s", got)

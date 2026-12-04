@@ -15,6 +15,9 @@ const InterpretRulesVersion = "interpret-rules-v1-2026-11-25"
 // YearlyRulesVersion pins the yearly-report rules. They are not part of the short-reading pack.
 const YearlyRulesVersion = "yearly-rules-1.0.0"
 
+// FollowupRulesVersion pins follow-up rules for normal, daily and explore. Tarotist stays on its persona prompt.
+const FollowupRulesVersion = "followup-rules-1.0.1"
+
 const (
 	ModeNormal        = "normal"
 	ModeDailyToday    = "daily_today"
@@ -32,7 +35,7 @@ const recommendSystem = "你是塔塔的牌阵推荐。根据问题给出牌阵�
 var (
 	promptOnce sync.Once
 	promptPack struct {
-		common, normal, dailyToday, dailyTomorrow, explore, yearly string
+		common, normal, dailyToday, dailyTomorrow, explore, yearly, followup string
 	}
 )
 
@@ -44,6 +47,7 @@ func loadPromptPack() {
 		promptPack.dailyTomorrow = strings.TrimSpace(promptDailyTomorrow)
 		promptPack.explore = strings.TrimSpace(promptExplore)
 		promptPack.yearly = strings.TrimSpace(promptYearly)
+		promptPack.followup = strings.TrimSpace(promptFollowup)
 	})
 }
 
@@ -86,6 +90,16 @@ func InterpretSystem(mode string) string {
 	}
 	b.WriteString("\n\n规则版本：")
 	b.WriteString(InterpretRulesVersion)
+	return b.String()
+}
+
+// FollowupSystem is the continuation-reading rules. It does not include the short-reading pack or the tarotist persona.
+func FollowupSystem() string {
+	loadPromptPack()
+	var b strings.Builder
+	b.WriteString(promptPack.followup)
+	b.WriteString("\n\n规则版本：")
+	b.WriteString(FollowupRulesVersion)
 	return b.String()
 }
 

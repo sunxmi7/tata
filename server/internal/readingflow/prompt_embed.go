@@ -19,3 +19,6 @@ var promptExplore string
 
 //go:embed prompts/yearly.md
 var promptYearly string
+
+//go:embed prompts/followup.md
+var promptFollowup string

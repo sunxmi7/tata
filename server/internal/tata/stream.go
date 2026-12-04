@@ -178,7 +178,7 @@ func (a *App) appFollowupStream(w http.ResponseWriter, r *http.Request) error {
 		body["quota_outcome"] = decision.Status
 		body["entitlement"] = decision.Entitlement
 		body["charged"] = decision.Status == quotaCharged && decision.Entitlement != entTrial
-		if err := a.attachRedrawOffer(r.Context(), id, turn, body); err != nil {
+		if err := a.attachRedrawOffer(r.Context(), id, turn, followupPurpose(body), body); err != nil {
 			return err
 		}
 		if err := a.attachConversation(r, id, body); err != nil {

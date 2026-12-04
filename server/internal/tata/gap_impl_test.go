@@ -895,9 +895,14 @@ func TestFollowupMustOfferClarifier(t *testing.T) {
 		t.Fatalf("followup: %s %s", msg, raw)
 	}
 	body := decodeData(t, raw)
+	if body["redraw"] != nil {
+		t.Fatalf("followup must not auto-offer redraw: %#v", body["redraw"])
+	}
+	insertClarifierOffer(t, store, id, "看这件事接下来的阻力")
+	body = listOne(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d", id))
 	offer, _ := body["redraw"].(map[string]any)
 	actions, _ := offer["actions"].([]any)
-	if offer["style"] != "redraw" || offer["title"] != "补抽牌面" || offer["pending"] != true || len(actions) != 2 {
+	if offer["style"] != "redraw" || offer["title"] != "补抽牌面" || offer["purpose"] != "看这件事接下来的阻力" || offer["pending"] != true || len(actions) != 2 {
 		t.Fatalf("redraw offer: %#v", body["redraw"])
 	}
 	if actions[0].(map[string]any)["label"] != "去抽牌" || actions[1].(map[string]any)["label"] != "跳过" {
@@ -971,6 +976,71 @@ func TestFollowupMustOfferClarifier(t *testing.T) {
 	done := listOne(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d", id))
 	if done["redraw_pending"] != false {
 		t.Fatalf("redraw still pending after draw: %#v", done["redraw_pending"])
+	}
+}
+
+func TestFollowupNumerologyClarifierUsesNumber(t *testing.T) {
+	store, ts := newMergeServer(t)
+	token, uid := registerUser(t, ts, store, "numfollow")
+	if _, err := store.Exec(t.Context(), `UPDATE app_users SET reading_trial_used=true WHERE id=$1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	setMember(t, store, uid, "month")
+	resetDiamondCost(t, store)
+	setDiamondCost(t, store, 1)
+	setQuota(t, store, uid, 10)
+	if _, err := store.Exec(t.Context(), `DELETE FROM bindings WHERE task='tarotist'`); err != nil {
+		t.Fatal(err)
+	}
+	spreadID := timeFlowSpreadID(t, ts, token)
+	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "灵数之后还想看", "type": "normal"})
+	id := asID(reading["id"])
+	must(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", id), map[string]any{"spread_id": spreadID, "draw_mode": "numerology"})
+	locked := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/numerology", id), map[string]any{"numbers": []int{1, 9, 12}})
+	if locked["status"] != "CARDS_FIXED" {
+		t.Fatalf("locked: %#v", locked["status"])
+	}
+	if _, err := store.Exec(t.Context(), `UPDATE readings SET status='COMPLETED', interpretation='先看现有三张牌' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	msg, raw := call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/followups", id), map[string]any{"text": "还想看一个新角度", "continuation": true})
+	if msg != "" {
+		t.Fatalf("followup: %s %s", msg, raw)
+	}
+	if decodeData(t, raw)["redraw"] != nil {
+		t.Fatal("numerology followup auto-offered redraw")
+	}
+	insertClarifierOffer(t, store, id, "看接下来一个月的变化")
+	msg, raw = call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/followups/redraw", id), map[string]any{"action": "draw"})
+	if !strings.Contains(msg, "灵数") {
+		t.Fatalf("missing number: %s %s", msg, raw)
+	}
+	still := listOne(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d", id))
+	if still["redraw_pending"] != true {
+		t.Fatalf("offer consumed without a number: %#v", still["redraw_pending"])
+	}
+	drawn := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/followups/redraw", id), map[string]any{"action": "draw", "number": 20})
+	card, _ := drawn["card"].(map[string]any)
+	cards, _ := card["cards"].([]any)
+	if len(cards) != 1 || cards[0].(map[string]any)["number"].(float64) != 20 || cards[0].(map[string]any)["position_name"] != "补抽" {
+		t.Fatalf("numerology clarifier: %#v", card)
+	}
+}
+
+func insertClarifierOffer(t *testing.T, store *Store, readingID int64, purpose string) {
+	t.Helper()
+	var turn int64
+	if err := store.QueryRow(t.Context(), `SELECT COALESCE(max(turn_id),1) FROM reading_messages WHERE reading_id=$1`, readingID).Scan(&turn); err != nil {
+		t.Fatal(err)
+	}
+	var seq int
+	if err := store.QueryRow(t.Context(), `SELECT COALESCE(max(seq),0)+1 FROM reading_messages WHERE reading_id=$1 AND turn_id=$2`, readingID, turn).Scan(&seq); err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(redrawOffer{Title: "补抽牌面", Purpose: purpose, Actions: []string{"draw", "skip"}})
+	if _, err := store.Exec(t.Context(), `INSERT INTO reading_messages(reading_id, turn_id, seq, role, kind, style, content)
+		VALUES ($1,$2,$3,'assistant','suggestion','redraw',$4)`, readingID, turn, seq, string(payload)); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -1129,22 +1199,15 @@ func TestConventionalFlowCoversEveryType(t *testing.T) {
 		t.Fatalf("followup envelope: %#v", followed["reading_id"])
 	}
 	note(messageList(t, followed))
-	paused := false
 	for _, item := range messageList(t, followed) {
 		if item["style"] == "bubble" && item["text"] != "再看清楚一点" {
 			t.Fatalf("bubble: %#v", item)
 		}
-		if item["style"] == "redraw" && item["pending"] == true && item["title"] == "补抽牌面" {
-			paused = true
-			actions, _ := item["actions"].([]any)
-			if len(actions) != 2 || actions[0].(map[string]any)["label"] != "去抽牌" || actions[1].(map[string]any)["label"] != "跳过" {
-				t.Fatalf("actions: %#v", actions)
-			}
+		if item["style"] == "redraw" {
+			t.Fatalf("followup auto-offered redraw: %#v", item)
 		}
 	}
-	if !paused {
-		t.Fatalf("followup lost redraw: %#v", followed["messages"])
-	}
+	insertClarifierOffer(t, store, ownID, "看下周谈话的阻力")
 	page := listOne(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d?limit=1&offset=0", ownID))
 	firstPage := messageList(t, page)
 	if page["has_more"] != true || len(firstPage) != 1 {
@@ -1169,6 +1232,7 @@ func TestConventionalFlowCoversEveryType(t *testing.T) {
 
 	drawn := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/followups", presetID), map[string]any{"text": "帮我补一张", "continuation": true})
 	note(messageList(t, drawn))
+	insertClarifierOffer(t, store, presetID, "看对方接下来的态度")
 	drew := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/followups/redraw", presetID), map[string]any{"action": "draw"})
 	note(messageList(t, drew))
 	singles := 0
