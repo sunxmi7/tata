@@ -13,13 +13,16 @@ import (
 
 func TestMonthlyReportEmptySaveAndStats(t *testing.T) {
 	store, ts := newMergeServer(t)
+	if _, err := store.Exec(t.Context(), `DELETE FROM bindings WHERE task='interpret'`); err != nil {
+		t.Fatal(err)
+	}
 	token, uid := registerUser(t, ts, store, "monthrep")
 	empty := listOne(t, ts, token, "/api/app/v1/monthly-reports")
 	if empty["status"] != "empty" || empty["empty_title"] != "这个月还没有抽过牌" {
 		t.Fatalf("empty month: %#v", empty)
 	}
-	if empty["exploration_count"].(float64) != 0 {
-		t.Fatalf("empty count: %#v", empty["exploration_count"])
+	if empty["exploration_count"].(float64) != 0 || empty["theme_count"].(float64) != 0 {
+		t.Fatalf("empty count: %#v", empty)
 	}
 	msg, _ := call(t, ts, token, http.MethodGet, "/api/app/v1/monthly-reports?month=2099-01", nil)
 	if !strings.Contains(msg, "未来") {
@@ -30,36 +33,24 @@ func TestMonthlyReportEmptySaveAndStats(t *testing.T) {
 	month := now.Format("2006-01")
 	if _, err := store.Exec(t.Context(), `INSERT INTO readings(user_id, type, question, status, interpretation, created_at, updated_at)
 		VALUES ($1,'normal','关系走向怎么样','COMPLETED','这段关系需要把话说清楚再往前走。',$2,$2),
-		       ($1,'normal','事业方向','QUESTION_CREATED',NULL,$2,$2)`, uid, now); err != nil {
+		       ($1,'normal','事业方向','QUESTION_CREATED',NULL,$2,$2),
+		       ($1,'tarotist','他怎么想','COMPLETED','塔罗师解读不进月报。',$2,$2)`, uid, now); err != nil {
 		t.Fatal(err)
 	}
 	view := listOne(t, ts, token, "/api/app/v1/monthly-reports?month="+month)
-	if view["status"] != "ready" || view["exploration_count"].(float64) != 2 || view["companion_days"].(float64) != 1 {
+	if view["status"] != "ready" || view["exploration_count"].(float64) != 1 || view["companion_days"].(float64) != 1 || view["theme_count"].(float64) != 1 {
 		t.Fatalf("stats: %#v", view)
 	}
-	if view["quote_status"] != "ready" || !strings.Contains(fmt.Sprint(view["quote"]), "这段关系") {
-		t.Fatalf("quote: %#v", view)
+	focus, _ := view["focus"].(map[string]any)
+	if focus["state"] != "none" || focus["text"] != "暂时还没有形成明显的关注问题。" {
+		t.Fatalf("one exploration is not a sustained focus: %#v", focus)
+	}
+	if view["quote_status"] != "pending" || view["quote"] != "" || strings.Contains(fmt.Sprint(view["quote"]), "这段关系") {
+		t.Fatalf("quote must stay pending and must not clip the reading: %#v", view)
 	}
 	topics, _ := view["focus_topics"].([]any)
-	if len(topics) == 0 {
-		t.Fatalf("topics empty: %#v", view["focus_topics"])
-	}
-	foundRelation := false
-	for _, raw := range topics {
-		row, _ := raw.(map[string]any)
-		title, _ := row["title"].(string)
-		if title == "关系" {
-			foundRelation = true
-			if n := len([]rune(title)); n != 2 {
-				t.Fatalf("relationship focus title must be 2 runes: %q", title)
-			}
-		}
-		if title == "关系走向" || title == "感情与关系" {
-			t.Fatalf("relationship focus must be 关系, got %q", title)
-		}
-	}
-	if !foundRelation {
-		t.Fatalf("expected focus_topics title=关系: %#v", topics)
+	if len(topics) != 0 {
+		t.Fatalf("theme ratio list is retired: %#v", topics)
 	}
 	saved := create(t, ts, token, "/api/app/v1/monthly-reports/save", map[string]any{"month": month})
 	if saved["saved"] != true {

@@ -22,3 +22,6 @@ var promptYearly string
 
 //go:embed prompts/followup.md
 var promptFollowup string
+
+//go:embed prompts/monthly_quote.md
+var promptMonthlyQuote string

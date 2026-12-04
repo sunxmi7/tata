@@ -677,6 +677,14 @@ CREATE TABLE IF NOT EXISTS monthly_report_saves (
   saved_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, month)
 );
+CREATE TABLE IF NOT EXISTS monthly_report_quotes (
+  user_id BIGINT NOT NULL,
+  month TEXT NOT NULL,
+  fingerprint TEXT NOT NULL DEFAULT '',
+  quote TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, month)
+);
 CREATE TABLE IF NOT EXISTS yearly_reports (
   user_id BIGINT NOT NULL,
   year INT NOT NULL,

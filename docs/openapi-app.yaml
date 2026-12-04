@@ -3929,8 +3929,8 @@ paths:
       summary: 月度报告
       description: |
         必须登录。month 缺省为用户时区当前月。未来月份拒绝。
-        统计来自该月 readings：探索次数、陪伴天数、关注主题（问题命中探索 theme_title；关系类展示为两个字「关系」）。
-        寄语截取当月已完成解读，无则 quote_status=pending，不编造。无记录时 status=empty。
+        只统计已完成的普通占卜、探索和今日/明日。返回探索次数、陪伴天数、主题数，以及一个关注方向。
+        寄语只根据真实牌面和解读生成；没有合格句子时 quote_status=pending 或 insufficient，不截取原文，不编造。无记录时 status=empty。
         演示：`?demo=1`/`ready` 返回有数据短样例，`?demo=empty` 返回空月；或临时配置 `reports.demo=true`（默认 false；开启后不再读真实 readings，正式环境禁止长期开启）。
       parameters:
         - $ref: '#/components/parameters/Authorization'
@@ -5735,35 +5735,44 @@ components:
           description: 空状态标题。有数据时为空字符串。
         exploration_count:
           type: integer
-          description: 当月探索/占卜次数。
+          description: 当月已完成的普通占卜、探索、今日/明日次数。未完成和塔罗师不计入。日期优先 target_date，其次 business_date，最后才是创建时间。
         companion_days:
           type: integer
-          description: 当月有占卜的天数。
+          description: 上述记录覆盖的天数。
+        theme_count:
+          type: integer
+          description: 当月出现过的问题主题数。今日一牌、明日运势等固定问句不计入。
+        focus:
+          type: object
+          description: 唯一关注方向。不返回主题占比列表，也不回显用户原问题。
+          properties:
+            state:
+              type: string
+              enum: [empty, none, scattered, focused]
+              description: empty 当月无记录；none 尚未形成持续关注；scattered 话题分散；focused 有跨天重复的唯一方向。
+            text:
+              type: string
+              description: 关注标题。focused 时为主题或主题下的具体方面。
+            detail:
+              type: string
+            count:
+              type: integer
+              description: focused 时为该方向的相关次数，其余为 0。
+            count_text:
+              type: string
+              description: focused 时如「本月共2次相关探索」。
         focus_topics:
           type: array
-          description: 关注主题及占比。无主题时为空数组。
+          description: 已停用。固定为空数组，页面改看 focus。
           items:
             type: object
-            properties:
-              title:
-                type: string
-                description: |
-                  关注主题展示名。关系类（theme_key=relationship）固定两个字「关系」；
-                  其余主题用探索 theme_title（如沟通建议、职业方向），当前无其它两字强制约束。
-                example: 关系
-              count:
-                type: integer
-                description: 该主题出现次数。
-              ratio:
-                type: number
-                description: 占当月的比例。
         quote:
           type: string
-          description: 寄语。截取当月已完成解读，不编造。无解读时为空。
+          description: 由当月真实牌面和解读生成的一句寄语。材料不足或未产出合格句子时为空，不截取解读原文。
         quote_status:
           type: string
-          enum: [pending, ready]
-          description: pending 尚无寄语；ready 已有截取寄语。
+          enum: [pending, ready, insufficient]
+          description: pending 尚未生成；ready 已有合格寄语；insufficient 没有可用的解读正文。
         saved:
           type: boolean
           description: 用户是否已保存该月报。

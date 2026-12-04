@@ -18,6 +18,9 @@ const YearlyRulesVersion = "yearly-rules-1.0.0"
 // FollowupRulesVersion pins follow-up rules for normal, daily and explore. Tarotist stays on its persona prompt.
 const FollowupRulesVersion = "followup-rules-1.0.1"
 
+// MonthlyQuoteRulesVersion pins the one-sentence monthly note. Stats and focus stay deterministic.
+const MonthlyQuoteRulesVersion = "monthly-quote-1.0.2"
+
 const (
 	ModeNormal        = "normal"
 	ModeDailyToday    = "daily_today"
@@ -35,7 +38,7 @@ const recommendSystem = "你是塔塔的牌阵推荐。根据问题给出牌阵�
 var (
 	promptOnce sync.Once
 	promptPack struct {
-		common, normal, dailyToday, dailyTomorrow, explore, yearly, followup string
+		common, normal, dailyToday, dailyTomorrow, explore, yearly, followup, monthlyQuote string
 	}
 )
 
@@ -48,6 +51,7 @@ func loadPromptPack() {
 		promptPack.explore = strings.TrimSpace(promptExplore)
 		promptPack.yearly = strings.TrimSpace(promptYearly)
 		promptPack.followup = strings.TrimSpace(promptFollowup)
+		promptPack.monthlyQuote = strings.TrimSpace(promptMonthlyQuote)
 	})
 }
 
@@ -90,6 +94,16 @@ func InterpretSystem(mode string) string {
 	}
 	b.WriteString("\n\n规则版本：")
 	b.WriteString(InterpretRulesVersion)
+	return b.String()
+}
+
+// MonthlyQuoteSystem is the one-sentence monthly note. It is not the short-reading pack.
+func MonthlyQuoteSystem() string {
+	loadPromptPack()
+	var b strings.Builder
+	b.WriteString(promptPack.monthlyQuote)
+	b.WriteString("\n\n规则版本：")
+	b.WriteString(MonthlyQuoteRulesVersion)
 	return b.String()
 }
 

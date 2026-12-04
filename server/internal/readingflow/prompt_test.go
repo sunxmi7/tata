@@ -65,6 +65,18 @@ func TestFollowupSystemIndependent(t *testing.T) {
 	}
 }
 
+func TestMonthlyQuoteSystemIndependent(t *testing.T) {
+	text := MonthlyQuoteSystem()
+	for _, want := range []string{"月度寄语", "20 到 50 个汉字", MonthlyQuoteRulesVersion} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("monthly quote system missing %q", want)
+		}
+	}
+	if strings.Contains(text, InterpretRulesVersion) || strings.Contains(text, "[[补抽]]") || strings.Contains(text, "年度整体概览") {
+		t.Fatalf("monthly quote system reused another pack")
+	}
+}
+
 func TestInterpretationLeakReason(t *testing.T) {
 	if got := InterpretationLeakReason("今天整体偏稳，适合把精力放在具体事务上。"); got != "" {
 		t.Fatalf("clean text flagged: %s", got)

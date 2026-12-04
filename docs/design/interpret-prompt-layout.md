@@ -26,6 +26,8 @@
 
 追问（普通占卜、今日、明日、探索）使用 `readingflow/prompts/followup.md`（`FollowupSystem`，版本 `followup-rules-1.0.1`）。用户材料在 `buildFollowupPrompt`。只有模型给出明确补充目的时才出现补抽，同一问题最多 3 张，并沿用原抽牌方式。塔罗师追问仍走人设提示，不自动套用这套补抽规则。
 
+月报寄语使用 `readingflow/prompts/monthly_quote.md`（`MonthlyQuoteSystem`，版本 `monthly-quote-1.0.2`）。次数、天数、主题数和唯一关注方向由服务端统计，不交给模型。没有合格句子时不截取解读原文。
+
 ## 牌位轻量展开（已定）
 
 - 数据：`spreads.positions` 的 `name` + `meaning`（即 description）。

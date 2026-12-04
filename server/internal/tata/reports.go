@@ -202,165 +202,77 @@ func (a *App) requireAppUser(r *http.Request) (int64, error) {
 
 func (a *App) buildMonthlyReport(ctx context.Context, uid int64, loc *time.Location, year int, mon time.Month, now time.Time) (map[string]any, error) {
 	month := time.Date(year, mon, 1, 0, 0, 0, 0, loc).Format("2006-01")
-	start := time.Date(year, mon, 1, 0, 0, 0, 0, loc)
-	end := start.AddDate(0, 1, 0)
-	rows, err := a.Store.Query(ctx, `SELECT question, status, interpretation, created_at
-		FROM readings WHERE user_id=$1 AND deleted_at IS NULL AND created_at>=$2 AND created_at<$3
-		ORDER BY created_at, id`, uid, start.UTC(), end.UTC())
+	sources, err := a.loadMonthlySources(ctx, uid, loc)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	type row struct {
-		question, status string
-		interpretation   sql.NullString
-		created          time.Time
-	}
-	var items []row
-	for rows.Next() {
-		var item row
-		if err := rows.Scan(&item.question, &item.status, &item.interpretation, &item.created); err != nil {
-			return nil, err
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	days := map[string]bool{}
-	quote := ""
-	for _, item := range items {
-		days[item.created.In(loc).Format("2006-01-02")] = true
-		if quote == "" && item.status == "COMPLETED" {
-			quote = clipText(item.interpretation.String, 80)
-		}
-	}
-	questions := make([]string, len(items))
-	for i, item := range items {
-		questions[i] = item.question
-	}
-	topics, err := a.topicHitsFromQuestions(ctx, questions)
+	inMonth := monthlyInMonth(sources, month)
+	explorations, days, themes, focus := monthlyStats(inMonth)
+	saves, err := a.monthlySaves(ctx, uid)
 	if err != nil {
 		return nil, err
 	}
-	saved := false
-	var savedAt sql.NullTime
-	if err := a.Store.QueryRow(ctx, `SELECT saved_at FROM monthly_report_saves WHERE user_id=$1 AND month=$2`, uid, month).Scan(&savedAt); err == nil {
-		saved = true
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
+	savedAt, saved := saves[month]
 	status := "ready"
 	emptyTitle := ""
-	if len(items) == 0 {
+	if explorations == 0 {
 		status = "empty"
 		emptyTitle = "这个月还没有抽过牌"
 	}
-	quoteStatus := "pending"
-	if quote != "" {
-		quoteStatus = "ready"
-	}
-	months, err := a.monthlyMonthList(ctx, uid, loc, now)
-	if err != nil {
-		return nil, err
+	quote, quoteStatus := "", "pending"
+	if explorations > 0 {
+		quote, quoteStatus = a.monthlyQuote(ctx, uid, month, focus.Text, inMonth)
 	}
 	return map[string]any{
 		"month":             month,
 		"status":            status,
 		"empty_title":       emptyTitle,
-		"exploration_count": len(items),
-		"companion_days":    len(days),
-		"focus_topics":      topics,
+		"exploration_count": explorations,
+		"companion_days":    days,
+		"theme_count":       themes,
+		"focus":             focus.asMap(),
+		"focus_topics":      []any{},
 		"quote":             quote,
 		"quote_status":      quoteStatus,
 		"saved":             saved,
 		"saved_at":          nullTime(savedAt),
-		"months":            months,
+		"months":            monthlyMonthList(sources, saves, loc, now),
 		"fields_confirmed":  true,
 		"content_invented":  false,
 	}, nil
 }
 
-func (a *App) topicHitsFromQuestions(ctx context.Context, questions []string) ([]map[string]any, error) {
-	rows, err := a.Store.Query(ctx, `SELECT theme_key, theme_title FROM spreads
-		WHERE enabled=true AND theme_key<>''
-		GROUP BY theme_key, theme_title
-		ORDER BY min(sort_order), theme_key`)
+func (a *App) monthlySaves(ctx context.Context, uid int64) (map[string]sql.NullTime, error) {
+	rows, err := a.Store.Query(ctx, `SELECT month, saved_at FROM monthly_report_saves WHERE user_id=$1`, uid)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	type topic struct {
-		key, matchTitle, display string
-	}
-	var topics []topic
+	out := map[string]sql.NullTime{}
 	for rows.Next() {
-		var key, title string
-		if err := rows.Scan(&key, &title); err != nil {
+		var month string
+		var savedAt sql.NullTime
+		if err := rows.Scan(&month, &savedAt); err != nil {
 			return nil, err
 		}
-		topics = append(topics, topic{key: key, matchTitle: title, display: focusTopicDisplayTitle(key, title)})
+		out[month] = savedAt
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	counts := make([]int, len(topics))
-	total := 0
-	for _, q := range questions {
-		for i, t := range topics {
-			if t.matchTitle != "" && strings.Contains(q, t.matchTitle) {
-				counts[i]++
-				total++
-			}
-		}
-	}
-	out := []map[string]any{}
-	for i, t := range topics {
-		if counts[i] == 0 {
-			continue
-		}
-		ratio := 0.0
-		if total > 0 {
-			ratio = float64(counts[i]) / float64(total)
-		}
-		out = append(out, map[string]any{"title": t.display, "count": counts[i], "ratio": ratio})
-	}
-	return out, nil
+	return out, rows.Err()
 }
 
-// focusTopicDisplayTitle 月报关注主题展示名。关系类产品要求两个字「关系」；
-// 其余主题暂无探索 theme_title（无单独字数文档约束）。
-func focusTopicDisplayTitle(themeKey, themeTitle string) string {
-	switch strings.TrimSpace(themeKey) {
-	case "relationship":
-		return "关系"
-	default:
-		return themeTitle
-	}
-}
-
-func (a *App) monthlyMonthList(ctx context.Context, uid int64, loc *time.Location, now time.Time) ([]map[string]any, error) {
+func monthlyMonthList(sources []monthlySource, saves map[string]sql.NullTime, loc *time.Location, now time.Time) []map[string]any {
 	out := make([]map[string]any, 0, 12)
 	for i := 0; i < 12; i++ {
 		t := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc).AddDate(0, -i, 0)
 		month := t.Format("2006-01")
-		start := t
-		end := t.AddDate(0, 1, 0)
-		var n int
-		if err := a.Store.QueryRow(ctx, `SELECT count(*) FROM readings
-			WHERE user_id=$1 AND deleted_at IS NULL AND created_at>=$2 AND created_at<$3`, uid, start.UTC(), end.UTC()).Scan(&n); err != nil {
-			return nil, err
-		}
-		var savedAt sql.NullTime
-		saved := false
-		if err := a.Store.QueryRow(ctx, `SELECT saved_at FROM monthly_report_saves WHERE user_id=$1 AND month=$2`, uid, month).Scan(&savedAt); err == nil {
-			saved = true
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
-		}
-		out = append(out, map[string]any{"month": month, "exploration_count": n, "saved": saved})
+		_, saved := saves[month]
+		out = append(out, map[string]any{
+			"month":             month,
+			"exploration_count": len(monthlyInMonth(sources, month)),
+			"saved":             saved,
+		})
 	}
-	return out, nil
+	return out
 }
 
 func (a *App) buildYearlyReport(ctx context.Context, uid int64, year int, r *http.Request) (map[string]any, error) {
