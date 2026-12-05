@@ -3,6 +3,7 @@ package tata
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -24,6 +25,9 @@ func TestRedeemCodesByIAPSKU(t *testing.T) {
 	if got["sku_code"] != "sub_month" || got["kind"] != "month_subscription" || got["membership_held"] != false {
 		t.Fatalf("month redeem: %#v", got)
 	}
+	if quotaOf(t, store, uid) != 100 {
+		t.Fatalf("month grant: %d", quotaOf(t, store, uid))
+	}
 	member, err := hasActiveMembership(t.Context(), store, uid)
 	if err != nil || !member {
 		t.Fatalf("membership after month: member=%v err=%v", member, err)
@@ -37,6 +41,9 @@ func TestRedeemCodesByIAPSKU(t *testing.T) {
 	stacked := create(t, ts, token, "/api/app/v1/redeem", map[string]any{"code": month2Code})
 	if stacked["membership_held"] != true {
 		t.Fatalf("stack: %#v", stacked)
+	}
+	if quotaOf(t, store, uid) != 200 {
+		t.Fatalf("stacked month should credit now: %d", quotaOf(t, store, uid))
 	}
 
 	// quota pack requires membership
@@ -106,5 +113,35 @@ func TestRedeemCodesByIAPSKU(t *testing.T) {
 	pack2Code := pack2["items"].([]any)[0].(map[string]any)["code"].(string)
 	if msg, _ := call(t, ts, other, http.MethodPost, "/api/app/v1/redeem", map[string]any{"code": pack2Code}); msg != "仅会员可兑换额度补充包" {
 		t.Fatalf("pack gate: %s", msg)
+	}
+
+	// Existing month member whose pool cannot cover one play still gets the grant immediately.
+	lowToken, lowUID := registerUser(t, ts, store, "redeem-low")
+	if _, err := store.Exec(t.Context(), `UPDATE app_users SET reading_trial_used=true WHERE id=$1`, lowUID); err != nil {
+		t.Fatal(err)
+	}
+	setMember(t, store, lowUID, "month")
+	if _, err := store.Exec(t.Context(), `UPDATE subscriptions SET expires_at=now() + interval '10 days' WHERE user_id=$1`, lowUID); err != nil {
+		t.Fatal(err)
+	}
+	setQuota(t, store, lowUID, 1)
+	setDiamondCost(t, store, 3)
+	low := create(t, ts, admin.access, "/api/admin/v1/redeem-codes", map[string]any{
+		"sku_code": "sub_month", "max_redemptions": 1,
+	})
+	lowCode := low["items"].([]any)[0].(map[string]any)["code"].(string)
+	if lowOut := create(t, ts, lowToken, "/api/app/v1/redeem", map[string]any{"code": lowCode}); lowOut["membership_held"] != true || lowOut["amount"].(float64) != 100 {
+		t.Fatalf("low member redeem: %#v", lowOut)
+	}
+	if quotaOf(t, store, lowUID) != 101 {
+		t.Fatalf("low member balance: %d", quotaOf(t, store, lowUID))
+	}
+	reading := create(t, ts, lowToken, "/api/app/v1/readings", map[string]any{"question": "月卡兑换后占卜", "type": "normal"})
+	spreadID := ensureTimeFlow(t, store)
+	if msg, _ := call(t, ts, lowToken, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", asID(reading["id"])), map[string]any{"spread_id": spreadID, "draw_mode": "normal"}); strings.Contains(msg, "额度") {
+		t.Fatalf("month redeem still paywalled: %s", msg)
+	}
+	if playEntitlement(t, store, asID(reading["id"])) != entQuota {
+		t.Fatalf("expected member quota spend")
 	}
 }
