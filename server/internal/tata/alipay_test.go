@@ -551,6 +551,126 @@ func TestCreateThenPurchaseWithOrderUUID(t *testing.T) {
 	}
 }
 
+func TestAlipayMonthDuringYearIsDeferred(t *testing.T) {
+	store, _ := newMergeServer(t)
+	app := testApp(store)
+	app.Alipay = &mockAlipay{
+		ready: true, appID: "app-test", seller: "seller-1", orderStr: "signed-order-str",
+	}
+	ts := httptest.NewServer(app.Handler())
+	t.Cleanup(ts.Close)
+
+	email := fmt.Sprintf("alipay-year-month-%d@tata.local", time.Now().UnixNano())
+	token := register(t, ts, email)
+	uid := userIDByEmail(t, store, email)
+	setMember(t, store, uid, "year")
+	yearEnd := time.Now().Add(400 * 24 * time.Hour).UTC()
+	if _, err := store.Exec(t.Context(), `UPDATE subscriptions SET expires_at=$2 WHERE user_id=$1`, uid, yearEnd); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Exec(t.Context(), `INSERT INTO quota_balances(user_id, quota_balance) VALUES ($1,1550)
+		ON CONFLICT (user_id) DO UPDATE SET quota_balance=1550`, uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Exec(t.Context(), `INSERT INTO quota_lots(user_id, source, total, remaining, expires_at, reason)
+		VALUES ($1,'subscription',1550,1550,$2,'iap_period_refresh')`, uid, yearEnd); err != nil {
+		t.Fatal(err)
+	}
+	skuCode := insertPricedIAPSKU(t, store, "month_subscription", fmt.Sprintf("test.alipay.month.%d", time.Now().UnixNano()), 3900, 100)
+	prepay := create(t, ts, token, "/api/app/v1/iap/alipay/prepay", map[string]any{"sku_code": skuCode})
+	orderUUID, _ := prepay["order_uuid"].(string)
+	outTradeNo, _ := prepay["out_trade_no"].(string)
+
+	form := url.Values{}
+	form.Set("app_id", "app-test")
+	form.Set("seller_id", "seller-1")
+	form.Set("out_trade_no", outTradeNo)
+	form.Set("trade_no", fmt.Sprintf("trade-month-%d", time.Now().UnixNano()))
+	form.Set("trade_status", "TRADE_SUCCESS")
+	form.Set("total_amount", "39.00")
+	form.Set("sign", "x")
+	form.Set("sign_type", "RSA2")
+	res, err := http.Post(ts.URL+"/api/app/v1/payment/alipay/notify", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || string(body) != "success" {
+		t.Fatalf("notify status=%d body=%s", res.StatusCode, body)
+	}
+
+	queried := create(t, ts, token, "/api/app/v1/iap/alipay/query", map[string]any{"order_uuid": orderUUID})
+	order, _ := queried["order"].(map[string]any)
+	if order["credit_status"] != "deferred" {
+		t.Fatalf("credit: %#v", order["credit_status"])
+	}
+	periodStart, _ := time.Parse(time.RFC3339Nano, fmt.Sprint(order["period_start"]))
+	if periodStart.Sub(yearEnd).Abs() > time.Minute {
+		t.Fatalf("period_start %v want year end %s", order["period_start"], yearEnd)
+	}
+	if quotaOf(t, store, uid) != 1550 {
+		t.Fatalf("balance changed: %d", quotaOf(t, store, uid))
+	}
+	var kind, pendingKind string
+	var expires, pendingExp time.Time
+	var subs int
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM subscriptions WHERE user_id=$1 AND status='active'`, uid).Scan(&subs); err != nil {
+		t.Fatal(err)
+	}
+	if subs != 1 {
+		t.Fatalf("active subscriptions %d", subs)
+	}
+	if err := store.QueryRow(t.Context(), `SELECT sku_kind, pending_sku_kind, expires_at, pending_expires_at FROM subscriptions WHERE user_id=$1`, uid).
+		Scan(&kind, &pendingKind, &expires, &pendingExp); err != nil {
+		t.Fatal(err)
+	}
+	if kind != "year" || pendingKind != "month" {
+		t.Fatalf("schedule kind=%s pending=%s", kind, pendingKind)
+	}
+	if expires.Sub(yearEnd).Abs() > time.Minute {
+		t.Fatalf("year end moved: %s", expires)
+	}
+	if pendingExp.Before(expires.AddDate(0, 1, 0).Add(-time.Hour)) {
+		t.Fatalf("month not queued after year: %s vs %s", pendingExp, expires)
+	}
+	quota := listOne(t, ts, token, "/api/app/v1/iap/entitlements")
+	member, _ := quota["membership"].(map[string]any)
+	if member["sku_kind"] != "year" || member["pending_sku_kind"] != "month" {
+		t.Fatalf("entitlement: %#v", member)
+	}
+
+	if _, err := store.Exec(t.Context(), `UPDATE subscriptions SET expires_at=now() - interval '1 minute' WHERE user_id=$1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := store.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rollDueSubscription(t.Context(), tx, uid); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if quotaOf(t, store, uid) != 100 {
+		t.Fatalf("rolled balance %d", quotaOf(t, store, uid))
+	}
+	var left int
+	if err := store.QueryRow(t.Context(), `SELECT COALESCE(SUM(remaining),0) FROM quota_lots WHERE user_id=$1 AND reason='iap_period_refresh' AND total=1550`, uid).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Fatalf("year quota still live %d", left)
+	}
+	if err := store.QueryRow(t.Context(), `SELECT sku_kind, pending_sku_kind FROM subscriptions WHERE user_id=$1`, uid).Scan(&kind, &pendingKind); err != nil {
+		t.Fatal(err)
+	}
+	if kind != "month" || pendingKind != "" {
+		t.Fatalf("after roll kind=%s pending=%s", kind, pendingKind)
+	}
+}
+
 func fakeSignedTxn(t *testing.T, payload any) string {
 	t.Helper()
 	raw, err := json.Marshal(payload)

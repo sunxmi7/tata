@@ -1191,6 +1191,10 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 		if held {
 			write.CreditStatus = iapCreditDeferred
 			write.Message = "下一期尚未开始"
+			if start, end, ok := queuedMembershipWindow(ctx, tx, subID, periodEnd); ok {
+				write.PeriodStart = &start
+				write.PeriodEnd = &end
+			}
 		}
 		if sku.Kind == iapKindYear {
 			end := *periodEnd
@@ -1448,6 +1452,33 @@ func upsertIAPSubscription(ctx context.Context, tx Tx, uid int64, sku *iapSKU, i
 	if sku.Kind == "year_subscription" {
 		skuKind = "year"
 	}
+	now := time.Now().UTC()
+	var liveID int64
+	var liveKind, liveStatus string
+	var liveExp time.Time
+	liveErr := tx.QueryRow(ctx, `SELECT id, sku_kind, status, expires_at FROM subscriptions
+		WHERE user_id=$1 AND status='active' AND expires_at > $2
+		  AND merge_state NOT IN ('superseded','expired')
+		ORDER BY CASE sku_kind WHEN 'year' THEN 0 ELSE 1 END, expires_at DESC
+		LIMIT 1 FOR UPDATE`, uid, now).Scan(&liveID, &liveKind, &liveStatus, &liveExp)
+	if liveErr == nil && status == "active" && liveStatus == "active" && liveExp.After(now) && (end.After(liveExp) || skuKind != liveKind) {
+		pendingEnd := end
+		if !end.After(liveExp) {
+			// A shorter plan bought during a longer one starts when the current term ends.
+			pendingEnd = membershipPendingEnd(liveExp, sku)
+		}
+		var pending any
+		if sku.Grant.Valid && sku.Grant.Int64 > 0 {
+			pending = int(sku.Grant.Int64)
+		}
+		_, err := tx.Exec(ctx, `UPDATE subscriptions
+			SET pending_expires_at=$1, pending_quota=$2, pending_order_id=$3, pending_sku_kind=$4
+			WHERE id=$5`, pendingEnd, pending, orderID, skuKind, liveID)
+		return liveID, true, err
+	}
+	if liveErr != nil && !errors.Is(liveErr, sql.ErrNoRows) {
+		return 0, false, liveErr
+	}
 	var id int64
 	err := tx.QueryRow(ctx, `SELECT id FROM subscriptions
 		WHERE user_id=$1 AND platform=$2 AND store_original_transaction_id=$3
@@ -1467,7 +1498,6 @@ func upsertIAPSubscription(ctx context.Context, tx Tx, uid int64, sku *iapSKU, i
 	if err = tx.QueryRow(ctx, `SELECT status, expires_at FROM subscriptions WHERE id=$1`, id).Scan(&curStatus, &curExp); err != nil {
 		return 0, false, err
 	}
-	now := time.Now().UTC()
 	if status == "active" && curStatus == "active" && curExp.After(now) && end.After(curExp) {
 		var pending any
 		if sku.Grant.Valid && sku.Grant.Int64 > 0 {
@@ -1483,6 +1513,39 @@ func upsertIAPSubscription(ctx context.Context, tx Tx, uid int64, sku *iapSKU, i
 			pending_expires_at=NULL, pending_quota=NULL, pending_order_id=NULL, pending_sku_kind=''
 		WHERE id=$6`, skuKind, status, end, sku.ID, orderID, id)
 	return id, false, err
+}
+
+// queuedMembershipWindow is the deferred term when a purchase was parked
+// behind the current membership instead of starting immediately.
+func queuedMembershipWindow(ctx context.Context, tx Tx, subID int64, purchaseEnd *time.Time) (time.Time, time.Time, bool) {
+	var current time.Time
+	var pending sql.NullTime
+	err := tx.QueryRow(ctx, `SELECT expires_at, pending_expires_at FROM subscriptions WHERE id=$1`, subID).Scan(&current, &pending)
+	if err != nil || !pending.Valid || !pending.Time.After(current) {
+		return time.Time{}, time.Time{}, false
+	}
+	if purchaseEnd != nil && purchaseEnd.After(current) {
+		return time.Time{}, time.Time{}, false
+	}
+	return current, pending.Time, true
+}
+
+func membershipPendingEnd(from time.Time, sku *iapSKU) time.Time {
+	n := 1
+	if sku != nil && sku.PeriodCount.Valid && sku.PeriodCount.Int64 > 0 {
+		n = int(sku.PeriodCount.Int64)
+	}
+	unit := ""
+	if sku != nil {
+		unit = strings.TrimSpace(sku.PeriodUnit)
+		if unit == "" && sku.Kind == iapKindYear {
+			unit = "year"
+		}
+	}
+	if unit == "year" {
+		return from.AddDate(n, 0, 0)
+	}
+	return from.AddDate(0, n, 0)
 }
 
 func quotaReason(source, kind string) string {
