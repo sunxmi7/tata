@@ -378,6 +378,14 @@ func hasActiveMembership(ctx context.Context, q rowQuery, uid int64) (bool, erro
 	return ok, err
 }
 
+func hasActiveYearMembership(ctx context.Context, q rowQuery, uid int64) (bool, error) {
+	kind, _, _, ok, err := loadActiveMembership(ctx, q, uid)
+	if err != nil || !ok {
+		return false, err
+	}
+	return kind == "year", nil
+}
+
 func loadActiveMembership(ctx context.Context, q rowQuery, uid int64) (kind string, exp time.Time, auto sql.NullBool, ok bool, err error) {
 	err = q.QueryRow(ctx, `SELECT sku_kind, expires_at, auto_renew FROM subscriptions
 		WHERE user_id=$1 AND status='active' AND expires_at > now() AND merge_state NOT IN ('superseded','expired')
@@ -479,10 +487,49 @@ func loadDailyFreeCount(ctx context.Context, ex execer) (int, error) {
 	return loadPositiveSetting(ctx, ex, `SELECT daily_free_count FROM quota_settings WHERE id=1`, 1)
 }
 
+// loadSpendableFreeRemaining is the number App still reads as daily_free_remaining.
+// Daily free itself is retired. The field is the sum of counts a free user can
+// spend now: a usable registration gift, unexpired invite grants, and leftover
+// redeem free counts.
+func loadSpendableFreeRemaining(ctx context.Context, ex execer, uid int64) (int, error) {
+	if uid <= 0 {
+		return 0, nil
+	}
+	var gift int
+	err := ex.QueryRow(ctx, `SELECT remaining FROM registration_gifts
+		WHERE user_id=$1 AND granted_at IS NOT NULL AND usable_at<=now() AND expires_at>now() AND remaining>0`, uid).Scan(&gift)
+	if errors.Is(err, sql.ErrNoRows) {
+		gift = 0
+	} else if err != nil {
+		return 0, err
+	}
+	invite, err := inviteBalance(ctx, ex, uid)
+	if err != nil {
+		return 0, err
+	}
+	var admin int
+	err = ex.QueryRow(ctx, `SELECT admin_grant_remaining FROM rewards WHERE user_id=$1`, uid).Scan(&admin)
+	if errors.Is(err, sql.ErrNoRows) {
+		admin = 0
+	} else if err != nil {
+		return 0, err
+	}
+	if gift < 0 {
+		gift = 0
+	}
+	if invite < 0 {
+		invite = 0
+	}
+	if admin < 0 {
+		admin = 0
+	}
+	return gift + invite + admin, nil
+}
+
 // loadDailyFreeRemaining returns the non-negative leftover daily free plays for
 // the given business day. Merged accounts read daily_free_balance; others use
 // quota_settings.daily_free_count minus quota_use rows. Invite / admin grants
-// are not included.
+// are not included. App GET /quota no longer uses this number.
 func loadDailyFreeRemaining(ctx context.Context, ex execer, uid int64, cycle string) (int, error) {
 	if uid <= 0 || strings.TrimSpace(cycle) == "" {
 		return 0, nil
@@ -1604,7 +1651,9 @@ func hasPlayCredit(ctx context.Context, tx Tx, opts chargeOpts) (bool, error) {
 }
 
 // chargeAtSpread bills a covered play after the spread is stored and before shuffle.
-// A short member pool stops here. A user with no entitlement is left for interpretation.
+// Ordinary readings wait until interpretation, except an active year member, who is
+// billed here. A short year-member pool stops here. Explore and other types keep
+// the previous cover check.
 func (a *App) chargeAtSpread(w http.ResponseWriter, r *http.Request, readingID int64) (bool, error) {
 	uid, err := a.appActor(r)
 	if err != nil {
@@ -1618,6 +1667,27 @@ func (a *App) chargeAtSpread(w http.ResponseWriter, r *http.Request, readingID i
 		return false, err
 	}
 	defer tx.Rollback(r.Context())
+	var readingType string
+	if err := tx.QueryRow(r.Context(), `SELECT type FROM readings WHERE id=$1`, readingID).Scan(&readingType); err != nil {
+		return false, err
+	}
+	if readingType == "normal" {
+		year, err := hasActiveYearMembership(r.Context(), tx, uid)
+		if err != nil {
+			return false, err
+		}
+		if !year {
+			// Keep a pending registration gift so interpretation can spend it
+			// without requiring App GET /quota first.
+			if err := ensureRegistrationGift(r.Context(), tx, uid); err != nil {
+				return false, err
+			}
+			if err := tx.Commit(r.Context()); err != nil {
+				return false, err
+			}
+			return false, nil
+		}
+	}
 	opts := chargeOpts{
 		UserID: uid, ReadingID: readingID, ChargeKey: chargeKeyPlay, Cycle: a.userCycle(r, uid),
 		AllowTrial: true, ResumeAction: resumeShuffle,

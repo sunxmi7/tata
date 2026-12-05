@@ -1120,11 +1120,11 @@ paths:
 
         ## 非会员（is_member=false）
         - **不返回** `quota_remaining` / `quota_total` / `quota_percent` / `balance`。
-        - **必返** `daily_free_remaining`：非负整数；按当前业务日 `cycle` 与扣减记录计算
-          （并账读 `daily_free_balance`；否则 `daily_free_count −` 本业务日 `quota_use` 条数）。
-          用完为 `0`，字段不能省略。
-        - 邀请奖励、管理员赠送仍用各自字段：`invite_remaining`、`admin_grant_free_remaining`
-          （以及 `invite_count` / `max_invites`）。不含在 `daily_free_remaining` 内。
+        - **必返** `daily_free_remaining`：非负整数。App 继续只读这个字段。
+          它是当前还能用的免费次数合计：已到可用时间且未过期的注册赠送剩余
+          + 未过期邀请剩余 + 兑换免费次数剩余。用完为 `0`，字段不能省略。
+          不再按业务日或 `daily_free_count` 计算。
+        - `invite_remaining`、`admin_grant_free_remaining` 仍单独返回，数值已经加进 `daily_free_remaining`。
         - `priority` 示例：「注册赠送 → 邀请奖励 → 兑换免费次数」。
 
         ## 会员（is_member=true）
@@ -5341,7 +5341,7 @@ components:
       properties:
         cycle:
           type: string
-          description: 业务日，默认按用户时区、重置点为北京时间 08:00。非会员 daily_free_remaining 按此日计算。
+          description: 业务日，默认按用户时区、重置点为北京时间 08:00。daily_free_remaining 不再按这个业务日扣减。
           example: '2026-10-26'
         reset_at:
           type: string
@@ -5359,9 +5359,10 @@ components:
           type: integer
           minimum: 0
           description: |
-            非会员必返。当前业务日剩余的每日免费占卜次数（非负整数）。
-            按 daily_free_balance（并账）或 quota_settings.daily_free_count 减去本业务日 quota_use 条数计算。
-            已用完为 0（不会省略字段）。不含邀请奖励与人工补发（见 invite_remaining / admin_grant_free_remaining）。
+            非会员必返。App 仍读这个字段，表示当前还能用的免费次数合计（非负整数）。
+            等于未过期且已到可用时间的注册赠送剩余 + 未过期邀请剩余 + 兑换免费次数剩余。
+            已用完为 0（不会省略字段）。不再读取 daily_free_count。
+            invite_remaining 与 admin_grant_free_remaining 仍单独返回，数值已计入本字段。
             会员响应不返回本字段。
         daily_used_flags:
           type: integer
@@ -5375,7 +5376,7 @@ components:
           description: 登录用户的注册赠送记录。间隔未配置时 granted_at 为 null、remaining 为 0。未登录不返回。
         invite_remaining:
           type: integer
-          description: 邀请奖励剩余次数。不过日清。仅免费用户返回。不计入 daily_free_remaining。
+          description: 邀请奖励剩余次数。不过日清。仅免费用户返回。已计入 daily_free_remaining。
         invite_count:
           type: integer
           description: 已成功邀请人数。上限 5。
@@ -5424,7 +5425,7 @@ components:
           description: 当前会员摘要。非会员为 null 或不出现。
         admin_grant_free_remaining:
           type: integer
-          description: 人工补发的免费次数剩余。仅免费用户返回。不计入 daily_free_remaining。
+          description: 兑换免费次数剩余。仅免费用户返回。已计入 daily_free_remaining。
         subscription_prompt_required:
           type: boolean
           description: 合并账号后订阅需要用户选择时为 true。

@@ -199,10 +199,19 @@ func TestAdminGrantLeavesIAPOrderAndPaywall(t *testing.T) {
 	}
 
 	exhaustFree(t, ts, token)
+	// The placeholder is the onboard trial and stays QUESTION_CREATED, so the next
+	// create would reuse it and skip the interpret charge. Close it first.
+	if _, err := store.Exec(t.Context(), `UPDATE app_users SET reading_trial_used=true WHERE id=$1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Exec(t.Context(), `UPDATE readings SET skip_detect=true, status='COMPLETED' WHERE user_id=$1 AND status='QUESTION_CREATED'`, uid); err != nil {
+		t.Fatal(err)
+	}
 	setDiamonds(t, store, uid, 1, 0)
 	blocked := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "补发不应续跑", "type": "normal"})
 	spreadID := ensureTimeFlow(t, store)
-	msg, _ := call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", asID(blocked["id"])), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	must(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", asID(blocked["id"])), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	msg, _ := call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/interpret", asID(blocked["id"])), map[string]any{})
 	if !strings.Contains(msg, "额度不足") || blocked["generated"] != false {
 		t.Fatalf("expected paywall: %s %#v", msg, blocked)
 	}

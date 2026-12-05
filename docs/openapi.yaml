@@ -1530,9 +1530,9 @@ components:
       type: object
       description: |
         GET /api/app/v1/quota 的 data。App 详细口径与 examples 见 openapi-app.yaml。
-        非会员：不返回额度余额字段；必返 daily_free_remaining（用完为 0）；邀请 / 人工补发用各自字段。
-        会员：同一快照返回 quota_remaining（用完为 0）、quota_total（int 或 null）与 quota_percent（0–100 或 null）；不返回每日免费。
-        免费扣费顺序：今日免费 → 邀请奖励 → 人工补发 → 开通会员。
+        非会员：不返回额度余额字段；必返 daily_free_remaining（用完为 0）。该字段是当前还能用的注册赠送、邀请、兑换免费次数之和。邀请 / 兑换次数仍单独返回。
+        会员：同一快照返回 quota_remaining（用完为 0）、quota_total（int 或 null）与 quota_percent（0–100 或 null）；不返回 daily_free_remaining。
+        免费扣费顺序：注册赠送 → 邀请奖励 → 兑换免费次数 → 开通会员。
         会员每次扣 quota_settings.quota_cost；未配置为 null，quota_outcome=quota_cost_unconfigured。
         followup_limit 为每条解读可追问次数，种子默认 5，null 不限制。
       properties:
@@ -1559,9 +1559,9 @@ components:
           type: integer
           minimum: 0
           description: |
-            非会员必返。当前业务日剩余的每日免费占卜次数（非负整数）。
-            并账读 daily_free_balance；否则为 daily_free_count 减去本业务日 quota_use 条数。
-            已用完为 0（不省略字段）。不含邀请奖励与人工补发。
+            非会员必返。App 仍读这个字段，表示当前还能用的免费次数合计（非负整数）。
+            等于未过期且已到可用时间的注册赠送剩余 + 未过期邀请剩余 + 兑换免费次数剩余。
+            已用完为 0（不省略字段）。不再读取 daily_free_count 或当日 quota_use。
         daily_used_flags:
           type: integer
           description: 今日已占用的免费次数标记位数，内部计数。
@@ -1651,7 +1651,7 @@ components:
           description: 当前会员摘要。非会员为 null 或不出现。
         admin_grant_free_remaining:
           type: integer
-          description: 人工补发的免费次数剩余。仅免费用户返回。不计入 daily_free_remaining。
+          description: 兑换免费次数剩余。仅免费用户返回。已计入 daily_free_remaining。
         subscription_prompt_required:
           type: boolean
           description: 合并账号后订阅需要用户选择时为 true。

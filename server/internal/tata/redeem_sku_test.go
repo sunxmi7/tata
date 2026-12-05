@@ -141,6 +141,7 @@ func TestRedeemCodesByIAPSKU(t *testing.T) {
 	if msg, _ := call(t, ts, lowToken, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", asID(reading["id"])), map[string]any{"spread_id": spreadID, "draw_mode": "normal"}); strings.Contains(msg, "额度") {
 		t.Fatalf("month redeem still paywalled: %s", msg)
 	}
+	_, _ = call(t, ts, lowToken, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/interpret", asID(reading["id"])), map[string]any{})
 	if playEntitlement(t, store, asID(reading["id"])) != entQuota {
 		t.Fatalf("expected member quota spend")
 	}

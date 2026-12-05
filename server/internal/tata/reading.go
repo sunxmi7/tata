@@ -654,12 +654,12 @@ func (a *App) appQuota(w http.ResponseWriter, r *http.Request) error {
 		if uid > 0 {
 			_ = a.Store.QueryRow(r.Context(), `SELECT count(*) FROM invite_rewards WHERE inviter_id=$1`, uid).Scan(&invited)
 		}
-		dailyRemaining, derr := loadDailyFreeRemaining(r.Context(), a.Store, uid, cycle)
+		dailyRemaining, derr := loadSpendableFreeRemaining(r.Context(), a.Store, uid)
 		if derr != nil {
 			return derr
 		}
-		// Always emit the key as a JSON number (including 0). map[string]any
-		// has no omitempty, so exhausted days stay visible to App.
+		// App still reads this one field. It is the usable registration gift,
+		// invite balance, and leftover redeem counts added together.
 		out["daily_free_remaining"] = dailyRemaining
 		out["invite_remaining"] = inviteRemaining
 		out["invite_count"] = invited
