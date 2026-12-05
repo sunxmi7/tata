@@ -64,6 +64,19 @@ const [Form, formApi] = useVbenForm({
       rules: 'required',
     },
     {
+      component: 'Textarea',
+      componentProps: {
+        maxlength: 200,
+        placeholder: '一句介绍，最多 200 字',
+        rows: 3,
+        showCount: true,
+      },
+      fieldName: 'description',
+      // 字数统计外层默认按内容收缩，拉满后和编码、名称同一行宽。
+      formItemClass: '[&_.ant-input-textarea]:w-full [&_textarea]:w-full',
+      label: '描述',
+    },
+    {
       component: 'Upload',
       componentProps: imageUploadProps('decks'),
       fieldName: 'back_url',
@@ -109,6 +122,7 @@ const [Modal, modalApi] = useVbenModal<StyleFormData>({
       await updateCopy('decks', {
         code: data.code,
         name: data.name,
+        description: String(data.description ?? '').trim(),
         back_url: fileListToURL(data.back_url),
         enabled: data.enabled,
         sort_order: formData.value?.sort_order,
@@ -138,6 +152,7 @@ const [Modal, modalApi] = useVbenModal<StyleFormData>({
       formApi.setValues({
         code: data.code,
         name: data.name,
+        description: typeof data.description === 'string' ? data.description : '',
         enabled: data.enabled ?? true,
         back_url: fileListFromURL(
           typeof data.back_url === 'string' ? data.back_url : '',
