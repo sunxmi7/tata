@@ -31,14 +31,16 @@ func deckPreviewURL(thumb string) string {
 	return strings.TrimSpace(thumb)
 }
 
-// deckLayoutImage is the picture clients put on the deck chrome (logo and cat).
-// Prefer the configured card back. A leftover cover is often one face, so it is
-// only used when no back is set.
-func deckLayoutImage(d deckRow) string {
-	if back := strings.TrimSpace(d.BackURL); back != "" {
+// deckBackImage is this deck's card back. Empty backs use the Rider-Waite back,
+// then the built-in default image when that set has none either.
+func deckBackImage(own, riderWaite string) string {
+	if back := strings.TrimSpace(own); back != "" {
 		return back
 	}
-	return deckPreviewURL(d.Thumbnail)
+	if back := strings.TrimSpace(riderWaite); back != "" {
+		return back
+	}
+	return defaultCardThumbnailPath
 }
 
 // spreadDiagramURL is the admin preview. An empty spread diagram is not a card back.
@@ -233,7 +235,7 @@ func applyDeckFacesToCfg(cfg map[string]string, cards []cardRow, faces map[int]s
 	}
 }
 
-func (d deckRow) public(r *http.Request) map[string]any {
+func (d deckRow) public(r *http.Request, fallbackBack string) map[string]any {
 	name, desc := d.Name, d.Description
 	if r != nil {
 		name = T(r.Context(), d.Name)
@@ -241,11 +243,11 @@ func (d deckRow) public(r *http.Request) map[string]any {
 			desc = T(r.Context(), d.Description)
 		}
 	}
-	layout := absoluteAssetURL(r, deckLayoutImage(d))
+	layout := absoluteAssetURL(r, deckBackImage(d.BackURL, fallbackBack))
 	return map[string]any{
 		"code": d.Code, "name": name, "thumbnail": layout,
 		"cover_url": layout,
-		"back_url":  emptyAsNil(absoluteAssetURL(r, strings.TrimSpace(d.BackURL))),
+		"back_url":  layout,
 		"available": d.Enabled, "description": desc, "tags": parseDeckTags(d.Tags), "unlock_required": d.UnlockRequired,
 	}
 }
@@ -264,12 +266,18 @@ func (d deckRow) admin(faceCount int, faces []map[string]any) map[string]any {
 	}
 }
 
-func publicDeckList(r *http.Request, rows []deckRow) []map[string]any {
+func publicDeckList(r *http.Request, rows []deckRow, fallbackBack string) []map[string]any {
 	out := make([]map[string]any, 0, len(rows))
 	for _, d := range rows {
-		out = append(out, d.public(r))
+		out = append(out, d.public(r, fallbackBack))
 	}
 	return out
+}
+
+func (a *App) riderWaiteBack(ctx context.Context) string {
+	var back string
+	_ = a.Store.QueryRow(ctx, `SELECT back_url FROM decks WHERE code='rider-waite'`).Scan(&back)
+	return strings.TrimSpace(back)
 }
 
 func (a *App) enabledDeck(ctx context.Context, code string) (deckRow, bool, error) {
@@ -331,7 +339,7 @@ func (a *App) resolveUserDeck(ctx context.Context, uid int64, r *http.Request) (
 			custom = map[string]any{"id": d.ID, "name": d.Name, "code": code, "status": d.Status}
 		}
 	}
-	return code, publicDeckList(r, available), custom, nil
+	return code, publicDeckList(r, available, a.riderWaiteBack(ctx)), custom, nil
 }
 
 func (a *App) adminDeckItems(r *http.Request) ([]map[string]any, error) {
