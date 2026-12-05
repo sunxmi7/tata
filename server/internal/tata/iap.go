@@ -1463,18 +1463,29 @@ func upsertIAPSubscription(ctx context.Context, tx Tx, uid int64, sku *iapSKU, i
 		ORDER BY CASE sku_kind WHEN 'year' THEN 0 ELSE 1 END, expires_at DESC
 		LIMIT 1 FOR UPDATE`, uid, now).Scan(&liveID, &liveKind, &liveStatus, &liveExp)
 	if liveErr == nil && status == "active" && liveStatus == "active" && liveExp.After(now) && (end.After(liveExp) || skuKind != liveKind) {
-		// Same-plan renewal, and an iOS month → year upgrade, extend the current expiry.
-		// Apple refunds the unused month on that upgrade. A different shorter plan stays queued.
-		if skuKind == liveKind || (in.Platform == iapPlatformAppStore && liveKind == "month" && skuKind == "year") {
+		// Same-plan renewal extends to the store expiry. Month → year shows the year immediately.
+		// A store expiry that does not pass the current month still stacks one year on that month,
+		// so the label and the date both move. A different shorter plan stays queued.
+		if skuKind == liveKind && end.After(liveExp) {
 			_, err := tx.Exec(ctx, `UPDATE subscriptions
 				SET sku_kind=$1, status=$2, expires_at=$3, sku_id=$4, last_order_id=$5,
 					pending_expires_at=NULL, pending_quota=NULL, pending_order_id=NULL, pending_sku_kind=''
 				WHERE id=$6`, skuKind, status, end, sku.ID, orderID, liveID)
 			return liveID, false, err
 		}
+		if liveKind == "month" && skuKind == "year" {
+			displayEnd := end
+			if !displayEnd.After(liveExp) {
+				displayEnd = membershipPendingEnd(liveExp, sku)
+			}
+			_, err := tx.Exec(ctx, `UPDATE subscriptions
+				SET sku_kind=$1, status=$2, expires_at=$3, sku_id=$4, last_order_id=$5,
+					pending_expires_at=NULL, pending_quota=NULL, pending_order_id=NULL, pending_sku_kind=''
+				WHERE id=$6`, skuKind, status, displayEnd, sku.ID, orderID, liveID)
+			return liveID, false, err
+		}
 		pendingEnd := end
-		// A shorter plan, and an Alipay year bought during a month, starts when the current term ends.
-		if !end.After(liveExp) || (in.Platform == "android" && liveKind == "month" && skuKind == "year") {
+		if !end.After(liveExp) {
 			pendingEnd = membershipPendingEnd(liveExp, sku)
 		}
 		var pending any

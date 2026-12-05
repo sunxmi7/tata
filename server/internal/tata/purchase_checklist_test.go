@@ -118,6 +118,38 @@ func TestBundleFreezesDeckListAndOwnedFlag(t *testing.T) {
 	}
 }
 
+func TestYearUpgradeShowsYearWhenStoreExpiryIsSooner(t *testing.T) {
+	store, ts := newMergeServer(t)
+	token, uid := registerUser(t, ts, store, "year-sooner")
+	original := fmt.Sprintf("orig-sooner-%d", time.Now().UnixNano())
+	monthEnd := time.Now().Add(30 * 24 * time.Hour).UTC()
+	monthOut := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", "tarot.himoou.member.month", "m-"+original, original, "receipt-m-"+original, &monthEnd))
+	if monthOut["grant_result"] != "granted" {
+		t.Fatalf("month: %#v", monthOut)
+	}
+	yearEnd := time.Now().Add(48 * time.Hour).UTC()
+	yearOut := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", "tarot.himoou.member.year", "y-"+original, original, "receipt-y-"+original, &yearEnd))
+	if yearOut["credit_status"] != "credited" {
+		t.Fatalf("year: %#v", yearOut)
+	}
+	ent, _ := yearOut["entitlements"].(map[string]any)
+	member, _ := ent["membership"].(map[string]any)
+	if member["sku_kind"] != "year" || member["pending_sku_kind"] != nil {
+		t.Fatalf("membership: %#v", member)
+	}
+	gotExp, err := time.Parse(time.RFC3339Nano, fmt.Sprint(member["expires_at"]))
+	if err != nil {
+		gotExp, err = time.Parse(time.RFC3339, fmt.Sprint(member["expires_at"]))
+	}
+	want := monthEnd.AddDate(1, 0, 0)
+	if err != nil || gotExp.Sub(want).Abs() > time.Minute {
+		t.Fatalf("expires %v want %s", member["expires_at"], want)
+	}
+	if quotaOf(t, store, uid) != 1500 {
+		t.Fatalf("year quota %d", quotaOf(t, store, uid))
+	}
+}
+
 func TestYearPassFollowsMembership(t *testing.T) {
 	store, ts := newMergeServer(t)
 	token, uid := registerUser(t, ts, store, "yearpass")
