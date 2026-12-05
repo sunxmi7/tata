@@ -146,10 +146,18 @@ func (a *App) loadDeckUnlocks(ctx context.Context, uid int64) (deckUnlockState, 
 }
 
 func (a *App) deckPreferenceView(ctx context.Context, uid int64, r *http.Request) (map[string]any, error) {
-	code, available, custom, err := a.resolveUserDeck(ctx, uid, r)
+	code, _, custom, err := a.resolveUserDeck(ctx, uid, r)
 	if err != nil {
 		return nil, err
 	}
+	decks, err := a.Store.listDecks(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	if len(decks) == 0 {
+		decks = []deckRow{{Code: "rider-waite", Name: "莱德韦特", Enabled: true}}
+	}
+	available := publicDeckList(r, decks, a.riderWaiteBack(ctx))
 	rows, err := a.loadDeckRightRows(ctx, uid)
 	if err != nil {
 		return nil, err
@@ -173,22 +181,27 @@ func (a *App) deckPreferenceView(ctx context.Context, uid int64, r *http.Request
 	}
 	for i, item := range available {
 		deckCode, _ := item["code"].(string)
+		required, _ := item["unlock_required"].(bool)
 		access := "included"
 		var ends any
+		usable := !required
 		if row, ok := rows[deckCode]; ok && row.usable {
+			usable = true
 			access = deckAccessLabel(row.source)
 			if row.ends.Valid {
 				ends = row.ends.Time
 			}
-		} else if yearActive {
-			required, _ := item["unlock_required"].(bool)
-			if required {
-				access = "year_card"
-				if yearEnds.Valid {
-					ends = yearEnds.Time
-				}
+		} else if required && yearActive {
+			usable = true
+			access = "year_card"
+			if yearEnds.Valid {
+				ends = yearEnds.Time
 			}
 		}
+		if !usable {
+			access = "locked"
+		}
+		item["available"] = usable
 		item["access"] = access
 		if ends != nil {
 			item["access_ends_at"] = ends

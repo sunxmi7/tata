@@ -170,8 +170,8 @@ func TestYearPassFollowsMembership(t *testing.T) {
 	}
 	for _, raw := range pref["available"].([]any) {
 		item := raw.(map[string]any)
-		if item["code"] == "forest-song" {
-			t.Fatalf("expired year still lists deck: %#v", item)
+		if item["code"] == "forest-song" && (item["available"] != false || item["access"] != "locked") {
+			t.Fatalf("expired year should keep the deck locked: %#v", item)
 		}
 	}
 	var status string
