@@ -1392,7 +1392,7 @@ paths:
                         auto_renew: null
                         type_label: 月度会员
                 月卡升年卡:
-                  summary: 当前仍是月卡。pending_sku_kind=year 表示年卡周期还没开始
+                  summary: 支付宝月卡续接年卡。当前仍是月卡，年卡从月卡到期日再接一年
                   value:
                     code: 0
                     message: ''
@@ -1841,6 +1841,7 @@ paths:
                         from: server
                         style: redraw
                         title: 补抽牌面
+                        purpose: 看这件事接下来的阻力
                         turn_id: 1
                         pending: true
                         actions:
@@ -2097,7 +2098,8 @@ paths:
         true 时记录类型须为 normal、explore、daily、tarotist，且解读已完成、牌面已固定。
         必须登录。未登录返回 HTTP 401。延续追问时额度不够则 QuotaBlockEnvelope，并把追问文本记在 resume_payload。
         每条解读追问次数受 quota_settings.followup_limit 限制（种子 5，null 不限制）；超限返回「本条解读追问已达上限」。
-        延续原问题时，data 含 reading_id、has_more、messages，以及 quota_outcome、entitlement、charged、redraw。画面按 messages 画。追问回答最多四条类型三。
+        延续原问题时，data 含 reading_id、has_more、messages，以及 quota_outcome、entitlement、charged、redraw。画面按 messages 画。
+        普通占卜、今日、明日、探索的追问沿用原牌面续写，回答最多八段。只有原牌面确实缺一块信息时，messages 里才会多一条 style=redraw 的补抽卡，并带 purpose。不是每次追问都有补抽。塔罗师追问仍最多四条，不套用这套补抽规则。年度运势没有追问补抽。
         continuation 为 false 时返回 new_reading、charged_here、reading，不写进当前对话。
       parameters:
         - $ref: '#/components/parameters/Authorization'
@@ -2138,8 +2140,10 @@ paths:
       operationId: appFollowupRedraw
       summary: 追问后补抽或跳过
       description: |
+        只处理普通占卜、今日、明日、探索上尚未点选的补抽卡。没有待处理补抽时返回「当前状态不能补抽」。
         action 为 draw 或 skip。skip 不增加牌。类型十七的 pending 变为 false，并带上 choice。
-        draw 时列表末尾多一条类型十九，data 里还有 card 和更新后的 redraw。
+        draw 时列表末尾多一条类型十九，data 里还有 card 和更新后的 redraw。同一问题最多接受 3 次 draw，用完返回「补抽次数已用完」。
+        原抽牌方式是灵数时，draw 必须带 number（1–78）。没带返回「请输入要补抽的灵数」，这次选择不保存。普通抽牌不要传 number。
         data 同时有整段 messages。
       parameters:
         - $ref: '#/components/parameters/Authorization'
@@ -2156,9 +2160,16 @@ paths:
                 action:
                   type: string
                   enum: [draw, skip]
+                number:
+                  type: integer
+                  minimum: 1
+                  maximum: 78
+                  description: 仅原抽牌方式为灵数且 action=draw 时必填。普通抽牌不要传。
             examples:
               去抽牌:
                 value: {action: draw}
+              灵数补抽:
+                value: {action: draw, number: 7}
       responses:
         '200':
           description: data 含整段 messages。
@@ -2481,7 +2492,7 @@ paths:
         grant_result：granted 本次入账；already_processed 这笔已经处理过，不重复发放；pending_confirm 待确认；failed 见上，不是外层 code=1。
         credit_status=deferred 表示下一期尚未开始，grant_result 仍是 granted。credit_status=amount_unconfigured 表示发放量未配置，不加额度。
         单牌只解锁订单上的 deck_code。打包解锁建单时冻住的 deck_codes。年运解锁建单时记下的 report_year，跨年入账也用这一年。
-        年卡和年度畅享是同一个订阅商品。月卡升年卡时，会员摘要带 pending_sku_kind=year。
+        年卡和年度畅享是同一个订阅商品。iOS 月卡购买年卡立刻升级为年卡，差价由 App Store 退，会员摘要 sku_kind=year。支付宝月卡购买年卡、年卡购买月卡都是续接：当前档位用到原到期日，pending_sku_kind 为后买的档位。
         额度包、会员或升级入账只在响应里带 entitlements，不自动继续挂起的占卜，也不再次扣费或写牌。响应里没有 resumed_tasks。
         线上没有 POST /readings/{id}/paywall，不要调用。用户点「继续」时重新请求当时被拦住的接口，解读是 POST /readings/{id}/interpret 或 /interpret/stream。额度够了会扣费并生成；不够仍是 code=1，data.paywall=true，data.kept=true，data.generated=false。
       requestBody:
@@ -4277,7 +4288,7 @@ paths:
       description: |
         必须登录。available 只含当前账号实际可用的牌组。
         每项 access：bundle 打包永久、single 单牌永久、year_card 年卡临时、addon 附加、included 默认牌组。临时权益带 access_ends_at。年卡过期或退款后，只靠年卡才能用的牌组不再出现。
-        bundle_owned 表示这个账号买过四套打包。year_pass.active 为年卡牌组权益是否还在；pending 与 pending_sku_kind 表示月卡升年卡、新周期尚未开始。
+        bundle_owned 表示这个账号买过四套打包。year_pass.active 为年卡牌组权益是否还在。pending 与 pending_sku_kind 表示支付宝月卡续接年卡、新周期尚未开始。iOS 月卡升年卡后年卡权益立即生效，pending 为 false。
         每项还有 name / thumbnail / cover_url / back_url / description / tags。介绍与标签未填时为空串和空数组，不编造。
         布局以 back_url（卡背）为准；cover_url/thumbnail 可为库内残留封面，未配则回落默认牌背。管理端 UI 已不再上传封面。每套独立 78 张卡面走 GET /cards?deck=（优先 deck_faces，否则回落全局 cards）。
       responses:
@@ -4849,6 +4860,9 @@ components:
         choice:
           type: string
           description: 类型十七点选结果。draw=去抽牌，skip=跳过；未点选不出现。
+        purpose:
+          type: string
+          description: 类型十七补抽目的。说明这一张牌用来补充什么。没有补抽建议时不出现。
         card_count:
           type: integer
           description: 类型七/八等场景的张数提示。
@@ -6184,7 +6198,7 @@ components:
               description: 年卡牌组权益结束时间。
             pending:
               type: boolean
-              description: 月卡升年卡，新的年卡周期尚未开始。
+              description: 支付宝月卡续接年卡，新的年卡周期尚未开始。iOS 月卡升年卡没有这个挂起。
             pending_sku_kind:
               type: string
               description: 待生效档位。升年卡时为 year。没有则为空字符串。
@@ -6949,7 +6963,7 @@ components:
           description: UI 展示名。month→月度会员，year→年度会员。
         pending_sku_kind:
           type: string
-          description: 月卡升年卡且新周期未开始时为 year。没有待生效档位时不返回。
+          description: 支付宝续接且新周期未开始时为后买档位（月升年为 year，年接月为 month）。没有待生效档位时不返回。iOS 月卡升年卡不返回该字段。
         pending_expires_at:
           type: string
           format: date-time
