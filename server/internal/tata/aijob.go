@@ -396,7 +396,7 @@ func (a *App) executeInterpret(id int64) {
 	if userID != nil {
 		uid = *userID
 	}
-	jobCtx = mergeAIBill(jobCtx, aiBill{UserID: uid, ReadingID: id, JobID: run.jobID, Kind: "interpret"})
+	jobCtx = mergeAIBill(jobCtx, aiBill{UserID: uid, ReadingID: id, JobID: run.jobID, Kind: "interpret", ChargeKey: chargeKeyPlay})
 
 	mode := interpretPromptMode(kind, deref(question))
 	system := readingflow.InterpretSystem(mode)
@@ -584,7 +584,7 @@ func (a *App) executeYearly(uid int64, year int, row yearlyRow) {
 		return
 	}
 	run.jobID = a.insertAIJob(bg, "yearly", 0, uid, year, 0)
-	bg = mergeAIBill(bg, aiBill{UserID: uid, JobID: run.jobID, Kind: "yearly"})
+	bg = mergeAIBill(bg, aiBill{UserID: uid, JobID: run.jobID, Kind: "yearly", ChargeKey: key})
 	// 年报使用独立长报告规则。任务名仍是 interpret，沿用解读供应商绑定。
 	prompt := buildYearlyPrompt(year, row.rhythmJSON, row.domainJSON)
 	lastWrite := time.Now().Add(-time.Second)

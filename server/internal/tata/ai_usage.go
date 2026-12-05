@@ -22,6 +22,7 @@ type aiBill struct {
 	Kind      string
 	Vendor    string
 	VendorID  int64
+	ChargeKey string
 }
 
 type aiBillKey struct{}
@@ -45,6 +46,9 @@ func mergeAIBill(ctx context.Context, extra aiBill) context.Context {
 	}
 	if extra.VendorID != 0 {
 		prev.VendorID = extra.VendorID
+	}
+	if extra.ChargeKey != "" {
+		prev.ChargeKey = extra.ChargeKey
 	}
 	return context.WithValue(ctx, aiBillKey{}, prev)
 }
@@ -139,7 +143,9 @@ func (a *App) insertAIUsage(bill aiBill, ev readingflow.UsageEvent) {
 		price, currency, ev.Err == nil)
 	if err != nil {
 		log.Printf("ai usage: %v", err)
+		return
 	}
+	a.settleTokenUsage(ctx, bill, ev.Usage.PromptTokens, ev.Usage.CompletionTokens, ev.Usage.TotalTokens)
 }
 
 // attachReadingTokenTotals 把同一条占卜的供应商 token 与价格加总写回列表。没有调用时 token 为 0，价格为 null。

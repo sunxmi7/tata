@@ -703,7 +703,7 @@ func (a *App) answerFollowup(ctx context.Context, readingID, uid, turn int64, te
 	if err != nil {
 		return nil, err
 	}
-	ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "followup"})
+	ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "followup", ChargeKey: "followup:" + fmtID(turn)})
 	_, _, output, err := a.runEinoVars(ctx, "tarotist", map[string]any{"question": prompt, "system": system})
 	if err != nil {
 		return map[string]any{"turn_id": turn, "error": "生成失败，可重试，未重新扣额度", "cards_unchanged": true, "bubbles": []string{}}, nil
@@ -725,7 +725,7 @@ func (a *App) answerFollowupStreaming(ctx context.Context, readingID, uid, turn 
 	if err != nil {
 		return nil, err
 	}
-	ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "followup"})
+	ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "followup", ChargeKey: "followup:" + fmtID(turn)})
 	pending := ""
 	_, _, output, err := a.runEinoStreamVars(ctx, "tarotist", map[string]any{"question": prompt, "system": system}, func(chunk string) error {
 		if onChunk == nil {
@@ -880,7 +880,14 @@ func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) err
 	}
 	var picked []presetRow
 	if useAI {
-		if aiPicked, ok := a.aiRewriteSuggestions(r.Context(), question); ok {
+		rewriteCtx := r.Context()
+		if uid, uerr := a.appActor(r); uerr == nil && uid > 0 {
+			rewriteCtx = mergeAIBill(rewriteCtx, aiBill{
+				UserID: uid, ReadingID: readingID,
+				ChargeKey: "rewrite:" + fmtID(uid) + ":" + fmtID(time.Now().UnixNano()),
+			})
+		}
+		if aiPicked, ok := a.aiRewriteSuggestions(rewriteCtx, question); ok {
 			picked = aiPicked
 		}
 	}

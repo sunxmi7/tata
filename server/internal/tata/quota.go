@@ -35,6 +35,10 @@ import (
 //
 // quota_settings.quota_cost is the member quota cost per charge. NULL means
 // do not invent an amount.
+// quota_settings.tokens_per_quota, when set, replaces that flat cost for
+// interpret, rewrite, yearly generation, and member follow-up. The amount is
+// ceil((input + output tokens) / tokens_per_quota), applied after the model
+// returns usage. A positive balance only authorizes the call.
 
 const (
 	chargeKeyPlay = "play"
@@ -150,7 +154,7 @@ func settleSharedQuota(ctx context.Context, tx Tx, opts chargeOpts) (quotaDecisi
 		return quotaDecision{Status: quotaAlready, Entitlement: ent, Continue: true}, nil
 	}
 	if strings.HasPrefix(opts.ChargeKey, "followup:") {
-		return quotaDecision{Continue: true}, nil
+		return settleFollowupQuota(ctx, tx, opts)
 	}
 	if opts.AllowTrial && opts.ChargeKey == chargeKeyPlay && kind == "tarotist" {
 		var used bool
@@ -231,6 +235,11 @@ func chargeComplimentary(ctx context.Context, tx Tx, opts chargeOpts, blocked st
 }
 
 func chargeMemberQuota(ctx context.Context, tx Tx, opts chargeOpts) (quotaDecision, error) {
+	if on, err := tokenBillingOn(ctx, tx); err != nil {
+		return quotaDecision{}, err
+	} else if on && tokenAuthorizedKey(opts.ChargeKey) {
+		return authorizeMemberTokens(ctx, tx, opts)
+	}
 	cost, configured, err := loadPlayCost(ctx, tx, opts.ReadingID)
 	if err != nil {
 		return quotaDecision{}, err
@@ -994,6 +1003,166 @@ func loadQuotaCost(ctx context.Context, ex execer) (int, bool, error) {
 		return 0, false, nil
 	}
 	return int(cost.Int64), true, nil
+}
+
+// quotaFromTokens is ceil((input + output) / per). A vendor that only reports
+// a total still counts. Zero tokens cost nothing.
+func quotaFromTokens(prompt, completion, total, per int) int {
+	if per <= 0 {
+		return 0
+	}
+	n := prompt + completion
+	if n <= 0 {
+		n = total
+	}
+	if n <= 0 {
+		return 0
+	}
+	return (n + per - 1) / per
+}
+
+func tokenBilledKind(kind string) bool {
+	switch kind {
+	case "interpret", "rewrite", "yearly", "followup":
+		return true
+	default:
+		return false
+	}
+}
+
+func tokenAuthorizedKey(key string) bool {
+	return key == chargeKeyPlay || strings.HasPrefix(key, "yearly:")
+}
+
+func tokenBillingOn(ctx context.Context, ex execer) (bool, error) {
+	_, on, err := loadTokensPerQuota(ctx, ex)
+	return on, err
+}
+
+// settleFollowupQuota keeps follow-up free until token billing is on.
+// Members then need a positive pool to start; the model usage charges afterwards.
+func settleFollowupQuota(ctx context.Context, tx Tx, opts chargeOpts) (quotaDecision, error) {
+	on, err := tokenBillingOn(ctx, tx)
+	if err != nil || !on {
+		return quotaDecision{Continue: true}, err
+	}
+	member, err := hasActiveMembership(ctx, tx, opts.UserID)
+	if err != nil || !member {
+		return quotaDecision{Continue: true}, err
+	}
+	if err := expireQuotaLots(ctx, tx, opts.UserID); err != nil {
+		return quotaDecision{}, err
+	}
+	bal, err := loadQuotaBalance(ctx, tx, opts.UserID)
+	if err != nil {
+		return quotaDecision{}, err
+	}
+	if bal <= 0 {
+		if err := upsertPaywall(ctx, tx, opts, paywallPending); err != nil {
+			return quotaDecision{}, err
+		}
+		return quotaDecision{Status: quotaPaywall, Message: paywallNeedQuota}, nil
+	}
+	return quotaDecision{Continue: true}, nil
+}
+
+// authorizeMemberTokens lets a member with a positive pool start the call
+// without spending the flat play cost. Usage settlement debits the token amount.
+func authorizeMemberTokens(ctx context.Context, tx Tx, opts chargeOpts) (quotaDecision, error) {
+	if err := expireQuotaLots(ctx, tx, opts.UserID); err != nil {
+		return quotaDecision{}, err
+	}
+	bal, err := loadQuotaBalance(ctx, tx, opts.UserID)
+	if err != nil {
+		return quotaDecision{}, err
+	}
+	if bal <= 0 {
+		if opts.PoolOnly {
+			if err := upsertPaywall(ctx, tx, opts, paywallPending); err != nil {
+				return quotaDecision{}, err
+			}
+			return quotaDecision{Status: quotaPaywall, Message: paywallNeedQuota}, nil
+		}
+		return chargeComplimentary(ctx, tx, opts, paywallNeedQuota)
+	}
+	if opts.ReadingID > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE readings SET quota_settled=true, updated_at=now() WHERE id=$1`, opts.ReadingID); err != nil {
+			return quotaDecision{}, err
+		}
+	}
+	return quotaDecision{Status: quotaDeferred, Continue: true}, nil
+}
+
+// settleTokenUsage debits a member pool from one finished model call.
+// The same charge key is spent at most once, so a retry does not bill again.
+// A short pool pays what is left; the text is already produced.
+func (a *App) settleTokenUsage(ctx context.Context, bill aiBill, prompt, completion, total int) {
+	if bill.UserID == 0 || bill.ChargeKey == "" || !tokenBilledKind(bill.Kind) {
+		return
+	}
+	per, on, err := loadTokensPerQuota(ctx, a.Store)
+	if err != nil || !on {
+		if err != nil {
+			log.Printf("token quota: %v", err)
+		}
+		return
+	}
+	member, err := hasActiveMembership(ctx, a.Store, bill.UserID)
+	if err != nil || !member {
+		if err != nil {
+			log.Printf("token quota: %v", err)
+		}
+		return
+	}
+	cost := quotaFromTokens(prompt, completion, total, per)
+	if cost <= 0 {
+		return
+	}
+	tx, err := a.Store.Begin(ctx)
+	if err != nil {
+		log.Printf("token quota: %v", err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	var n int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM quota_charges WHERE reading_id=$1 AND charge_key=$2`, bill.ReadingID, bill.ChargeKey).Scan(&n); err != nil {
+		log.Printf("token quota: %v", err)
+		return
+	}
+	if n > 0 {
+		return
+	}
+	if err := expireQuotaLots(ctx, tx, bill.UserID); err != nil {
+		log.Printf("token quota: %v", err)
+		return
+	}
+	bal, err := loadQuotaBalance(ctx, tx, bill.UserID)
+	if err != nil {
+		log.Printf("token quota: %v", err)
+		return
+	}
+	if bal <= 0 {
+		return
+	}
+	if cost > bal {
+		cost = bal
+	}
+	_, spent, draws, err := spendQuota(ctx, tx, bill.UserID, cost)
+	if err != nil || !spent {
+		if err != nil {
+			log.Printf("token quota: %v", err)
+		}
+		return
+	}
+	if err := recordCharge(ctx, tx, chargeOpts{
+		UserID: bill.UserID, ReadingID: bill.ReadingID, ChargeKey: bill.ChargeKey, Cycle: cycleOf(time.Now()),
+	}, entQuota, cost, iapBucketQuota, "按 token 消耗会员额度", draws); err != nil {
+		log.Printf("token quota: %v", err)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		log.Printf("token quota: %v", err)
+	}
 }
 
 func loadTokensPerQuota(ctx context.Context, ex execer) (int, bool, error) {

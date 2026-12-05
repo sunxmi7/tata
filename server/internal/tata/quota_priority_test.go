@@ -871,6 +871,67 @@ func TestTokensPerQuotaConfig(t *testing.T) {
 	}
 }
 
+func TestTokenQuotaSettlesFromUsage(t *testing.T) {
+	if quotaFromTokens(1500, 500, 0, 1000) != 2 || quotaFromTokens(1, 0, 0, 1000) != 1 || quotaFromTokens(0, 0, 2500, 1000) != 3 || quotaFromTokens(0, 0, 0, 1000) != 0 {
+		t.Fatal("token ceil")
+	}
+	store, ts := newMergeServer(t)
+	t.Cleanup(func() {
+		_, _ = store.Exec(context.Background(), `UPDATE quota_settings SET tokens_per_quota=NULL WHERE id=1`)
+	})
+	if _, err := store.Exec(t.Context(), `UPDATE quota_settings SET tokens_per_quota=1000, quota_cost=NULL WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	_, uid := registerUser(t, ts, store, "tokenbill")
+	setMember(t, store, uid, "month")
+	setQuota(t, store, uid, 10)
+	var readingID int64
+	if err := store.QueryRow(t.Context(), `INSERT INTO readings(user_id, type, status) VALUES ($1,'normal','CARDS_FIXED') RETURNING id`, uid).Scan(&readingID); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := store.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision, err := chargeMemberQuota(t.Context(), tx, chargeOpts{UserID: uid, ReadingID: readingID, ChargeKey: chargeKeyPlay})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !decision.Continue || decision.Status != quotaDeferred || quotaOf(t, store, uid) != 10 {
+		t.Fatalf("authorize: %#v balance=%d", decision, quotaOf(t, store, uid))
+	}
+	app := &App{Store: store}
+	app.settleTokenUsage(t.Context(), aiBill{UserID: uid, ReadingID: readingID, Kind: "interpret", ChargeKey: chargeKeyPlay}, 1500, 500, 2000)
+	if quotaOf(t, store, uid) != 8 {
+		t.Fatalf("charged balance %d", quotaOf(t, store, uid))
+	}
+	app.settleTokenUsage(t.Context(), aiBill{UserID: uid, ReadingID: readingID, Kind: "interpret", ChargeKey: chargeKeyPlay}, 4000, 0, 4000)
+	if quotaOf(t, store, uid) != 8 {
+		t.Fatalf("retry charged again %d", quotaOf(t, store, uid))
+	}
+	tx, err = store.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision, err = settleFollowupQuota(t.Context(), tx, chargeOpts{UserID: uid, ReadingID: readingID, ChargeKey: "followup:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !decision.Continue || quotaOf(t, store, uid) != 8 {
+		t.Fatalf("followup gate: %#v balance=%d", decision, quotaOf(t, store, uid))
+	}
+	app.settleTokenUsage(t.Context(), aiBill{UserID: uid, ReadingID: readingID, Kind: "followup", ChargeKey: "followup:1"}, 1000, 1, 1001)
+	if quotaOf(t, store, uid) != 6 {
+		t.Fatalf("followup balance %d", quotaOf(t, store, uid))
+	}
+}
+
 func TestRegistrationGiftConfig(t *testing.T) {
 	store, ts := newMergeServer(t)
 	t.Cleanup(func() {

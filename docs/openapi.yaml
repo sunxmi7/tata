@@ -1753,7 +1753,7 @@ components:
         tokens_per_quota:
           type: integer
           nullable: true
-          description: 多少 token 折成 1 额度。null 未启用。启用后解读、改写、年运生成、会员追问按输入加输出 token 向上取整。结算尚未读取。
+          description: 多少 token 折成 1 额度。null 未启用，结算仍按会员单次额度。启用后解读、改写、年运生成、会员追问在模型返回用量后按输入加输出 token 向上取整。
         tokens_per_quota_editable:
           type: boolean
           example: true
@@ -9573,7 +9573,7 @@ paths:
         重置时刻不可改（editable=false）。
         每日免费和今日一牌次数已下线，提交 daily_free_count 或 daily_slot_count 会拒绝。
         followup_limit、quota_cost 可改，改完即用于结算。
-        tokens_per_quota 是多少 token 折成 1 额度。null 未启用，结算尚未读取。
+        tokens_per_quota 是多少 token 折成 1 额度。null 未启用，结算仍按会员单次额度。启用后解读、改写、年运生成、会员追问在模型返回用量后按输入加输出 token 向上取整。
         registration_grant_delay_minutes 为空则不自动发放注册赠送；0 为注册完成立即发。
         registration_valid_days 默认 3，registration_grant_count 默认 1。
         registration_spread_ids 只接受 3 张及以内的普通占卜牌阵。结算用这份名单判断注册赠送和邀请能否用于普通占卜。
