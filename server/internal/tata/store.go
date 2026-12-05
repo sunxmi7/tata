@@ -1654,9 +1654,9 @@ func (s *Store) seedTarotistPublic(ctx context.Context) error {
 	return nil
 }
 
-// seedIAP writes the price-sheet amounts and App Store product ids for the
-// canonical SKU codes. A previous placeholder id is replaced on startup so a
-// database that never ran a one-off price SQL still matches the sheet.
+// seedIAP inserts the canonical SKU rows. Price and App Store product id are
+// filled only when the row does not already have them, so a later SQL edit
+// survives restart.
 func (s *Store) seedIAP(ctx context.Context) error {
 	const yearCampaignCopy = "年卡会员可优先参与限定主题活动与线下沙龙，具体场次与名额以活动页公告为准。"
 	type sku struct {
@@ -1682,10 +1682,10 @@ func (s *Store) seedIAP(ctx context.Context) error {
 			display_name=EXCLUDED.display_name,
 			period_unit=EXCLUDED.period_unit,
 			period_count=COALESCE(iap_skus.period_count, EXCLUDED.period_count),
-			price_amount_minor=EXCLUDED.price_amount_minor,
-			price_currency='CNY',
+			price_amount_minor=COALESCE(iap_skus.price_amount_minor, EXCLUDED.price_amount_minor),
+			price_currency=COALESCE(NULLIF(iap_skus.price_currency, ''), 'CNY'),
 			quota_grant=COALESCE(iap_skus.quota_grant, EXCLUDED.quota_grant),
-			app_store_product_id=EXCLUDED.app_store_product_id,
+			app_store_product_id=COALESCE(NULLIF(iap_skus.app_store_product_id, ''), EXCLUDED.app_store_product_id),
 			copy=CASE WHEN iap_skus.copy='' THEN EXCLUDED.copy ELSE iap_skus.copy END,
 			is_recommended=EXCLUDED.is_recommended,
 			updated_at=now()`

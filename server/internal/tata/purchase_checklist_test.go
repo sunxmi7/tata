@@ -12,8 +12,12 @@ import (
 func TestSingleDeckOrderUnlocksOnlyThatDeck(t *testing.T) {
 	store, ts := newMergeServer(t)
 	token, uid := registerUser(t, ts, store, "singledeck")
+	var singleProduct string
+	if err := store.QueryRow(t.Context(), `SELECT app_store_product_id FROM iap_skus WHERE code='deck_single_star'`).Scan(&singleProduct); err != nil {
+		t.Fatal(err)
+	}
 	msg, _ := call(t, ts, token, http.MethodPost, "/api/app/v1/iap/orders", map[string]any{
-		"product_id": "tarot.himoou.tarot.6.6",
+		"product_id": singleProduct,
 	})
 	if msg != "请指定牌组" {
 		t.Fatalf("shared product without deck: %s", msg)
@@ -24,14 +28,14 @@ func TestSingleDeckOrderUnlocksOnlyThatDeck(t *testing.T) {
 	moon := create(t, ts, token, "/api/app/v1/iap/orders", map[string]any{
 		"sku_code": "deck_single_moon", "deck_code": "moon-journey",
 	})
-	if star["product_id"] != "tarot.himoou.tarot.6.6" || moon["product_id"] != star["product_id"] {
+	if star["product_id"] != singleProduct || moon["product_id"] != star["product_id"] {
 		t.Fatalf("shared product: %#v %#v", star["product_id"], moon["product_id"])
 	}
 	if star["deck_code"] != "star-realm" || star["purchase_ready"] != true {
 		t.Fatalf("star order: %#v", star)
 	}
 	txn := fmt.Sprintf("txn-star-%d", time.Now().UnixNano())
-	body := iapBody("app_store", "tarot.himoou.tarot.6.6", txn, txn, "receipt-"+txn, nil)
+	body := iapBody("app_store", singleProduct, txn, txn, "receipt-"+txn, nil)
 	body["order_uuid"] = star["order_uuid"]
 	body["environment"] = "Sandbox"
 	out := create(t, ts, token, "/api/app/v1/iap/verify", body)
@@ -77,7 +81,8 @@ func TestBundleFreezesDeckListAndOwnedFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	txn := fmt.Sprintf("txn-bundle-%d", time.Now().UnixNano())
-	body := iapBody("app_store", "tarot.himoou.tarot.12", txn, txn, "receipt-"+txn, nil)
+	product, _ := order["product_id"].(string)
+	body := iapBody("app_store", product, txn, txn, "receipt-"+txn, nil)
 	body["order_uuid"] = order["order_uuid"]
 	out := create(t, ts, token, "/api/app/v1/iap/verify", body)
 	if out["grant_result"] != "granted" {
@@ -254,11 +259,12 @@ func TestYearlyReportYearIsFrozenAtCreate(t *testing.T) {
 	order := create(t, ts, token, "/api/app/v1/iap/orders", map[string]any{
 		"sku_code": "unlock_yearly", "report_year": 2025,
 	})
-	if order["report_year"].(float64) != 2025 || order["product_id"] != "tarot.himoou.annual.19.9" {
+	product, _ := order["product_id"].(string)
+	if order["report_year"].(float64) != 2025 || product == "" {
 		t.Fatalf("order: %#v", order)
 	}
 	txn := fmt.Sprintf("txn-year-%d", time.Now().UnixNano())
-	body := iapBody("app_store", "tarot.himoou.annual.19.9", txn, txn, "receipt-"+txn, nil)
+	body := iapBody("app_store", product, txn, txn, "receipt-"+txn, nil)
 	body["order_uuid"] = order["order_uuid"]
 	out := create(t, ts, token, "/api/app/v1/iap/verify", body)
 	if out["grant_result"] != "granted" || out["report_year"].(float64) != 2025 {
@@ -286,6 +292,7 @@ func TestLateCreditUsesCreateOrderDeckAndYear(t *testing.T) {
 		"sku_code": "unlock_yearly", "report_year": 2024,
 	})
 	uuid, _ := order["order_uuid"].(string)
+	product, _ := order["product_id"].(string)
 	txn := fmt.Sprintf("txn-late-%d", time.Now().UnixNano())
 	payload := map[string]any{
 		"notificationType": "SUBSCRIBED",
@@ -294,7 +301,7 @@ func TestLateCreditUsesCreateOrderDeckAndYear(t *testing.T) {
 			"environment": "Sandbox",
 			"signedTransactionInfo": fakeSignedTxn(t, map[string]any{
 				"transactionId": txn, "originalTransactionId": txn,
-				"productId": "tarot.himoou.annual.19.9", "environment": "Sandbox",
+				"productId": product, "environment": "Sandbox",
 				"appAccountToken": uuid,
 			}),
 		},

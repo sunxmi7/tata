@@ -189,22 +189,35 @@ func (s *Store) seedDeckShop(ctx context.Context) error {
 			return err
 		}
 	}
-	// ON CONFLICT DO NOTHING keeps the first insert. Refresh the price-sheet
-	// rows so an existing database picks up the shared product id and amounts.
+	// Fill price and App Store product id only while they are still empty.
+	// A manual update must survive the next process start.
 	if _, err := s.Exec(ctx, `UPDATE iap_skus SET
-		price_amount_minor=680, price_currency='CNY', app_store_product_id='tarot.himoou.tarot.6.6', updated_at=now()
-		WHERE code IN ('deck_single_star','deck_single_moon','deck_single_forest','deck_single_flower')`); err != nil {
+		price_amount_minor=COALESCE(price_amount_minor, 680),
+		price_currency=COALESCE(NULLIF(price_currency, ''), 'CNY'),
+		app_store_product_id=COALESCE(NULLIF(app_store_product_id, ''), 'tarot.himoou.tarot.6.6'),
+		updated_at=now()
+		WHERE code IN ('deck_single_star','deck_single_moon','deck_single_forest','deck_single_flower')
+		  AND (price_amount_minor IS NULL OR app_store_product_id IS NULL OR btrim(app_store_product_id)='')`); err != nil {
 		return err
 	}
 	if _, err := s.Exec(ctx, `UPDATE iap_skus SET
-		price_amount_minor=1200, price_currency='CNY', app_store_product_id='tarot.himoou.tarot.12',
-		deck_codes='["star-realm","moon-journey","forest-song","secret-flower"]', updated_at=now()
-		WHERE code='deck_bundle_4'`); err != nil {
+		price_amount_minor=COALESCE(price_amount_minor, 1200),
+		price_currency=COALESCE(NULLIF(price_currency, ''), 'CNY'),
+		app_store_product_id=COALESCE(NULLIF(app_store_product_id, ''), 'tarot.himoou.tarot.12'),
+		deck_codes=CASE WHEN deck_codes IS NULL OR btrim(deck_codes) IN ('', '[]')
+			THEN '["star-realm","moon-journey","forest-song","secret-flower"]' ELSE deck_codes END,
+		updated_at=now()
+		WHERE code='deck_bundle_4'
+		  AND (price_amount_minor IS NULL OR app_store_product_id IS NULL OR btrim(app_store_product_id)=''
+		       OR deck_codes IS NULL OR btrim(deck_codes) IN ('', '[]'))`); err != nil {
 		return err
 	}
 	if _, err := s.Exec(ctx, `UPDATE iap_skus SET
-		app_store_product_id=NULL, price_amount_minor=8800, note='已包含在年卡中，不单独售卖。', updated_at=now()
-		WHERE code='deck_year'`); err != nil {
+		price_amount_minor=COALESCE(price_amount_minor, 8800),
+		note=CASE WHEN btrim(COALESCE(note, ''))='' THEN '已包含在年卡中，不单独售卖。' ELSE note END,
+		updated_at=now()
+		WHERE code='deck_year'
+		  AND (price_amount_minor IS NULL OR btrim(COALESCE(note, ''))='')`); err != nil {
 		return err
 	}
 	return nil
