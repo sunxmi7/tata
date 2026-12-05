@@ -89,6 +89,18 @@ func TestSoftDeleteDeviceSkipsGiftAndInvite(t *testing.T) {
 	if remaining, blocked := giftRemaining(uidA); remaining != 1 || blocked {
 		t.Fatalf("first gift remaining=%d blocked=%v", remaining, blocked)
 	}
+	tokenSame, uidSame := login(uniqueEmail("soft-same"), deviceA)
+	if remaining, blocked := giftRemaining(uidSame); remaining != 0 || !blocked {
+		t.Fatalf("same device without cancel remaining=%d blocked=%v", remaining, blocked)
+	}
+	quota := listOne(t, ts, tokenSame, "/api/app/v1/quota")
+	if quota["daily_free_remaining"] != float64(0) {
+		t.Fatalf("later account still has daily free: %#v", quota["daily_free_remaining"])
+	}
+	firstQuota := listOne(t, ts, tokenA, "/api/app/v1/quota")
+	if first, _ := firstQuota["daily_free_remaining"].(float64); first <= 0 {
+		t.Fatalf("first account lost daily free: %#v", firstQuota["daily_free_remaining"])
+	}
 	must(t, ts, tokenA, http.MethodPost, "/api/app/v1/readings", map[string]any{"question": "注销前的记录", "type": "normal"})
 	must(t, ts, tokenA, http.MethodPost, "/api/app/v1/auth/cancel", map[string]any{})
 

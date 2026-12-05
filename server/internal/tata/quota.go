@@ -487,8 +487,15 @@ func loadDailyFreeRemaining(ctx context.Context, ex execer, uid int64, cycle str
 	if uid <= 0 || strings.TrimSpace(cycle) == "" {
 		return 0, nil
 	}
+	later, err := laterDeviceAccount(ctx, ex, uid)
+	if err != nil {
+		return 0, err
+	}
+	if later {
+		return 0, nil
+	}
 	var remaining int
-	err := ex.QueryRow(ctx, `SELECT remaining FROM daily_free_balance WHERE user_id=$1 AND cycle=$2`, uid, cycle).Scan(&remaining)
+	err = ex.QueryRow(ctx, `SELECT remaining FROM daily_free_balance WHERE user_id=$1 AND cycle=$2`, uid, cycle).Scan(&remaining)
 	if err == nil {
 		if remaining < 0 {
 			return 0, nil
@@ -1240,6 +1247,29 @@ func (a *App) finishRegistration(ctx context.Context, uid int64, created bool) e
 	return a.Store.ensureRegistrationGift(ctx, uid)
 }
 
+// laterDeviceAccount is true when this login is not the first account on its device.
+// The earliest account keeps daily free; a later WeChat or email login on the same phone does not.
+func laterDeviceAccount(ctx context.Context, ex execer, uid int64) (bool, error) {
+	if uid <= 0 {
+		return false, nil
+	}
+	var n int
+	err := ex.QueryRow(ctx, `
+		SELECT count(*) FROM user_devices ud
+		WHERE ud.user_id=$1 AND (
+			EXISTS (
+				SELECT 1 FROM user_devices o
+				WHERE lower(o.device_id)=lower(ud.device_id) AND o.user_id<>ud.user_id
+				  AND (o.created_at < ud.created_at OR (o.created_at=ud.created_at AND o.user_id<ud.user_id))
+			)
+			OR EXISTS (
+				SELECT 1 FROM identity_claims c
+				WHERE c.kind='device' AND lower(c.value)=lower(ud.device_id)
+			)
+		)`, uid).Scan(&n)
+	return n > 0, err
+}
+
 func rewardBlocked(ctx context.Context, ex execer, uid int64) (bool, error) {
 	if uid <= 0 {
 		return false, nil
@@ -1249,11 +1279,11 @@ func rewardBlocked(ctx context.Context, ex execer, uid int64) (bool, error) {
 		SELECT count(*) FROM (
 			SELECT 1 FROM user_devices ud
 			WHERE ud.user_id=$1 AND (
-				EXISTS (SELECT 1 FROM user_devices o WHERE o.device_id=ud.device_id AND o.user_id<>$1)
-				OR EXISTS (SELECT 1 FROM identity_claims c WHERE c.kind='device' AND c.value=ud.device_id)
+				EXISTS (SELECT 1 FROM user_devices o WHERE lower(o.device_id)=lower(ud.device_id) AND o.user_id<>$1)
+				OR EXISTS (SELECT 1 FROM identity_claims c WHERE c.kind='device' AND lower(c.value)=lower(ud.device_id))
 				OR EXISTS (
 					SELECT 1 FROM device_experiences d
-					WHERE lower(d.device_id)=ud.device_id AND d.user_id IS NOT NULL AND d.user_id<>$1
+					WHERE lower(d.device_id)=lower(ud.device_id) AND d.user_id IS NOT NULL AND d.user_id<>$1
 				)
 			)
 			UNION ALL
