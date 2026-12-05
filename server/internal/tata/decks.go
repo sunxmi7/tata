@@ -31,6 +31,16 @@ func deckPreviewURL(thumb string) string {
 	return strings.TrimSpace(thumb)
 }
 
+// deckLayoutImage is the picture clients put on the deck chrome (logo and cat).
+// Prefer the configured card back. A leftover cover is often one face, so it is
+// only used when no back is set.
+func deckLayoutImage(d deckRow) string {
+	if back := strings.TrimSpace(d.BackURL); back != "" {
+		return back
+	}
+	return deckPreviewURL(d.Thumbnail)
+}
+
 // spreadDiagramURL is the admin preview. An empty spread diagram is not a card back.
 func spreadDiagramURL(thumb string) any {
 	thumb = strings.TrimSpace(thumb)
@@ -231,9 +241,10 @@ func (d deckRow) public(r *http.Request) map[string]any {
 			desc = T(r.Context(), d.Description)
 		}
 	}
+	layout := absoluteAssetURL(r, deckLayoutImage(d))
 	return map[string]any{
-		"code": d.Code, "name": name, "thumbnail": absoluteAssetURL(r, deckPreviewURL(d.Thumbnail)),
-		"cover_url": absoluteAssetURL(r, deckPreviewURL(d.Thumbnail)),
+		"code": d.Code, "name": name, "thumbnail": layout,
+		"cover_url": layout,
 		"back_url":  emptyAsNil(absoluteAssetURL(r, strings.TrimSpace(d.BackURL))),
 		"available": d.Enabled, "description": desc, "tags": parseDeckTags(d.Tags), "unlock_required": d.UnlockRequired,
 	}

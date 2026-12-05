@@ -284,8 +284,8 @@ func TestDeckCatalogConfigurable(t *testing.T) {
 		row := raw.(map[string]any)
 		if row["code"] == "test-deck" {
 			found = true
-			if row["thumbnail"] != "https://cdn.example.test/deck-cover.png" || row["cover_url"] != "https://cdn.example.test/deck-cover.png" {
-				t.Fatalf("deck cover: %#v", row)
+			if row["thumbnail"] != "https://cdn.example.test/deck-back.png" || row["cover_url"] != "https://cdn.example.test/deck-back.png" {
+				t.Fatalf("deck layout uses back: %#v", row)
 			}
 			if row["back_url"] != "https://cdn.example.test/deck-back.png" {
 				t.Fatalf("deck back: %#v", row)
