@@ -35,6 +35,10 @@ import (
 //
 // quota_settings.quota_cost is the member quota cost per charge. NULL means
 // do not invent an amount.
+// quota_settings.tokens_per_quota, when set, replaces that flat cost for
+// interpret, rewrite, yearly generation, and member follow-up. The amount is
+// ceil((input + output tokens) / tokens_per_quota), applied after the model
+// returns usage. A positive balance only authorizes the call.
 
 const (
 	chargeKeyPlay = "play"
@@ -150,7 +154,7 @@ func settleSharedQuota(ctx context.Context, tx Tx, opts chargeOpts) (quotaDecisi
 		return quotaDecision{Status: quotaAlready, Entitlement: ent, Continue: true}, nil
 	}
 	if strings.HasPrefix(opts.ChargeKey, "followup:") {
-		return quotaDecision{Continue: true}, nil
+		return settleFollowupQuota(ctx, tx, opts)
 	}
 	if opts.AllowTrial && opts.ChargeKey == chargeKeyPlay && kind == "tarotist" {
 		var used bool
@@ -231,6 +235,11 @@ func chargeComplimentary(ctx context.Context, tx Tx, opts chargeOpts, blocked st
 }
 
 func chargeMemberQuota(ctx context.Context, tx Tx, opts chargeOpts) (quotaDecision, error) {
+	if on, err := tokenBillingOn(ctx, tx); err != nil {
+		return quotaDecision{}, err
+	} else if on && tokenAuthorizedKey(opts.ChargeKey) {
+		return authorizeMemberTokens(ctx, tx, opts)
+	}
 	cost, configured, err := loadPlayCost(ctx, tx, opts.ReadingID)
 	if err != nil {
 		return quotaDecision{}, err
@@ -369,6 +378,14 @@ func hasActiveMembership(ctx context.Context, q rowQuery, uid int64) (bool, erro
 	return ok, err
 }
 
+func hasActiveYearMembership(ctx context.Context, q rowQuery, uid int64) (bool, error) {
+	kind, _, _, ok, err := loadActiveMembership(ctx, q, uid)
+	if err != nil || !ok {
+		return false, err
+	}
+	return kind == "year", nil
+}
+
 func loadActiveMembership(ctx context.Context, q rowQuery, uid int64) (kind string, exp time.Time, auto sql.NullBool, ok bool, err error) {
 	err = q.QueryRow(ctx, `SELECT sku_kind, expires_at, auto_renew FROM subscriptions
 		WHERE user_id=$1 AND status='active' AND expires_at > now() AND merge_state NOT IN ('superseded','expired')
@@ -468,6 +485,86 @@ func quotaCycleLock(uid int64, cycle string) int64 {
 
 func loadDailyFreeCount(ctx context.Context, ex execer) (int, error) {
 	return loadPositiveSetting(ctx, ex, `SELECT daily_free_count FROM quota_settings WHERE id=1`, 1)
+}
+
+// loadSpendableFreeRemaining is the number App still reads as daily_free_remaining.
+// Daily free itself is retired. The field is the sum of counts a free user can
+// spend now: a usable registration gift, unexpired invite grants, and leftover
+// redeem free counts.
+func loadSpendableFreeRemaining(ctx context.Context, ex execer, uid int64) (int, error) {
+	if uid <= 0 {
+		return 0, nil
+	}
+	var gift int
+	err := ex.QueryRow(ctx, `SELECT remaining FROM registration_gifts
+		WHERE user_id=$1 AND granted_at IS NOT NULL AND usable_at<=now() AND expires_at>now() AND remaining>0`, uid).Scan(&gift)
+	if errors.Is(err, sql.ErrNoRows) {
+		gift = 0
+	} else if err != nil {
+		return 0, err
+	}
+	invite, err := inviteBalance(ctx, ex, uid)
+	if err != nil {
+		return 0, err
+	}
+	var admin int
+	err = ex.QueryRow(ctx, `SELECT admin_grant_remaining FROM rewards WHERE user_id=$1`, uid).Scan(&admin)
+	if errors.Is(err, sql.ErrNoRows) {
+		admin = 0
+	} else if err != nil {
+		return 0, err
+	}
+	if gift < 0 {
+		gift = 0
+	}
+	if invite < 0 {
+		invite = 0
+	}
+	if admin < 0 {
+		admin = 0
+	}
+	return gift + invite + admin, nil
+}
+
+// loadDailyFreeRemaining returns the non-negative leftover daily free plays for
+// the given business day. Merged accounts read daily_free_balance; others use
+// quota_settings.daily_free_count minus quota_use rows. Invite / admin grants
+// are not included. App GET /quota no longer uses this number.
+func loadDailyFreeRemaining(ctx context.Context, ex execer, uid int64, cycle string) (int, error) {
+	if uid <= 0 || strings.TrimSpace(cycle) == "" {
+		return 0, nil
+	}
+	later, err := laterDeviceAccount(ctx, ex, uid)
+	if err != nil {
+		return 0, err
+	}
+	if later {
+		return 0, nil
+	}
+	var remaining int
+	err = ex.QueryRow(ctx, `SELECT remaining FROM daily_free_balance WHERE user_id=$1 AND cycle=$2`, uid, cycle).Scan(&remaining)
+	if err == nil {
+		if remaining < 0 {
+			return 0, nil
+		}
+		return remaining, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	limit, err := loadDailyFreeCount(ctx, ex)
+	if err != nil {
+		return 0, err
+	}
+	var used int
+	if err := ex.QueryRow(ctx, `SELECT count(*) FROM quota_use WHERE user_id=$1 AND cycle=$2`, uid, cycle).Scan(&used); err != nil {
+		return 0, err
+	}
+	left := limit - used
+	if left < 0 {
+		return 0, nil
+	}
+	return left, nil
 }
 
 func loadDailySlotCount(ctx context.Context, ex execer) (int, error) {
@@ -712,10 +809,11 @@ func rollDueSubscription(ctx context.Context, tx Tx, uid int64) error {
 	var pending time.Time
 	var quota sql.NullInt64
 	var orderID sql.NullInt64
-	err := tx.QueryRow(ctx, `SELECT id, pending_expires_at, pending_quota, pending_order_id
+	var pendingKind string
+	err := tx.QueryRow(ctx, `SELECT id, pending_expires_at, pending_quota, pending_order_id, pending_sku_kind
 		FROM subscriptions
 		WHERE user_id=$1 AND pending_expires_at IS NOT NULL AND expires_at <= now()
-		ORDER BY expires_at LIMIT 1 FOR UPDATE`, uid).Scan(&id, &pending, &quota, &orderID)
+		ORDER BY expires_at LIMIT 1 FOR UPDATE`, uid).Scan(&id, &pending, &quota, &orderID, &pendingKind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -750,8 +848,14 @@ func rollDueSubscription(ctx context.Context, tx Tx, uid int64) error {
 	if orderID.Valid && quota.Valid {
 		_, err = tx.Exec(ctx, `UPDATE iap_orders SET credit_status='credited', credited_quota=$1, updated_at=now()
 			WHERE id=$2 AND credit_status='deferred'`, quota.Int64, orderID.Int64)
+		if err != nil {
+			return err
+		}
 	}
-	return err
+	if pendingKind == "year" {
+		return syncYearDeckPass(ctx, tx, uid, pending)
+	}
+	return nil
 }
 
 func quotaLotSource(reason string) string {
@@ -870,6 +974,79 @@ func loadQuotaBalance(ctx context.Context, q rowQuery, uid int64) (int, error) {
 	return n, err
 }
 
+// loadQuotaProgress returns the member pool remaining and the progress total from
+// the same post-expire snapshot. remaining is always a non-negative balance.
+//
+// total is the sum of quota_lots.total for lots that belong to the current
+// membership period after expireQuotaLots:
+//   - If a period refresh lot exists (iap_period_refresh /
+//     iap_restore_period_refresh), only that lot and later lots count. Older
+//     lots zeroed by period refresh keep their historical total rows but are
+//     excluded so a new period recalculates as "this period's credited amount
+//     (+ any post-refresh pack credits)", not a running sum of all history.
+//   - If there is no refresh lot (seeded / admin-only / pack-only windows),
+//     all still-unexpired lots count.
+//
+// Fully spent lots (remaining=0) in the current window still contribute their
+// total so a zero balance can render as 0/total. When there are no countable
+// lots (legacy balance-only accounts), total is nil so the client shows
+// balance alone. Does not change ledger, spend, carry, or expiry behavior.
+func loadQuotaProgress(ctx context.Context, q rowQuery, uid int64) (remaining int, total any, err error) {
+	remaining, err = loadQuotaBalance(ctx, q, uid)
+	if err != nil {
+		return 0, nil, err
+	}
+	if remaining < 0 {
+		remaining = 0
+	}
+	var lots int
+	var sumTotal int
+	err = q.QueryRow(ctx, `
+		WITH cycle AS (
+			SELECT id FROM quota_lots
+			WHERE user_id=$1
+			  AND reason IN ('iap_period_refresh','iap_restore_period_refresh')
+			ORDER BY id DESC
+			LIMIT 1
+		)
+		SELECT count(*)::int, COALESCE(SUM(l.total),0)::int
+		FROM quota_lots l
+		WHERE l.user_id=$1
+		  AND (l.expires_at IS NULL OR l.expires_at > now())
+		  AND (
+			NOT EXISTS (SELECT 1 FROM cycle)
+			OR l.id >= (SELECT id FROM cycle)
+		  )`, uid).Scan(&lots, &sumTotal)
+	if err != nil {
+		return 0, nil, err
+	}
+	if lots == 0 {
+		return remaining, nil, nil
+	}
+	if remaining > sumTotal {
+		// Snapshot is inconsistent with lot totals; do not invent a progress bar.
+		return remaining, nil, nil
+	}
+	return remaining, sumTotal, nil
+}
+
+// quotaPercent is the progress bar as an integer 0–100.
+// 100/150 rounds to 67, matching the App display. A missing or zero total
+// returns nil so the client shows the balance without a bar.
+func quotaPercent(remaining int, total any) any {
+	n, ok := total.(int)
+	if !ok || n <= 0 {
+		return nil
+	}
+	if remaining < 0 {
+		remaining = 0
+	}
+	if remaining > n {
+		remaining = n
+	}
+	return (remaining*100 + n/2) / n
+}
+
 func loadPlayCost(ctx context.Context, ex execer, readingID int64) (int, bool, error) {
 	if readingID > 0 {
 		var cost sql.NullInt64
@@ -897,6 +1074,166 @@ func loadQuotaCost(ctx context.Context, ex execer) (int, bool, error) {
 		return 0, false, nil
 	}
 	return int(cost.Int64), true, nil
+}
+
+// quotaFromTokens is ceil((input + output) / per). A vendor that only reports
+// a total still counts. Zero tokens cost nothing.
+func quotaFromTokens(prompt, completion, total, per int) int {
+	if per <= 0 {
+		return 0
+	}
+	n := prompt + completion
+	if n <= 0 {
+		n = total
+	}
+	if n <= 0 {
+		return 0
+	}
+	return (n + per - 1) / per
+}
+
+func tokenBilledKind(kind string) bool {
+	switch kind {
+	case "interpret", "rewrite", "yearly", "followup":
+		return true
+	default:
+		return false
+	}
+}
+
+func tokenAuthorizedKey(key string) bool {
+	return key == chargeKeyPlay || strings.HasPrefix(key, "yearly:")
+}
+
+func tokenBillingOn(ctx context.Context, ex execer) (bool, error) {
+	_, on, err := loadTokensPerQuota(ctx, ex)
+	return on, err
+}
+
+// settleFollowupQuota keeps follow-up free until token billing is on.
+// Members then need a positive pool to start; the model usage charges afterwards.
+func settleFollowupQuota(ctx context.Context, tx Tx, opts chargeOpts) (quotaDecision, error) {
+	on, err := tokenBillingOn(ctx, tx)
+	if err != nil || !on {
+		return quotaDecision{Continue: true}, err
+	}
+	member, err := hasActiveMembership(ctx, tx, opts.UserID)
+	if err != nil || !member {
+		return quotaDecision{Continue: true}, err
+	}
+	if err := expireQuotaLots(ctx, tx, opts.UserID); err != nil {
+		return quotaDecision{}, err
+	}
+	bal, err := loadQuotaBalance(ctx, tx, opts.UserID)
+	if err != nil {
+		return quotaDecision{}, err
+	}
+	if bal <= 0 {
+		if err := upsertPaywall(ctx, tx, opts, paywallPending); err != nil {
+			return quotaDecision{}, err
+		}
+		return quotaDecision{Status: quotaPaywall, Message: paywallNeedQuota}, nil
+	}
+	return quotaDecision{Continue: true}, nil
+}
+
+// authorizeMemberTokens lets a member with a positive pool start the call
+// without spending the flat play cost. Usage settlement debits the token amount.
+func authorizeMemberTokens(ctx context.Context, tx Tx, opts chargeOpts) (quotaDecision, error) {
+	if err := expireQuotaLots(ctx, tx, opts.UserID); err != nil {
+		return quotaDecision{}, err
+	}
+	bal, err := loadQuotaBalance(ctx, tx, opts.UserID)
+	if err != nil {
+		return quotaDecision{}, err
+	}
+	if bal <= 0 {
+		if opts.PoolOnly {
+			if err := upsertPaywall(ctx, tx, opts, paywallPending); err != nil {
+				return quotaDecision{}, err
+			}
+			return quotaDecision{Status: quotaPaywall, Message: paywallNeedQuota}, nil
+		}
+		return chargeComplimentary(ctx, tx, opts, paywallNeedQuota)
+	}
+	if opts.ReadingID > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE readings SET quota_settled=true, updated_at=now() WHERE id=$1`, opts.ReadingID); err != nil {
+			return quotaDecision{}, err
+		}
+	}
+	return quotaDecision{Status: quotaDeferred, Continue: true}, nil
+}
+
+// settleTokenUsage debits a member pool from one finished model call.
+// The same charge key is spent at most once, so a retry does not bill again.
+// A short pool pays what is left; the text is already produced.
+func (a *App) settleTokenUsage(ctx context.Context, bill aiBill, prompt, completion, total int) {
+	if bill.UserID == 0 || bill.ChargeKey == "" || !tokenBilledKind(bill.Kind) {
+		return
+	}
+	per, on, err := loadTokensPerQuota(ctx, a.Store)
+	if err != nil || !on {
+		if err != nil {
+			log.Printf("token quota: %v", err)
+		}
+		return
+	}
+	member, err := hasActiveMembership(ctx, a.Store, bill.UserID)
+	if err != nil || !member {
+		if err != nil {
+			log.Printf("token quota: %v", err)
+		}
+		return
+	}
+	cost := quotaFromTokens(prompt, completion, total, per)
+	if cost <= 0 {
+		return
+	}
+	tx, err := a.Store.Begin(ctx)
+	if err != nil {
+		log.Printf("token quota: %v", err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	var n int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM quota_charges WHERE reading_id=$1 AND charge_key=$2`, bill.ReadingID, bill.ChargeKey).Scan(&n); err != nil {
+		log.Printf("token quota: %v", err)
+		return
+	}
+	if n > 0 {
+		return
+	}
+	if err := expireQuotaLots(ctx, tx, bill.UserID); err != nil {
+		log.Printf("token quota: %v", err)
+		return
+	}
+	bal, err := loadQuotaBalance(ctx, tx, bill.UserID)
+	if err != nil {
+		log.Printf("token quota: %v", err)
+		return
+	}
+	if bal <= 0 {
+		return
+	}
+	if cost > bal {
+		cost = bal
+	}
+	_, spent, draws, err := spendQuota(ctx, tx, bill.UserID, cost)
+	if err != nil || !spent {
+		if err != nil {
+			log.Printf("token quota: %v", err)
+		}
+		return
+	}
+	if err := recordCharge(ctx, tx, chargeOpts{
+		UserID: bill.UserID, ReadingID: bill.ReadingID, ChargeKey: bill.ChargeKey, Cycle: cycleOf(time.Now()),
+	}, entQuota, cost, iapBucketQuota, "按 token 消耗会员额度", draws); err != nil {
+		log.Printf("token quota: %v", err)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		log.Printf("token quota: %v", err)
+	}
 }
 
 func loadTokensPerQuota(ctx context.Context, ex execer) (int, bool, error) {
@@ -957,6 +1294,29 @@ func (a *App) finishRegistration(ctx context.Context, uid int64, created bool) e
 	return a.Store.ensureRegistrationGift(ctx, uid)
 }
 
+// laterDeviceAccount is true when this login is not the first account on its device.
+// The earliest account keeps daily free; a later WeChat or email login on the same phone does not.
+func laterDeviceAccount(ctx context.Context, ex execer, uid int64) (bool, error) {
+	if uid <= 0 {
+		return false, nil
+	}
+	var n int
+	err := ex.QueryRow(ctx, `
+		SELECT count(*) FROM user_devices ud
+		WHERE ud.user_id=$1 AND (
+			EXISTS (
+				SELECT 1 FROM user_devices o
+				WHERE lower(o.device_id)=lower(ud.device_id) AND o.user_id<>ud.user_id
+				  AND (o.created_at < ud.created_at OR (o.created_at=ud.created_at AND o.user_id<ud.user_id))
+			)
+			OR EXISTS (
+				SELECT 1 FROM identity_claims c
+				WHERE c.kind='device' AND lower(c.value)=lower(ud.device_id)
+			)
+		)`, uid).Scan(&n)
+	return n > 0, err
+}
+
 func rewardBlocked(ctx context.Context, ex execer, uid int64) (bool, error) {
 	if uid <= 0 {
 		return false, nil
@@ -966,11 +1326,11 @@ func rewardBlocked(ctx context.Context, ex execer, uid int64) (bool, error) {
 		SELECT count(*) FROM (
 			SELECT 1 FROM user_devices ud
 			WHERE ud.user_id=$1 AND (
-				EXISTS (SELECT 1 FROM user_devices o WHERE o.device_id=ud.device_id AND o.user_id<>$1)
-				OR EXISTS (SELECT 1 FROM identity_claims c WHERE c.kind='device' AND c.value=ud.device_id)
+				EXISTS (SELECT 1 FROM user_devices o WHERE lower(o.device_id)=lower(ud.device_id) AND o.user_id<>$1)
+				OR EXISTS (SELECT 1 FROM identity_claims c WHERE c.kind='device' AND lower(c.value)=lower(ud.device_id))
 				OR EXISTS (
 					SELECT 1 FROM device_experiences d
-					WHERE lower(d.device_id)=ud.device_id AND d.user_id IS NOT NULL AND d.user_id<>$1
+					WHERE lower(d.device_id)=lower(ud.device_id) AND d.user_id IS NOT NULL AND d.user_id<>$1
 				)
 			)
 			UNION ALL
@@ -1291,7 +1651,9 @@ func hasPlayCredit(ctx context.Context, tx Tx, opts chargeOpts) (bool, error) {
 }
 
 // chargeAtSpread bills a covered play after the spread is stored and before shuffle.
-// A short member pool stops here. A user with no entitlement is left for interpretation.
+// Ordinary readings wait until interpretation, except an active year member, who is
+// billed here. A short year-member pool stops here. Explore and other types keep
+// the previous cover check.
 func (a *App) chargeAtSpread(w http.ResponseWriter, r *http.Request, readingID int64) (bool, error) {
 	uid, err := a.appActor(r)
 	if err != nil {
@@ -1305,6 +1667,27 @@ func (a *App) chargeAtSpread(w http.ResponseWriter, r *http.Request, readingID i
 		return false, err
 	}
 	defer tx.Rollback(r.Context())
+	var readingType string
+	if err := tx.QueryRow(r.Context(), `SELECT type FROM readings WHERE id=$1`, readingID).Scan(&readingType); err != nil {
+		return false, err
+	}
+	if readingType == "normal" {
+		year, err := hasActiveYearMembership(r.Context(), tx, uid)
+		if err != nil {
+			return false, err
+		}
+		if !year {
+			// Keep a pending registration gift so interpretation can spend it
+			// without requiring App GET /quota first.
+			if err := ensureRegistrationGift(r.Context(), tx, uid); err != nil {
+				return false, err
+			}
+			if err := tx.Commit(r.Context()); err != nil {
+				return false, err
+			}
+			return false, nil
+		}
+	}
 	opts := chargeOpts{
 		UserID: uid, ReadingID: readingID, ChargeKey: chargeKeyPlay, Cycle: a.userCycle(r, uid),
 		AllowTrial: true, ResumeAction: resumeShuffle,

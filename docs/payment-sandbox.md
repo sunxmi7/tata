@@ -81,7 +81,7 @@
 ### 支付宝
 
 1. 开放平台沙箱应用与买家账号；直接把 `alipay.gateway` 改为沙箱网关（勿再依赖 `useSandbox`）。  
-2. `POST /iap/alipay/prepay` 得 `order_str` → Android SDK。  
+2. `POST /iap/alipay/prepay` 得 `order_str` → Android SDK。预下单不会在支付宝创建交易。`gateway` 指向沙箱时，必须用支付宝沙箱版和沙箱买家账号付款；正式版支付宝不会在沙箱落交易，接着查单会看到交易不存在。  
 3. 以 notify 和/或 `POST /iap/alipay/query` 开通权益；伪造签名或改金额不得入账。  
 4. 管理端订单列表按 `channel=alipay` 可见；兑换记录仍在独立入口。
 

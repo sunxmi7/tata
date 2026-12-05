@@ -357,7 +357,8 @@ CREATE TABLE IF NOT EXISTS iap_skus (
   ))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS iap_skus_app_store_product_id
-  ON iap_skus(app_store_product_id) WHERE app_store_product_id IS NOT NULL AND app_store_product_id <> '';
+  ON iap_skus(app_store_product_id)
+  WHERE app_store_product_id IS NOT NULL AND app_store_product_id <> '' AND kind <> 'deck_single';
 CREATE UNIQUE INDEX IF NOT EXISTS iap_skus_play_product_id
   ON iap_skus(play_product_id) WHERE play_product_id IS NOT NULL AND play_product_id <> '';
 CREATE TABLE IF NOT EXISTS iap_settings (
@@ -674,6 +675,14 @@ CREATE TABLE IF NOT EXISTS monthly_report_saves (
   user_id BIGINT NOT NULL,
   month TEXT NOT NULL,
   saved_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, month)
+);
+CREATE TABLE IF NOT EXISTS monthly_report_quotes (
+  user_id BIGINT NOT NULL,
+  month TEXT NOT NULL,
+  fingerprint TEXT NOT NULL DEFAULT '',
+  quote TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, month)
 );
 CREATE TABLE IF NOT EXISTS yearly_reports (
@@ -1148,6 +1157,14 @@ ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS end_at TIMESTAMPTZ;
 ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS price_amount_minor BIGINT;
 ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS price_currency TEXT NOT NULL DEFAULT '';
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS deck_code TEXT NOT NULL DEFAULT '';
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS deck_codes TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS report_year INT;
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS grant_result TEXT NOT NULL DEFAULT '';
+DROP INDEX IF EXISTS iap_skus_app_store_product_id;
+CREATE UNIQUE INDEX IF NOT EXISTS iap_skus_app_store_product_id
+  ON iap_skus(app_store_product_id)
+  WHERE app_store_product_id IS NOT NULL AND app_store_product_id <> '' AND kind <> 'deck_single';
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'banners_frequency_chk') THEN
@@ -1195,7 +1212,7 @@ COMMENT ON COLUMN spreads.short_sentence IS '牌阵短句，对应文字总结�
 COMMENT ON COLUMN spreads.depth_group IS '普通占卜分组：quick 快速指引、advanced 进阶分析、panorama 深度全景。空则不是更多牌阵这 19 套。不是免费白名单。';
 COMMENT ON COLUMN spreads.quota_cost IS '这套牌阵的会员扣次。结算优先读这里；NULL 时用全局会员单次额度。两者都空则不猜测。';
 COMMENT ON COLUMN spreads.sort_order IS '列表顺序。普通占卜 1–19。探索从 101 起，按主题再按主题内顺序。默认 1000。';
-COMMENT ON TABLE invite_rewards IS '邀请关系。邀请码是邀请人账号 ID。一个被邀请账号只能绑定一次。双方各得一笔奖励，最多成功邀请 5 人。';
+COMMENT ON TABLE invite_rewards IS '邀请关系。邀请码是邀请人 public_id（6 位短码）。一个被邀请账号只能绑定一次。双方各得一笔奖励，最多成功邀请 5 人。';
 COMMENT ON TABLE invite_grants IS '邀请奖励按笔。role=inviter/invitee，各 3 次，从发放时刻起 1 年。未过期且最早到期的先扣。';
 COMMENT ON TABLE custom_decks IS '用户自定义牌组。face_source/back_source 为 upload 或官方 decks.code。';
 COMMENT ON TABLE custom_deck_faces IS '自定义牌组已上传的牌面。card_id 对应韦特 0–77。';
@@ -1240,9 +1257,9 @@ COMMENT ON TABLE reading_messages IS '解读追问对话。对应 GET /readings/
 
 COMMENT ON TABLE monthly_report_saves IS '月度报告「已保存」标记。对应 POST /monthly-reports/save。统计仍现查 readings。';
 COMMENT ON TABLE yearly_reports IS '年度运势独立使用记录。PK (user_id,year) 每自然年每账号一行；删 readings 不删本行、不恢复资格。解锁后四步：资料 → 十二宫 12 → 四季 4 → 生成。App 另下发 usage_status（locked 或与 report_status 对齐）。';
-COMMENT ON COLUMN yearly_reports.unlock_source IS 'year_subscription 年卡；membership 其它有效会员；purchase 单独买/兑换。';
-COMMENT ON COLUMN yearly_reports.unlocked_at IS '正式受理时间。首次解锁/购入/会员视同解锁写入，之后 COALESCE 不覆盖。';
-COMMENT ON COLUMN yearly_reports.unlocked IS '是否已占用当年资格。有效会员 GET 时也会落行并置 true。';
+COMMENT ON COLUMN yearly_reports.unlock_source IS 'year_subscription 年卡免费；purchase 月卡或非会员单独买/兑换。membership 为旧数据。';
+COMMENT ON COLUMN yearly_reports.unlocked_at IS '正式受理时间。年卡首次 GET 或购入写入，之后 COALESCE 不覆盖。';
+COMMENT ON COLUMN yearly_reports.unlocked IS '是否已占用当年资格。年卡 GET 时落行并置 true。月卡和非会员须购买 yearly_unlock。';
 COMMENT ON COLUMN yearly_reports.birth_time IS '出生时间 HH:MM。与 birth_place 一并写入 app_users。';
 COMMENT ON COLUMN yearly_reports.birth_place IS '出生地点，最多 80 字。';
 COMMENT ON COLUMN yearly_reports.rhythm_cards IS '十二宫 12 张 JSON（自我到潜意识）。空表示未抽。接口字段 rhythm_cards / house_cards。';
@@ -1252,18 +1269,22 @@ COMMENT ON COLUMN yearly_reports.report_status IS 'pending / generating / ready 
 
 COMMENT ON TABLE iap_skus IS '付费商品目录。会员、额度补充包、年运单买、牌组共用这一张表，用 kind 区分。到账不在这张表。';
 COMMENT ON COLUMN iap_skus.kind IS 'month_subscription 月卡；year_subscription 年卡；quota_pack 额度补充包；yearly_unlock 年运单买；deck_year/deck_bundle/deck_single/deck_addon 牌组。';
-COMMENT ON COLUMN iap_skus.price_amount_minor IS '价格，单位分。测试数据取设计图：月卡 3900、年卡 19800、补充包 2000/6000/10000、年运 2880、牌组 9800/1200/660/300。';
+COMMENT ON COLUMN iap_skus.price_amount_minor IS '价格，单位分。价目：月卡 1990、年卡 8800、补充包 2000/6000/10000、年运 1990、单套 680、四套 1200。';
 COMMENT ON COLUMN iap_skus.quota_grant IS '入账额度，进 quota_balance。会员开通赠送种子 100（月）/1500（年）；补充包 50/160/300。年运和牌组必须为 null。';
 COMMENT ON COLUMN iap_skus.deck_codes IS '牌组商品包含的牌组编码 JSON。年度畅享验单写成 *。';
 COMMENT ON COLUMN iap_skus.period_unit IS '月卡 month、年卡 year；其余空。';
 COMMENT ON COLUMN iap_skus.code IS '稳定编码。种子：sub_month/sub_year，pack_quota_20/60/100，unlock_yearly。';
-COMMENT ON COLUMN iap_skus.app_store_product_id IS 'App Store 商品 ID。验单按票据 product_id 映射本列。种子为占位编码，上架前换成 App Store Connect 正式 ID。';
+COMMENT ON COLUMN iap_skus.app_store_product_id IS 'App Store 商品 ID。验单按票据 product_id 映射本列。四套单牌共用 tarot.himoou.tarot.6.6，因此唯一索引排除 deck_single。年卡与年度畅享是同一个订阅商品。';
 
 COMMENT ON TABLE iap_settings IS 'IAP 开关单行表 id=1。restore_hook_enabled 控制恢复购买。';
 COMMENT ON TABLE iap_orders IS '支付订单中枢（演进自 IAP）。channel=apple_iap|alipay|play；一期真 IAP 走 App Store Server API。兑换码/补发不写入。对应 POST /iap/orders、/iap/verify、/iap/restore 与 ASN。';
 COMMENT ON COLUMN iap_orders.sku_kind IS '下单时拷贝的 iap_skus.kind。';
 COMMENT ON COLUMN iap_orders.credited_quota IS '本次入账额度。年运、牌组、未配置额度为 null。';
-COMMENT ON COLUMN iap_orders.credit_status IS 'none/credited/amount_unconfigured/skipped_expired/deferred。deferred 表示下一期尚未开始。';
+COMMENT ON COLUMN iap_orders.credit_status IS 'none/credited/amount_unconfigured/skipped_expired/deferred。deferred 表示下一期额度尚未开始，不是商店待确认。';
+COMMENT ON COLUMN iap_orders.grant_result IS '客户端发放结果：granted 本次发放，already_processed 已处理过，pending_confirm 商店尚未确认，failed 明确失败。';
+COMMENT ON COLUMN iap_orders.deck_code IS '单套建单时选定的牌组。验单、延迟到账和重复通知只解锁这一套。';
+COMMENT ON COLUMN iap_orders.deck_codes IS '套餐首次购买时冻结的牌组列表 JSON。恢复购买按这份列表发放，不读之后改过的商品行。';
+COMMENT ON COLUMN iap_orders.report_year IS '年运建单时写入的报告年。验单和延迟到账解锁这一年，不按下账当天。';
 COMMENT ON COLUMN iap_orders.price_amount_minor IS '验单成功时快照 SKU 价，单位分。';
 COMMENT ON COLUMN iap_orders.price_currency IS '金额币种，默认 CNY。';
 COMMENT ON COLUMN iap_orders.uuid IS '客户端 create→purchase 关联键。';
@@ -1293,7 +1314,7 @@ COMMENT ON COLUMN quota_settings.registration_grant_delay_minutes IS '注册完�
 COMMENT ON COLUMN quota_settings.registration_valid_days IS '注册赠送有效天数，从实际发放时刻起算。默认 3。';
 COMMENT ON COLUMN quota_settings.registration_grant_count IS '每次注册实际发放的次数。默认 1。';
 COMMENT ON COLUMN quota_settings.registration_spread_ids IS '注册赠送和邀请可用的普通占卜牌阵 id JSON 数组。空数组表示名单未配。只允许 3 张及以内。';
-COMMENT ON COLUMN quota_settings.tokens_per_quota IS '多少 token 折成 1 额度。NULL 未启用。启用后解读、改写、年运生成、会员追问按输入加输出 token 向上取整。结算尚未读取。';
+COMMENT ON COLUMN quota_settings.tokens_per_quota IS '多少 token 折成 1 额度。NULL 未启用，会员仍按单次额度扣。启用后解读、改写、年运生成、会员追问按输入加输出 token 向上取整，模型返回用量后扣。';
 COMMENT ON TABLE registration_gifts IS '注册赠送的独立记录。与新人引导、塔罗师试用、邀请奖励分开。间隔未配置时只记注册时间，不发放。reward_blocked 为真表示邮箱、微信、苹果、手机号或设备曾注册过，不再发放。';
 COMMENT ON TABLE user_devices IS '账号登录时记下的设备。注销不删这行。同一设备再注册新账号时不再发注册赠送和邀请奖励。';
 COMMENT ON COLUMN app_users.cancelled_at IS '软删除时刻。行和占卜记录保留。邮箱、微信、苹果、手机号、设备写入 identity_claims 后不能再注册。';
@@ -1633,8 +1654,9 @@ func (s *Store) seedTarotistPublic(ctx context.Context) error {
 	return nil
 }
 
-// seedIAP fills the three price families from the UI. Existing admin-set prices
-// and App Store IDs are kept (COALESCE). Apple IDs are placeholders until Connect.
+// seedIAP inserts the canonical SKU rows. Price and App Store product id are
+// filled only when the row does not already have them, so a later SQL edit
+// survives restart.
 func (s *Store) seedIAP(ctx context.Context) error {
 	const yearCampaignCopy = "年卡会员可优先参与限定主题活动与线下沙龙，具体场次与名额以活动页公告为准。"
 	type sku struct {
@@ -1644,29 +1666,27 @@ func (s *Store) seedIAP(ctx context.Context) error {
 		recommended                           bool
 	}
 	slots := []sku{
-		{"sub_month", "month_subscription", "月卡", "month", "tata.membership.month", "", 3900, 100, 1, false},
-		{"sub_year", "year_subscription", "年卡", "year", "tata.membership.year", yearCampaignCopy, 19800, 1500, 1, true},
-		{"pack_quota_20", "quota_pack", "额度补充包 20元", "", "tata.quota.20", "", 2000, 50, nil, false},
-		{"pack_quota_60", "quota_pack", "额度补充包 60元", "", "tata.quota.60", "", 6000, 160, nil, false},
-		{"pack_quota_100", "quota_pack", "额度补充包 100元", "", "tata.quota.100", "", 10000, 300, nil, false},
-		{"unlock_yearly", "yearly_unlock", "年运解锁", "", "tata.unlock.yearly", "", 2880, nil, nil, false},
+		{"sub_month", "month_subscription", "月卡", "month", "tarot.himoou.member.month", "", 1990, 100, 1, false},
+		{"sub_year", "year_subscription", "年卡", "year", "tarot.himoou.member.year", yearCampaignCopy, 8800, 1500, 1, true},
+		{"pack_quota_20", "quota_pack", "额度补充包 20元", "", "tarot.himoou.limit.20", "", 2000, 50, nil, false},
+		{"pack_quota_60", "quota_pack", "额度补充包 60元", "", "tarot.himoou.limit.60", "", 6000, 160, nil, false},
+		{"pack_quota_100", "quota_pack", "额度补充包 100元", "", "tarot.himoou.limit.100", "", 10000, 300, nil, false},
+		{"unlock_yearly", "yearly_unlock", "年运解锁", "", "tarot.himoou.annual.19.9", "", 1990, nil, nil, false},
 	}
 	const upsert = `INSERT INTO iap_skus(
 		code, kind, display_name, period_unit, period_count,
 		price_amount_minor, price_currency, quota_grant, app_store_product_id, copy, is_recommended)
 		VALUES ($1,$2,$3,$4,$5,$6,'CNY',$7,$8,$9,$10)
 		ON CONFLICT (code) DO UPDATE SET
-			kind=EXCLUDED.kind,
-			display_name=EXCLUDED.display_name,
-			period_unit=EXCLUDED.period_unit,
+			kind=CASE WHEN btrim(iap_skus.kind)='' THEN EXCLUDED.kind ELSE iap_skus.kind END,
+			display_name=CASE WHEN btrim(iap_skus.display_name)='' THEN EXCLUDED.display_name ELSE iap_skus.display_name END,
+			period_unit=CASE WHEN btrim(COALESCE(iap_skus.period_unit,''))='' THEN EXCLUDED.period_unit ELSE iap_skus.period_unit END,
 			period_count=COALESCE(iap_skus.period_count, EXCLUDED.period_count),
 			price_amount_minor=COALESCE(iap_skus.price_amount_minor, EXCLUDED.price_amount_minor),
-			price_currency=COALESCE(iap_skus.price_currency, EXCLUDED.price_currency),
+			price_currency=COALESCE(NULLIF(iap_skus.price_currency, ''), 'CNY'),
 			quota_grant=COALESCE(iap_skus.quota_grant, EXCLUDED.quota_grant),
-			app_store_product_id=COALESCE(NULLIF(iap_skus.app_store_product_id,''), EXCLUDED.app_store_product_id),
-			copy=CASE WHEN iap_skus.copy='' THEN EXCLUDED.copy ELSE iap_skus.copy END,
-			is_recommended=EXCLUDED.is_recommended,
-			updated_at=now()`
+			app_store_product_id=COALESCE(NULLIF(iap_skus.app_store_product_id, ''), EXCLUDED.app_store_product_id),
+			copy=CASE WHEN iap_skus.copy='' THEN EXCLUDED.copy ELSE iap_skus.copy END`
 	for _, slot := range slots {
 		if _, err := s.Exec(ctx, upsert, slot.code, slot.kind, slot.name, slot.period,
 			slot.periodCount, slot.price, slot.grant, slot.apple, slot.copy, slot.recommended); err != nil {

@@ -80,8 +80,12 @@ func TestUINewScreensAPIs(t *testing.T) {
 
 	invite := listOne(t, ts, inviter, "/api/app/v1/invites")
 	code, _ := invite["code"].(string)
-	if code != fmt.Sprintf("%d", inviterID) || invite["reward_amount"] != float64(3) || invite["invited_count"] != float64(0) {
-		t.Fatalf("invite: %#v", invite)
+	publicID, _ := profile["public_id"].(string)
+	if publicID == "" {
+		publicID, _ = listOne(t, ts, inviter, "/api/app/v1/profile")["public_id"].(string)
+	}
+	if code == "" || len(code) != 6 || code != publicID || invite["reward_amount"] != float64(3) || invite["invited_count"] != float64(0) {
+		t.Fatalf("invite: %#v public_id=%q", invite, publicID)
 	}
 
 	inviteeEmail := uniqueEmail("invitee")

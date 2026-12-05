@@ -65,20 +65,38 @@ func TestSharedQuotaPriority(t *testing.T) {
 	}
 	memberID := asID(memberPlay["id"])
 	must(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", memberID), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	if n := chargeCount(t, store, memberID); n != 0 {
+		t.Fatalf("month member charged at spread: %d", n)
+	}
+	msg, _ = call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/interpret", memberID), map[string]any{})
 	if playEntitlement(t, store, memberID) != entQuota {
-		t.Fatalf("member quota %s", playEntitlement(t, store, memberID))
+		t.Fatalf("member quota %s (%s)", playEntitlement(t, store, memberID), msg)
 	}
 	if got := quotaOf(t, store, uid); got != 7 {
 		t.Fatalf("quota after spend %d", got)
 	}
 	setQuota(t, store, uid, 2)
 	poor := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "额度不足", "type": "normal"})
-	msg, _ = call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", asID(poor["id"])), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	poorID := asID(poor["id"])
+	must(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", poorID), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	msg, _ = call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/interpret", poorID), map[string]any{})
 	if !strings.Contains(msg, "额度不足") || strings.Contains(msg, "算力") {
 		t.Fatalf("paywall prompt: %s", msg)
 	}
 	if got := quotaOf(t, store, uid); got != 2 {
 		t.Fatalf("paywall spent quota %d", got)
+	}
+
+	setMember(t, store, uid, "year")
+	setQuota(t, store, uid, 10)
+	yearPlay := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "年卡确认牌阵就扣", "type": "normal"})
+	yearID := asID(yearPlay["id"])
+	must(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", yearID), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	if playEntitlement(t, store, yearID) != entQuota {
+		t.Fatalf("year member spread charge %s", playEntitlement(t, store, yearID))
+	}
+	if got := quotaOf(t, store, uid); got != 7 {
+		t.Fatalf("year member quota after spread %d", got)
 	}
 }
 
@@ -93,7 +111,8 @@ func TestDiamondCostUnconfigured(t *testing.T) {
 	setQuota(t, store, uid, 9)
 	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "未配置不能猜额度", "type": "normal"})
 	spreadID := ensureTimeFlow(t, store)
-	msg, _ := call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", asID(reading["id"])), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	must(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", asID(reading["id"])), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	msg, _ := call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/interpret", asID(reading["id"])), map[string]any{})
 	if !strings.Contains(msg, "未配置") || strings.Contains(msg, "算力") {
 		t.Fatalf("prompt: %s", msg)
 	}
@@ -119,7 +138,8 @@ func TestPaywallResumeAfterCredit(t *testing.T) {
 
 	cancelled := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "取消的任务", "type": "normal"})
 	cancelID := asID(cancelled["id"])
-	msg, _ := call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", cancelID), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	must(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", cancelID), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	msg, _ := call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/interpret", cancelID), map[string]any{})
 	if !strings.Contains(msg, "额度不足") {
 		t.Fatalf("cancel setup: %s", msg)
 	}
@@ -134,9 +154,10 @@ func TestPaywallResumeAfterCredit(t *testing.T) {
 
 	kept := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "待续跑", "type": "normal"})
 	keptID := asID(kept["id"])
-	msg, _ = call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", keptID), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	must(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", keptID), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	msg, _ = call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/interpret", keptID), map[string]any{})
 	if !strings.Contains(msg, "额度不足") || strings.Contains(msg, "算力") {
-		t.Fatalf("spread paywall: %s", msg)
+		t.Fatalf("interpret paywall: %s", msg)
 	}
 	var status string
 	if err := store.QueryRow(t.Context(), `SELECT status FROM readings WHERE id=$1`, keptID).Scan(&status); err != nil {
@@ -151,19 +172,32 @@ func TestPaywallResumeAfterCredit(t *testing.T) {
 	insertIAPSKUWithReadings(t, store, product, grant)
 	txn := fmt.Sprintf("txn-resume-%d", time.Now().UnixNano())
 	out := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, txn, txn, "receipt-"+txn, nil))
-	tasks, _ := out["resumed_tasks"].([]any)
-	if len(tasks) != 1 {
-		t.Fatalf("resume hook: %#v", out["resumed_tasks"])
+	if _, ok := out["resumed_tasks"]; ok {
+		t.Fatalf("credit must not resume: %#v", out["resumed_tasks"])
 	}
-	resumed := tasks[0].(map[string]any)
-	if asID(resumed["reading_id"]) != keptID || resumed["resume_action"] != resumeShuffle || resumed["entitlement"] != entQuota {
-		t.Fatalf("resumed task: %#v", resumed)
+	if out["grant_result"] != "granted" {
+		t.Fatalf("grant result: %#v", out["grant_result"])
 	}
 	if err := store.QueryRow(t.Context(), `SELECT status FROM readings WHERE id=$1`, keptID).Scan(&status); err != nil {
 		t.Fatal(err)
 	}
-	if status != "SHUFFLING" {
-		t.Fatalf("paid task not continued: %s", status)
+	if status != "SPREAD_SELECTED" {
+		t.Fatalf("credit continued the reading: %s", status)
+	}
+	if got := quotaOf(t, store, uid); got != 5 {
+		t.Fatalf("quota before continue %d", got)
+	}
+	resumedBody := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/paywall", keptID), map[string]any{"action": "resume"})
+	tasks, _ := resumedBody["resumed_tasks"].([]any)
+	if len(tasks) != 1 {
+		t.Fatalf("manual continue: %#v", resumedBody)
+	}
+	resumed := tasks[0].(map[string]any)
+	if asID(resumed["reading_id"]) != keptID || resumed["resume_action"] != resumeInterpret || resumed["entitlement"] != entQuota {
+		t.Fatalf("resumed task: %#v", resumed)
+	}
+	if n := chargeCount(t, store, keptID); n != 1 {
+		t.Fatalf("paid task not charged: %d", n)
 	}
 	if err := store.QueryRow(t.Context(), `SELECT status FROM readings WHERE id=$1`, cancelID).Scan(&status); err != nil {
 		t.Fatal(err)
@@ -227,8 +261,8 @@ func TestNumerologyDrawCanUseGift(t *testing.T) {
 	id := asID(reading["id"])
 	spreadID := ensureTimeFlow(t, store)
 	must(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", id), map[string]any{"spread_id": spreadID, "draw_mode": "numerology"})
-	if n := chargeCount(t, store, id); n != 1 {
-		t.Fatalf("numerology spread charge %d", n)
+	if n := chargeCount(t, store, id); n != 0 {
+		t.Fatalf("numerology charged at spread %d", n)
 	}
 	if _, err := store.Exec(t.Context(), `UPDATE readings SET status='CARDS_FIXED', cards='[{"name":"愚者"}]' WHERE id=$1`, id); err != nil {
 		t.Fatal(err)
@@ -855,6 +889,67 @@ func TestTokensPerQuotaConfig(t *testing.T) {
 	}
 }
 
+func TestTokenQuotaSettlesFromUsage(t *testing.T) {
+	if quotaFromTokens(1500, 500, 0, 1000) != 2 || quotaFromTokens(1, 0, 0, 1000) != 1 || quotaFromTokens(0, 0, 2500, 1000) != 3 || quotaFromTokens(0, 0, 0, 1000) != 0 {
+		t.Fatal("token ceil")
+	}
+	store, ts := newMergeServer(t)
+	t.Cleanup(func() {
+		_, _ = store.Exec(context.Background(), `UPDATE quota_settings SET tokens_per_quota=NULL WHERE id=1`)
+	})
+	if _, err := store.Exec(t.Context(), `UPDATE quota_settings SET tokens_per_quota=1000, quota_cost=NULL WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	_, uid := registerUser(t, ts, store, "tokenbill")
+	setMember(t, store, uid, "month")
+	setQuota(t, store, uid, 10)
+	var readingID int64
+	if err := store.QueryRow(t.Context(), `INSERT INTO readings(user_id, type, status) VALUES ($1,'normal','CARDS_FIXED') RETURNING id`, uid).Scan(&readingID); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := store.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision, err := chargeMemberQuota(t.Context(), tx, chargeOpts{UserID: uid, ReadingID: readingID, ChargeKey: chargeKeyPlay})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !decision.Continue || decision.Status != quotaDeferred || quotaOf(t, store, uid) != 10 {
+		t.Fatalf("authorize: %#v balance=%d", decision, quotaOf(t, store, uid))
+	}
+	app := &App{Store: store}
+	app.settleTokenUsage(t.Context(), aiBill{UserID: uid, ReadingID: readingID, Kind: "interpret", ChargeKey: chargeKeyPlay}, 1500, 500, 2000)
+	if quotaOf(t, store, uid) != 8 {
+		t.Fatalf("charged balance %d", quotaOf(t, store, uid))
+	}
+	app.settleTokenUsage(t.Context(), aiBill{UserID: uid, ReadingID: readingID, Kind: "interpret", ChargeKey: chargeKeyPlay}, 4000, 0, 4000)
+	if quotaOf(t, store, uid) != 8 {
+		t.Fatalf("retry charged again %d", quotaOf(t, store, uid))
+	}
+	tx, err = store.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision, err = settleFollowupQuota(t.Context(), tx, chargeOpts{UserID: uid, ReadingID: readingID, ChargeKey: "followup:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !decision.Continue || quotaOf(t, store, uid) != 8 {
+		t.Fatalf("followup gate: %#v balance=%d", decision, quotaOf(t, store, uid))
+	}
+	app.settleTokenUsage(t.Context(), aiBill{UserID: uid, ReadingID: readingID, Kind: "followup", ChargeKey: "followup:1"}, 1000, 1, 1001)
+	if quotaOf(t, store, uid) != 6 {
+		t.Fatalf("followup balance %d", quotaOf(t, store, uid))
+	}
+}
+
 func TestRegistrationGiftConfig(t *testing.T) {
 	store, ts := newMergeServer(t)
 	t.Cleanup(func() {
@@ -966,9 +1061,9 @@ func resetDailyCounts(t *testing.T, store *Store) {
 func resetDiamondCost(t *testing.T, store *Store) {
 	t.Helper()
 	t.Cleanup(func() {
-		_, _ = store.Exec(context.Background(), `UPDATE quota_settings SET quota_cost=NULL WHERE id=1`)
+		_, _ = store.Exec(context.Background(), `UPDATE quota_settings SET quota_cost=NULL, tokens_per_quota=NULL WHERE id=1`)
 	})
-	if _, err := store.Exec(t.Context(), `UPDATE quota_settings SET quota_cost=NULL WHERE id=1`); err != nil {
+	if _, err := store.Exec(t.Context(), `UPDATE quota_settings SET quota_cost=NULL, tokens_per_quota=NULL WHERE id=1`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -1028,6 +1123,10 @@ func chargeFreePlay(t *testing.T, ts *httptest.Server, store *Store, token, ques
 	id := asID(reading["id"])
 	spreadID := ensureTimeFlow(t, store)
 	must(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", id), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	msg, _ := call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/interpret", id), map[string]any{})
+	if chargeCount(t, store, id) == 0 {
+		t.Fatalf("interpret did not charge: %s", msg)
+	}
 	return id
 }
 
@@ -1159,6 +1258,7 @@ func TestLedgerDrawsNameTheLot(t *testing.T) {
 	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "跨批次扣额度", "type": "normal"})
 	spreadID := ensureTimeFlow(t, store)
 	must(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", asID(reading["id"])), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	_, _ = call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/interpret", asID(reading["id"])), map[string]any{})
 	rows := list(t, ts, admin.access, "/api/admin/v1/ledger")
 	var found map[string]any
 	for _, row := range rows {
@@ -1321,7 +1421,9 @@ func TestGiftBeforeInviteAndShortPool(t *testing.T) {
 	setQuota(t, store, shortID, 2)
 	reading := create(t, ts, shortToken, "/api/app/v1/readings", map[string]any{"question": "额度不够不碰赠送", "type": "normal"})
 	spreadID := ensureTimeFlow(t, store)
-	msg, _ := call(t, ts, shortToken, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", asID(reading["id"])), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	shortReadingID := asID(reading["id"])
+	must(t, ts, shortToken, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", shortReadingID), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	msg, _ := call(t, ts, shortToken, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/interpret", shortReadingID), map[string]any{})
 	if !strings.Contains(msg, "额度不足") {
 		t.Fatalf("short pool: %s %#v", msg, reading)
 	}
@@ -1341,9 +1443,14 @@ func TestGiftBeforeInviteAndShortPool(t *testing.T) {
 	setMember(t, store, openID, "month")
 	setQuota(t, store, openID, 0)
 	seedGift(t, store, openID, 1)
-	must(t, ts, openToken, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", asID(held["id"])), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
-	if playEntitlement(t, store, asID(held["id"])) != entReward {
-		t.Fatalf("zero pool entitlement %s", playEntitlement(t, store, asID(held["id"])))
+	heldID := asID(held["id"])
+	must(t, ts, openToken, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", heldID), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	if n := chargeCount(t, store, heldID); n != 0 {
+		t.Fatalf("zero pool charged at spread %d", n)
+	}
+	_, _ = call(t, ts, openToken, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/interpret", heldID), map[string]any{})
+	if playEntitlement(t, store, heldID) != entReward {
+		t.Fatalf("zero pool entitlement %s", playEntitlement(t, store, heldID))
 	}
 }
 
@@ -1371,6 +1478,7 @@ func TestSpreadCostOverridesGlobalQuota(t *testing.T) {
 	})
 	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "按这套牌阵算", "type": "normal"})
 	must(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", asID(reading["id"])), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	_, _ = call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/interpret", asID(reading["id"])), map[string]any{})
 	var amount int
 	if err := store.QueryRow(t.Context(), `SELECT amount FROM quota_charges WHERE reading_id=$1 AND charge_key=$2`, asID(reading["id"]), chargeKeyPlay).Scan(&amount); err != nil {
 		t.Fatal(err)

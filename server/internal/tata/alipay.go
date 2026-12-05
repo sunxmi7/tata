@@ -1,6 +1,7 @@
 package tata
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -14,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -54,12 +56,26 @@ type AlipayConfig struct {
 }
 
 type alipayTradeQueryResult struct {
-	TradeNo    string
-	OutTradeNo string
+	TradeNo     string
+	OutTradeNo  string
 	TradeStatus string
 	TotalAmount string
-	AppID      string
-	SellerID   string
+	AppID       string
+	SellerID    string
+	SubCode     string
+	SubMsg      string
+}
+
+type alipayGatewayError struct {
+	SubCode string
+	SubMsg  string
+}
+
+func (e *alipayGatewayError) Error() string {
+	if e == nil || e.SubMsg == "" {
+		return "支付宝查单失败"
+	}
+	return e.SubMsg
 }
 
 type alipayClient interface {
@@ -196,29 +212,21 @@ func (c *AlipayClient) QueryTrade(ctx context.Context, outTradeNo string) (*alip
 	if err != nil {
 		return nil, biz("支付宝查单失败")
 	}
-	var wrap map[string]json.RawMessage
-	if err := json.Unmarshal(body, &wrap); err != nil {
-		return nil, biz("支付宝查单响应无效")
-	}
-	raw, ok := wrap["alipay_trade_query_response"]
-	if !ok {
-		return nil, biz("支付宝查单响应无效")
-	}
-	var doc struct {
-		Code        string `json:"code"`
-		Msg         string `json:"msg"`
-		SubCode     string `json:"sub_code"`
-		SubMsg      string `json:"sub_msg"`
-		TradeNo     string `json:"trade_no"`
-		OutTradeNo  string `json:"out_trade_no"`
-		TradeStatus string `json:"trade_status"`
-		TotalAmount string `json:"total_amount"`
-		BuyerLogon  string `json:"buyer_logon_id"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, biz("支付宝查单响应无效")
+	doc, err := parseAlipayQueryBody(body)
+	if err != nil {
+		return nil, err
 	}
 	if doc.Code != "10000" {
+		if alipayTradeNotCreated(doc.SubCode, doc.SubMsg) {
+			return &alipayTradeQueryResult{
+				OutTradeNo:  outTradeNo,
+				TradeStatus: "TRADE_NOT_EXIST",
+				AppID:       c.cfg.AppID,
+				SellerID:    c.SellerID(),
+				SubCode:     doc.SubCode,
+				SubMsg:      doc.SubMsg,
+			}, nil
+		}
 		msg := doc.SubMsg
 		if msg == "" {
 			msg = doc.Msg
@@ -226,7 +234,7 @@ func (c *AlipayClient) QueryTrade(ctx context.Context, outTradeNo string) (*alip
 		if msg == "" {
 			msg = "支付宝查单失败"
 		}
-		return nil, biz(msg)
+		return nil, &alipayGatewayError{SubCode: doc.SubCode, SubMsg: msg}
 	}
 	return &alipayTradeQueryResult{
 		TradeNo:     doc.TradeNo,
@@ -235,7 +243,81 @@ func (c *AlipayClient) QueryTrade(ctx context.Context, outTradeNo string) (*alip
 		TotalAmount: doc.TotalAmount,
 		AppID:       c.cfg.AppID,
 		SellerID:    c.SellerID(),
+		SubCode:     doc.SubCode,
+		SubMsg:      doc.SubMsg,
 	}, nil
+}
+
+type alipayQueryDoc struct {
+	Code        string `json:"code"`
+	Msg         string `json:"msg"`
+	SubCode     string `json:"sub_code"`
+	SubMsg      string `json:"sub_msg"`
+	TradeNo     string `json:"trade_no"`
+	OutTradeNo  string `json:"out_trade_no"`
+	TradeStatus string `json:"trade_status"`
+	TotalAmount string `json:"total_amount"`
+	BuyerLogon  string `json:"buyer_logon_id"`
+}
+
+// parseAlipayQueryBody 收下三种网关体：标准 JSON、把业务体再包成字符串的 JSON、表单。
+// 顶层 error_response（验签失败等）按业务错误返回 sub_msg，不再一律说「响应无效」。
+func parseAlipayQueryBody(body []byte) (alipayQueryDoc, error) {
+	var doc alipayQueryDoc
+	body = bytes.TrimSpace(body)
+	body = bytes.TrimPrefix(body, []byte{0xEF, 0xBB, 0xBF})
+	raw, err := alipayQueryRaw(body)
+	if err != nil {
+		return doc, err
+	}
+	if len(raw) > 0 && raw[0] == '"' {
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			return doc, biz("支付宝查单响应无效")
+		}
+		raw = json.RawMessage(s)
+	}
+	if json.Unmarshal(raw, &doc) != nil || doc.Code == "" {
+		return doc, biz("支付宝查单响应无效")
+	}
+	return doc, nil
+}
+
+func alipayQueryRaw(body []byte) (json.RawMessage, error) {
+	if len(body) > 0 && body[0] == '{' {
+		var wrap map[string]json.RawMessage
+		if json.Unmarshal(body, &wrap) != nil {
+			return nil, biz("支付宝查单响应无效")
+		}
+		if raw, ok := wrap["alipay_trade_query_response"]; ok {
+			return raw, nil
+		}
+		if raw, ok := wrap["error_response"]; ok {
+			return raw, nil
+		}
+		return nil, biz("支付宝查单响应无效")
+	}
+	vals, err := url.ParseQuery(string(body))
+	if err != nil {
+		return nil, biz("支付宝查单响应无效")
+	}
+	s := vals.Get("alipay_trade_query_response")
+	if s == "" {
+		s = vals.Get("error_response")
+	}
+	if s == "" {
+		return nil, biz("支付宝查单响应无效")
+	}
+	return json.RawMessage(s), nil
+}
+
+func logAlipay(step, orderUUID, outTradeNo, sku, tradeStatus, subCode, subMsg string, fulfilled bool) {
+	log.Printf("alipay %s order_uuid=%s out_trade_no=%s sku=%s trade_status=%s sub_code=%s sub_msg=%q fulfilled=%t",
+		step, orderUUID, outTradeNo, sku, tradeStatus, subCode, subMsg, fulfilled)
+}
+
+func alipayTradeNotCreated(subCode, subMsg string) bool {
+	return subCode == "ACQ.TRADE_NOT_EXIST" || subMsg == "交易不存在"
 }
 
 func (c *AlipayClient) VerifyNotify(values url.Values) error {
@@ -442,9 +524,11 @@ func parseAlipayAmountMinor(amount string) (int64, error) {
 // --- HTTP handlers ---
 
 type alipayPrepayRequest struct {
-	SkuCode   string `json:"sku_code"`
-	ProductID string `json:"product_id"`
-	OrderUUID string `json:"order_uuid"` // 可选：已有 pending 支付宝单
+	SkuCode    string `json:"sku_code"`
+	ProductID  string `json:"product_id"`
+	OrderUUID  string `json:"order_uuid"` // 可选：已有 pending 支付宝单
+	DeckCode   string `json:"deck_code"`
+	ReportYear int    `json:"report_year"`
 }
 
 func (a *App) appAlipayPrepay(w http.ResponseWriter, r *http.Request) error {
@@ -530,22 +614,30 @@ func (a *App) appAlipayPrepay(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	} else {
-		var amountAny any
-		var pid string
-		sku, amountAny, currency, pid, err = a.resolveCreateSKU(r.Context(), iapCreateOrderRequest{
+		plan, planErr := a.resolveCreateSKU(r.Context(), iapCreateOrderRequest{
 			SkuCode: req.SkuCode, ProductID: req.ProductID, Channel: iapChannelAlipay,
+			DeckCode: req.DeckCode, ReportYear: req.ReportYear,
 		}, iapChannelAlipay)
-		if err != nil {
-			return err
+		if planErr != nil {
+			return planErr
 		}
-		amount = amountAny.(int64)
+		sku = plan.SKU
+		if plan.Amount == nil {
+			return biz("商品未配置价格，无法支付宝下单")
+		}
+		amount = plan.Amount.(int64)
+		currency = plan.Currency
 		if currency == "" {
 			currency = "CNY"
 		}
 		if currency != "CNY" {
 			return biz("支付宝仅支持 CNY")
 		}
-		productID = pid
+		productID = plan.ProductID
+		var reportYear any
+		if plan.ReportYear != nil {
+			reportYear = *plan.ReportYear
+		}
 		orderUUID, err = newOrderUUID()
 		if err != nil {
 			return err
@@ -557,14 +649,38 @@ func (a *App) appAlipayPrepay(w http.ResponseWriter, r *http.Request) error {
 		err = a.Store.QueryRow(r.Context(), `INSERT INTO iap_orders(
 			user_id, uuid, channel, status, sku_id, sku_code, sku_kind,
 			platform, product_id, store_transaction_id, verify_status, credit_status, source,
-			amount_minor, currency, external_order_no, verify_authority)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,'android',$8,'','pending','none','alipay',$9,$10,$11,'')
+			amount_minor, currency, external_order_no, verify_authority, deck_code, deck_codes, report_year)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,'android',$8,'','pending','none','alipay',$9,$10,$11,'',$12,$13,$14)
 			RETURNING id`,
 			uid, orderUUID, iapChannelAlipay, iapStatusPending, sku.ID, sku.Code, sku.Kind,
-			productID, amount, currency, outTradeNo).Scan(&orderID)
+			productID, amount, currency, outTradeNo, plan.DeckCode, mustJSON(plan.DeckCodes), reportYear).Scan(&orderID)
 		if err != nil {
 			return err
 		}
+		subject := sku.DisplayName
+		if subject == "" {
+			subject = sku.Code
+		}
+		orderStr, err := a.Alipay.BuildAppPayOrderStr(outTradeNo, subject, minorToAlipayAmount(amount))
+		if err != nil {
+			logAlipay("prepay", orderUUID, outTradeNo, sku.Code, "", "", err.Error(), false)
+			return err
+		}
+		logAlipay("prepay", orderUUID, outTradeNo, sku.Code, "", "", "", false)
+		writeOK(w, map[string]any{
+			"order_id":     orderID,
+			"order_uuid":   orderUUID,
+			"out_trade_no": outTradeNo,
+			"order_str":    orderStr,
+			"channel":      iapChannelAlipay,
+			"status":       iapStatusPending,
+			"amount_minor": amount,
+			"currency":     currency,
+			"sku_code":     sku.Code,
+			"product_id":   productID,
+			"total_amount": minorToAlipayAmount(amount),
+		})
+		return nil
 	}
 
 	subject := sku.DisplayName
@@ -573,20 +689,22 @@ func (a *App) appAlipayPrepay(w http.ResponseWriter, r *http.Request) error {
 	}
 	orderStr, err := a.Alipay.BuildAppPayOrderStr(outTradeNo, subject, minorToAlipayAmount(amount))
 	if err != nil {
+		logAlipay("prepay", orderUUID, outTradeNo, sku.Code, "", "", err.Error(), false)
 		return err
 	}
+	logAlipay("prepay", orderUUID, outTradeNo, sku.Code, "", "", "", false)
 	writeOK(w, map[string]any{
-		"order_id":       orderID,
-		"order_uuid":     orderUUID,
-		"out_trade_no":   outTradeNo,
-		"order_str":      orderStr,
-		"channel":        iapChannelAlipay,
-		"status":         iapStatusPending,
-		"amount_minor":   amount,
-		"currency":       currency,
-		"sku_code":       sku.Code,
-		"product_id":     productID,
-		"total_amount":   minorToAlipayAmount(amount),
+		"order_id":     orderID,
+		"order_uuid":   orderUUID,
+		"out_trade_no": outTradeNo,
+		"order_str":    orderStr,
+		"channel":      iapChannelAlipay,
+		"status":       iapStatusPending,
+		"amount_minor": amount,
+		"currency":     currency,
+		"sku_code":     sku.Code,
+		"product_id":   productID,
+		"total_amount": minorToAlipayAmount(amount),
 	})
 	return nil
 }
@@ -618,14 +736,25 @@ func (a *App) appAlipayQuery(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		logAlipay("query", order.uuid, order.outTradeNo, order.skuCode, "TRADE_SUCCESS", "", "", true)
 		writeOK(w, map[string]any{"order": snap, "trade_status": "TRADE_SUCCESS", "fulfilled": true, "idempotent": true})
 		return nil
 	}
 	q, err := a.Alipay.QueryTrade(r.Context(), order.outTradeNo)
 	if err != nil {
+		subCode, subMsg := "", err.Error()
+		var ge *alipayGatewayError
+		if errors.As(err, &ge) {
+			subCode, subMsg = ge.SubCode, ge.SubMsg
+		}
+		logAlipay("query", order.uuid, order.outTradeNo, order.skuCode, "", subCode, subMsg, false)
+		if ge != nil {
+			return biz(ge.Error())
+		}
 		return err
 	}
 	if q.TradeStatus != "TRADE_SUCCESS" && q.TradeStatus != "TRADE_FINISHED" {
+		logAlipay("query", order.uuid, order.outTradeNo, order.skuCode, q.TradeStatus, q.SubCode, q.SubMsg, false)
 		writeOK(w, map[string]any{
 			"order_uuid":   order.uuid,
 			"out_trade_no": order.outTradeNo,
@@ -636,13 +765,11 @@ func (a *App) appAlipayQuery(w http.ResponseWriter, r *http.Request) error {
 	}
 	snap, err := a.markAlipayOrderPaid(r.Context(), order, q.TradeNo, q.TotalAmount, q.AppID)
 	if err != nil {
+		logAlipay("query", order.uuid, order.outTradeNo, order.skuCode, q.TradeStatus, q.SubCode, err.Error(), false)
 		return err
 	}
-	if snap["credit_status"] == iapCreditCredited {
-		if tasks := a.resumeQuotaAfterCredit(r.Context(), uid); len(tasks) > 0 {
-			snap["resumed_tasks"] = tasks
-		}
-	}
+	a.attachEntitlements(r.Context(), uid, snap)
+	logAlipay("query", order.uuid, order.outTradeNo, order.skuCode, q.TradeStatus, q.SubCode, q.SubMsg, true)
 	writeOK(w, map[string]any{"order": snap, "trade_status": q.TradeStatus, "fulfilled": true, "idempotent": snap["idempotent"]})
 	return nil
 }
@@ -650,46 +777,56 @@ func (a *App) appAlipayQuery(w http.ResponseWriter, r *http.Request) error {
 // appAlipayNotify 公开回调：成功必须回纯文本 success。
 func (a *App) appAlipayNotify(w http.ResponseWriter, r *http.Request) error {
 	if err := r.ParseForm(); err != nil {
+		log.Printf("alipay notify verify_fail out_trade_no= trade_status= sub_code= sub_msg=%q fulfilled=false reason=%q", "", err.Error())
 		http.Error(w, "fail", http.StatusBadRequest)
 		return nil
 	}
 	if a.Alipay == nil || !a.Alipay.Ready() {
+		logAlipay("notify", "", r.Form.Get("out_trade_no"), "", r.Form.Get("trade_status"), r.Form.Get("sub_code"), "支付宝未配置", false)
 		http.Error(w, "fail", http.StatusOK)
 		return nil
 	}
 	if err := a.Alipay.VerifyNotify(r.Form); err != nil {
+		log.Printf("alipay notify verify_fail out_trade_no=%s trade_status=%s sub_code=%s sub_msg=%q fulfilled=false reason=%q",
+			r.Form.Get("out_trade_no"), r.Form.Get("trade_status"), r.Form.Get("sub_code"), r.Form.Get("sub_msg"), err.Error())
 		http.Error(w, "fail", http.StatusOK)
 		return nil
 	}
 	appID := r.Form.Get("app_id")
 	if want := a.Alipay.AppID(); want != "" && appID != want {
+		logAlipay("notify", "", r.Form.Get("out_trade_no"), "", r.Form.Get("trade_status"), r.Form.Get("sub_code"), "支付宝 app_id 不匹配", false)
 		http.Error(w, "fail", http.StatusOK)
 		return nil
 	}
 	if seller := a.Alipay.SellerID(); seller != "" {
 		if got := r.Form.Get("seller_id"); got != "" && got != seller {
+			logAlipay("notify", "", r.Form.Get("out_trade_no"), "", r.Form.Get("trade_status"), r.Form.Get("sub_code"), "支付宝 seller_id 不匹配", false)
 			http.Error(w, "fail", http.StatusOK)
 			return nil
 		}
 	}
 	status := r.Form.Get("trade_status")
+	outTradeNo := r.Form.Get("out_trade_no")
 	if status != "TRADE_SUCCESS" && status != "TRADE_FINISHED" {
+		logAlipay("notify", "", outTradeNo, "", status, r.Form.Get("sub_code"), r.Form.Get("sub_msg"), false)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("success"))
 		return nil
 	}
-	outTradeNo := r.Form.Get("out_trade_no")
 	tradeNo := r.Form.Get("trade_no")
 	totalAmount := r.Form.Get("total_amount")
 	order, err := a.loadAlipayOrder(r.Context(), 0, "", outTradeNo)
 	if err != nil {
+		logAlipay("notify", "", outTradeNo, "", status, r.Form.Get("sub_code"), err.Error(), false)
 		http.Error(w, "fail", http.StatusOK)
 		return nil
 	}
 	if _, err := a.markAlipayOrderPaid(r.Context(), order, tradeNo, totalAmount, appID); err != nil {
+		logAlipay("notify", order.uuid, order.outTradeNo, order.skuCode, status, r.Form.Get("sub_code"), err.Error(), false)
 		http.Error(w, "fail", http.StatusOK)
 		return nil
 	}
+	logAlipay("notify", order.uuid, order.outTradeNo, order.skuCode, status, r.Form.Get("sub_code"), r.Form.Get("sub_msg"), true)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte("success"))
 	return nil
@@ -706,6 +843,7 @@ type alipayOrderRow struct {
 	currency     string
 	skuID        int64
 	productID    string
+	skuCode      string
 }
 
 func (a *App) loadAlipayOrder(ctx context.Context, uid int64, orderUUID, outTradeNo string) (alipayOrderRow, error) {
@@ -715,13 +853,13 @@ func (a *App) loadAlipayOrder(ctx context.Context, uid int64, orderUUID, outTrad
 	var err error
 	switch {
 	case orderUUID != "":
-		err = a.Store.QueryRow(ctx, `SELECT id, user_id, uuid, external_order_no, status, verify_status, amount_minor, currency, sku_id, product_id
+		err = a.Store.QueryRow(ctx, `SELECT id, user_id, uuid, external_order_no, status, verify_status, amount_minor, currency, sku_id, product_id, sku_code
 			FROM iap_orders WHERE uuid=$1 AND channel='alipay'`, orderUUID).
-			Scan(&row.id, &row.uid, &row.uuid, &row.outTradeNo, &row.status, &row.verifyStatus, &amount, &row.currency, &skuID, &row.productID)
+			Scan(&row.id, &row.uid, &row.uuid, &row.outTradeNo, &row.status, &row.verifyStatus, &amount, &row.currency, &skuID, &row.productID, &row.skuCode)
 	case outTradeNo != "":
-		err = a.Store.QueryRow(ctx, `SELECT id, user_id, uuid, external_order_no, status, verify_status, amount_minor, currency, sku_id, product_id
+		err = a.Store.QueryRow(ctx, `SELECT id, user_id, uuid, external_order_no, status, verify_status, amount_minor, currency, sku_id, product_id, sku_code
 			FROM iap_orders WHERE external_order_no=$1 AND channel='alipay'`, outTradeNo).
-			Scan(&row.id, &row.uid, &row.uuid, &row.outTradeNo, &row.status, &row.verifyStatus, &amount, &row.currency, &skuID, &row.productID)
+			Scan(&row.id, &row.uid, &row.uuid, &row.outTradeNo, &row.status, &row.verifyStatus, &amount, &row.currency, &skuID, &row.productID, &row.skuCode)
 	default:
 		return row, biz("请传 order_uuid 或 out_trade_no")
 	}
@@ -860,15 +998,32 @@ func (a *App) markAlipayOrderPaid(ctx context.Context, order alipayOrderRow, tra
 		if held {
 			write.CreditStatus = iapCreditDeferred
 			write.Message = "下一期尚未开始"
+			if start, end, ok := queuedMembershipWindow(ctx, tx, subID, periodEnd); ok {
+				write.PeriodStart = &start
+				write.PeriodEnd = &end
+			}
 		}
+		if sku.Kind == iapKindYear && periodEnd != nil && !held {
+			if periodEnd.After(now) {
+				if err := syncYearDeckPass(ctx, tx, owner, *periodEnd); err != nil {
+					return nil, err
+				}
+			} else if err := clampYearDeckPass(ctx, tx, owner, *periodEnd); err != nil {
+				return nil, err
+			}
+		}
+	}
+	ful, err := loadOrderFulfillment(ctx, tx, order.id)
+	if err != nil {
+		return nil, err
 	}
 	if sku.Kind == iapKindYearlyUnlock {
 		if write.CreditStatus == iapCreditCredited {
-			year := beijingNow().Year()
-			if _, err := tx.Exec(ctx, `INSERT INTO yearly_reports(user_id, year, unlocked, unlock_source, unlocked_at)
-				VALUES ($1,$2,TRUE,'purchase',now())
-				ON CONFLICT (user_id, year) DO UPDATE SET unlocked=TRUE, unlock_source='purchase', unlocked_at=COALESCE(yearly_reports.unlocked_at, now())`,
-				owner, year); err != nil {
+			year := ful.ReportYear
+			if year <= 0 {
+				year = beijingNow().Year()
+			}
+			if err := creditYearlyUnlock(ctx, tx, owner, year); err != nil {
 				return nil, err
 			}
 		}
@@ -899,7 +1054,7 @@ func (a *App) markAlipayOrderPaid(ctx context.Context, order alipayOrderRow, tra
 			if err != nil {
 				return nil, err
 			}
-			_, msg, err := applyDeckUnlock(ctx, tx, owner, product, "")
+			msg, err := grantFrozenDecks(ctx, tx, owner, product, ful)
 			if err != nil {
 				return nil, err
 			}

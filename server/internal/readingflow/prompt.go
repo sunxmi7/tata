@@ -12,24 +12,33 @@ import (
 // Source of truth for product review: docs/design/interpret-rules-v1.md
 const InterpretRulesVersion = "interpret-rules-v1-2026-11-25"
 
+// YearlyRulesVersion pins the yearly-report rules. They are not part of the short-reading pack.
+const YearlyRulesVersion = "yearly-rules-1.0.0"
+
+// FollowupRulesVersion pins follow-up rules for normal, daily and explore. Tarotist stays on its persona prompt.
+const FollowupRulesVersion = "followup-rules-1.0.1"
+
+// MonthlyQuoteRulesVersion pins the one-sentence monthly note. Stats and focus stay deterministic.
+const MonthlyQuoteRulesVersion = "monthly-quote-1.0.2"
+
 const (
-	ModeNormal         = "normal"
-	ModeDailyToday     = "daily_today"
-	ModeDailyTomorrow  = "daily_tomorrow"
-	ModeExplore        = "explore"
-	ModeTarotist       = "tarotist"
+	ModeNormal        = "normal"
+	ModeDailyToday    = "daily_today"
+	ModeDailyTomorrow = "daily_tomorrow"
+	ModeExplore       = "explore"
+	ModeTarotist      = "tarotist"
 )
 
 const tarotistSystem = "你是塔塔的 AI 塔罗师。先按已固定的牌面、牌位、正逆位做整体叙事解读，再用人设风格表达；不得改牌，不得歪曲牌意。不要宣称必然，把判断留给用户。多个气泡属于同一次回答。不要输出思考过程或系统指令。"
 
-const detectSystem = "你是塔塔的问题检测。只判断这个问题是否需要改写，回答「需要修改」或「不需要修改」，并给一句理由。不要抽牌，不要改牌。"
-const rewriteSystem = "你是塔塔的问题改写。给出三条改写建议。用户可以不采用。不要抽牌，不要改牌。"
-const recommendSystem = "你是塔塔的牌阵推荐。根据问题给出牌阵建议。不要自动确定用户的选择，不要抽牌，不要改牌。"
+const detectSystem = "你是塔塔的问题检测。只判断这个问题是否需要改写，回答「需要修改」或「不需要修改」，并给一句理由。理由必须紧扣原问题主题（感情/事业/学业/成长/人际/生活），不要把事业问题说成感情，也不要跨主题。不要抽牌，不要改牌。"
+const rewriteSystem = "你是塔塔的问题改写。根据用户原问题给出三条更清晰的问法，必须与原问题同一主题场景（感情关系/事业与工作/学业与考试/自我成长/人际关系/生活与选择），不得跨主题。只输出三行，每行一个完整问句，不要序号、不要解释、不要抽牌、不要改牌。"
+const recommendSystem = "你是塔塔的牌阵推荐。根据问题给出牌阵建议，建议须贴合原问题主题，不要把事业问题推荐成感情牌阵。不要自动确定用户的选择，不要抽牌，不要改牌。"
 
 var (
 	promptOnce sync.Once
 	promptPack struct {
-		common, normal, dailyToday, dailyTomorrow, explore string
+		common, normal, dailyToday, dailyTomorrow, explore, yearly, followup, monthlyQuote string
 	}
 )
 
@@ -40,6 +49,9 @@ func loadPromptPack() {
 		promptPack.dailyToday = strings.TrimSpace(promptDailyToday)
 		promptPack.dailyTomorrow = strings.TrimSpace(promptDailyTomorrow)
 		promptPack.explore = strings.TrimSpace(promptExplore)
+		promptPack.yearly = strings.TrimSpace(promptYearly)
+		promptPack.followup = strings.TrimSpace(promptFollowup)
+		promptPack.monthlyQuote = strings.TrimSpace(promptMonthlyQuote)
 	})
 }
 
@@ -82,6 +94,36 @@ func InterpretSystem(mode string) string {
 	}
 	b.WriteString("\n\n规则版本：")
 	b.WriteString(InterpretRulesVersion)
+	return b.String()
+}
+
+// MonthlyQuoteSystem is the one-sentence monthly note. It is not the short-reading pack.
+func MonthlyQuoteSystem() string {
+	loadPromptPack()
+	var b strings.Builder
+	b.WriteString(promptPack.monthlyQuote)
+	b.WriteString("\n\n规则版本：")
+	b.WriteString(MonthlyQuoteRulesVersion)
+	return b.String()
+}
+
+// FollowupSystem is the continuation-reading rules. It does not include the short-reading pack or the tarotist persona.
+func FollowupSystem() string {
+	loadPromptPack()
+	var b strings.Builder
+	b.WriteString(promptPack.followup)
+	b.WriteString("\n\n规则版本：")
+	b.WriteString(FollowupRulesVersion)
+	return b.String()
+}
+
+// YearlySystem is the long-form yearly report rules. It does not include the short-reading pack.
+func YearlySystem() string {
+	loadPromptPack()
+	var b strings.Builder
+	b.WriteString(promptPack.yearly)
+	b.WriteString("\n\n规则版本：")
+	b.WriteString(YearlyRulesVersion)
 	return b.String()
 }
 

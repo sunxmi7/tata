@@ -37,6 +37,21 @@ function applyFaceRows(faces: FaceRow[]) {
   faceUploads.value = uploads;
 }
 
+function normalizeTags(raw: unknown): string[] {
+  const list = Array.isArray(raw) ? raw : [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    const tag = String(item ?? '').trim();
+    if (!tag || seen.has(tag)) {
+      continue;
+    }
+    seen.add(tag);
+    out.push(tag);
+  }
+  return out;
+}
+
 async function loadBlankFaces() {
   const data = await listCards();
   applyFaceRows(
@@ -62,6 +77,32 @@ const [Form, formApi] = useVbenForm({
       fieldName: 'name',
       label: '名称',
       rules: 'required',
+    },
+    {
+      component: 'Textarea',
+      componentProps: {
+        maxlength: 200,
+        placeholder: '一句介绍，最多 200 字',
+        rows: 3,
+        showCount: true,
+      },
+      fieldName: 'description',
+      // 字数统计外层默认按内容收缩，拉满后和编码、名称同一行宽。
+      formItemClass: '[&_.ant-input-textarea]:w-full [&_textarea]:w-full',
+      label: '描述',
+    },
+    {
+      component: 'Select',
+      componentProps: {
+        mode: 'tags',
+        open: false,
+        placeholder: '输入后回车添加，最多 8 个，每个最多 16 字',
+        tokenSeparators: [',', '，'],
+      },
+      defaultValue: [],
+      fieldName: 'tags',
+      formItemClass: '[&_.ant-select]:w-full',
+      label: '标签',
     },
     {
       component: 'Upload',
@@ -103,12 +144,23 @@ const [Modal, modalApi] = useVbenModal<StyleFormData>({
       return;
     }
     const data = await formApi.getValues();
+    const tags = normalizeTags(data.tags);
+    if (tags.length > 8) {
+      message.error('标签过多');
+      return;
+    }
+    if (tags.some((tag) => [...tag].length > 16)) {
+      message.error('标签过长');
+      return;
+    }
     modalApi.lock();
     try {
       // 封面上传已下线：不传 cover_url，保留库内原 thumbnail；卡背照常保存。
       await updateCopy('decks', {
         code: data.code,
         name: data.name,
+        description: String(data.description ?? '').trim(),
+        tags,
         back_url: fileListToURL(data.back_url),
         enabled: data.enabled,
         sort_order: formData.value?.sort_order,
@@ -138,6 +190,8 @@ const [Modal, modalApi] = useVbenModal<StyleFormData>({
       formApi.setValues({
         code: data.code,
         name: data.name,
+        description: typeof data.description === 'string' ? data.description : '',
+        tags: normalizeTags(data.tags),
         enabled: data.enabled ?? true,
         back_url: fileListFromURL(
           typeof data.back_url === 'string' ? data.back_url : '',

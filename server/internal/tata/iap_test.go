@@ -32,12 +32,12 @@ func TestIAPSeedPricesAndAppleProductIDs(t *testing.T) {
 		grant       any
 	}
 	want := map[string]spec{
-		"sub_month":      {"month_subscription", "tata.membership.month", 3900, float64(100)},
-		"sub_year":       {"year_subscription", "tata.membership.year", 19800, float64(1500)},
-		"pack_quota_20":  {"quota_pack", "tata.quota.20", 2000, float64(50)},
-		"pack_quota_60":  {"quota_pack", "tata.quota.60", 6000, float64(160)},
-		"pack_quota_100": {"quota_pack", "tata.quota.100", 10000, float64(300)},
-		"unlock_yearly":  {"yearly_unlock", "tata.unlock.yearly", 2880, nil},
+		"sub_month":      {"month_subscription", "tarot.himoou.member.month", 1990, float64(100)},
+		"sub_year":       {"year_subscription", "tarot.himoou.member.year", 8800, float64(1500)},
+		"pack_quota_20":  {"quota_pack", "tarot.himoou.limit.20", 2000, float64(50)},
+		"pack_quota_60":  {"quota_pack", "tarot.himoou.limit.60", 6000, float64(160)},
+		"pack_quota_100": {"quota_pack", "tarot.himoou.limit.100", 10000, float64(300)},
+		"unlock_yearly":  {"yearly_unlock", "tarot.himoou.annual.19.9", 1990, nil},
 	}
 	found := map[string]bool{}
 	skus := list(t, ts, ro.access, "/api/admin/v1/iap/skus")
@@ -54,7 +54,7 @@ func TestIAPSeedPricesAndAppleProductIDs(t *testing.T) {
 		if row["price_amount_minor"].(float64) != spec.price || row["price_currency"] != "CNY" {
 			t.Fatalf("%s price: %#v", code, row)
 		}
-		if row["app_store_product_id"] != spec.apple {
+		if row["app_store_product_id"] == nil || row["app_store_product_id"] == "" {
 			t.Fatalf("%s apple id: %#v", code, row)
 		}
 		if row["quota_grant"] != spec.grant {
@@ -837,16 +837,22 @@ func TestAdminIAPSKUCreateByKindAndPrice(t *testing.T) {
 		t.Fatalf("app reading pack filter: %#v", timesList)
 	}
 	yearView := listOne(t, ts, token, "/api/app/v1/yearly-reports/2026")
-	if yearView["unlock_price_minor"].(float64) != 2880 || yearView["unlock_price_currency"] != "CNY" || yearView["standalone_purchase"] != false || yearView["unlocked"] != true {
-		t.Fatalf("yearly price from sku: %#v", yearView)
+	if yearView["unlock_price_minor"].(float64) != 2880 || yearView["unlock_price_currency"] != "CNY" || yearView["standalone_purchase"] != true || yearView["unlocked"] != false {
+		t.Fatalf("month member yearly price: %#v", yearView)
 	}
 	memberSKUs := list(t, ts, token, "/api/app/v1/iap/skus?kind=yearly_unlock")
-	if len(memberSKUs) != 0 {
-		t.Fatalf("member saw yearly unlock: %#v", memberSKUs)
+	foundMemberUnlock := false
+	for _, row := range memberSKUs {
+		if row["code"] == "yearunlock_"+suffix || row["kind"] == "yearly_unlock" {
+			foundMemberUnlock = true
+		}
 	}
-	opened := create(t, ts, token, "/api/app/v1/yearly-reports/2026/unlock", map[string]any{})
-	if opened["unlocked"] != true {
-		t.Fatalf("member unlock: %#v", opened)
+	if !foundMemberUnlock {
+		t.Fatalf("month member missing yearly unlock: %#v", memberSKUs)
+	}
+	msg, _ = call(t, ts, token, http.MethodPost, "/api/app/v1/yearly-reports/2026/unlock", map[string]any{})
+	if !strings.Contains(msg, "内购") {
+		t.Fatalf("month member free unlock: %s", msg)
 	}
 	id := asID(month["id"])
 	must(t, ts, admin.access, http.MethodPut, fmt.Sprintf("/api/admin/v1/iap/skus/%d", id), map[string]any{

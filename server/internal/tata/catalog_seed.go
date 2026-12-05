@@ -173,12 +173,12 @@ func (s *Store) seedDeckShop(ctx context.Context) error {
 		price, sort                   int
 		future                        bool
 	}{
-		{"deck_year", "deck_year", "年度畅享", four, "会员有效期内，后续新上架的牌组免费使用。", 9800, 1, true},
+		{"deck_year", "deck_year", "年度畅享", four, "已包含在年卡中，不单独售卖。", 8800, 1, true},
 		{"deck_bundle_4", "deck_bundle", "四套打包", four, "单独购买过的牌组，再购买四套套餐不抵扣已购金额。", 1200, 2, false},
-		{"deck_single_star", "deck_single", "星辰之境", `["star-realm"]`, "", 660, 3, false},
-		{"deck_single_moon", "deck_single", "月影之旅", `["moon-journey"]`, "", 660, 4, false},
-		{"deck_single_forest", "deck_single", "林风之歌", `["forest-song"]`, "", 660, 5, false},
-		{"deck_single_flower", "deck_single", "秘境之花", `["secret-flower"]`, "", 660, 6, false},
+		{"deck_single_star", "deck_single", "星辰之境", `["star-realm"]`, "", 680, 3, false},
+		{"deck_single_moon", "deck_single", "月影之旅", `["moon-journey"]`, "", 680, 4, false},
+		{"deck_single_forest", "deck_single", "林风之歌", `["forest-song"]`, "", 680, 5, false},
+		{"deck_single_flower", "deck_single", "秘境之花", `["secret-flower"]`, "", 680, 6, false},
 		{"deck_addon", "deck_addon", "后续牌组打包", `[]`, "后续新增的牌组，将按 ¥3.00 / 套打包售卖。", 300, 7, false},
 	}
 	for _, p := range products {
@@ -188,6 +188,37 @@ func (s *Store) seedDeckShop(ctx context.Context) error {
 			p.code, p.kind, p.name, p.price, p.codes, p.future, p.note, p.sort); err != nil {
 			return err
 		}
+	}
+	// Fill price and App Store product id only while they are still empty.
+	// A manual update must survive the next process start.
+	if _, err := s.Exec(ctx, `UPDATE iap_skus SET
+		price_amount_minor=COALESCE(price_amount_minor, 680),
+		price_currency=COALESCE(NULLIF(price_currency, ''), 'CNY'),
+		app_store_product_id=COALESCE(NULLIF(app_store_product_id, ''), 'tarot.himoou.tarot.6.6'),
+		updated_at=now()
+		WHERE code IN ('deck_single_star','deck_single_moon','deck_single_forest','deck_single_flower')
+		  AND (price_amount_minor IS NULL OR app_store_product_id IS NULL OR btrim(app_store_product_id)='')`); err != nil {
+		return err
+	}
+	if _, err := s.Exec(ctx, `UPDATE iap_skus SET
+		price_amount_minor=COALESCE(price_amount_minor, 1200),
+		price_currency=COALESCE(NULLIF(price_currency, ''), 'CNY'),
+		app_store_product_id=COALESCE(NULLIF(app_store_product_id, ''), 'tarot.himoou.tarot.12'),
+		deck_codes=CASE WHEN deck_codes IS NULL OR btrim(deck_codes) IN ('', '[]')
+			THEN '["star-realm","moon-journey","forest-song","secret-flower"]' ELSE deck_codes END,
+		updated_at=now()
+		WHERE code='deck_bundle_4'
+		  AND (price_amount_minor IS NULL OR app_store_product_id IS NULL OR btrim(app_store_product_id)=''
+		       OR deck_codes IS NULL OR btrim(deck_codes) IN ('', '[]'))`); err != nil {
+		return err
+	}
+	if _, err := s.Exec(ctx, `UPDATE iap_skus SET
+		price_amount_minor=COALESCE(price_amount_minor, 8800),
+		note=CASE WHEN btrim(COALESCE(note, ''))='' THEN '已包含在年卡中，不单独售卖。' ELSE note END,
+		updated_at=now()
+		WHERE code='deck_year'
+		  AND (price_amount_minor IS NULL OR btrim(COALESCE(note, ''))='')`); err != nil {
+		return err
 	}
 	return nil
 }

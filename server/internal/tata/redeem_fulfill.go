@@ -119,7 +119,9 @@ func fulfillRedeemSKU(ctx context.Context, tx Tx, uid int64, codeID int64, sku *
 		}
 		out["membership_held"] = held
 		out["expires_at"] = end
-		if !held && sku.Grant.Valid && sku.Grant.Int64 > 0 {
+		// Credit now even when the extra period is stacked. Parking the grant in
+		// pending_quota left an active member with an empty pool on the pack paywall.
+		if sku.Grant.Valid && sku.Grant.Int64 > 0 {
 			amount := int(sku.Grant.Int64)
 			id, err := creditRedeemQuota(ctx, tx, uid, amount, codeID)
 			if err != nil {
@@ -200,13 +202,9 @@ func upsertRedeemMembership(ctx context.Context, tx Tx, uid int64, sku *redeemSK
 	}
 	now := time.Now().UTC()
 	if curStatus == "active" && curExp.After(now) && end.After(curExp) {
-		var pending any
-		if sku.Grant.Valid && sku.Grant.Int64 > 0 {
-			pending = int(sku.Grant.Int64)
-		}
 		_, err = tx.Exec(ctx, `UPDATE subscriptions
-			SET pending_expires_at=$1, pending_quota=$2, pending_order_id=NULL, pending_sku_kind=$3
-			WHERE id=$4`, end, pending, skuKind, id)
+			SET pending_expires_at=$1, pending_quota=NULL, pending_order_id=NULL, pending_sku_kind=$2
+			WHERE id=$3`, end, skuKind, id)
 		return true, err
 	}
 	_, err = tx.Exec(ctx, `UPDATE subscriptions

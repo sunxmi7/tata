@@ -72,7 +72,7 @@ func TestPriceLedgersStaySeparate(t *testing.T) {
 			t.Fatalf("product: %#v", item)
 		}
 	}
-	if prices["deck_year"] != 9800 || prices["deck_bundle_4"] != 1200 || prices["deck_single_star"] != 660 || prices["deck_addon"] != 300 {
+	if prices["deck_year"] != 8800 || prices["deck_bundle_4"] != 1200 || prices["deck_single_star"] != 680 || prices["deck_addon"] != 300 {
 		t.Fatalf("deck prices: %#v", prices)
 	}
 	if len(shop["decks"].([]any)) != 4 {

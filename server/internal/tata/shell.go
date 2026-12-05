@@ -112,7 +112,7 @@ func (a *App) appRedeem(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	rawCode := strings.TrimSpace(req.Code)
-	if _, ok := inviteAccountID(rawCode); ok {
+	if looksLikeInviteCode(rawCode) {
 		if err := a.applyInvite(r.Context(), uid, rawCode, "code"); err != nil {
 			return err
 		}

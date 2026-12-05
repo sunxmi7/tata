@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"tata/server/internal/readingflow"
 )
 
 func progressOf(status string) (label, next string) {
@@ -370,10 +372,16 @@ func (a *App) appRecommend(w http.ResponseWriter, r *http.Request) error {
 
 func (a *App) rememberRecommendation(ctx context.Context, readingID int64, payload map[string]any) {
 	list, _ := payload["recommended_spreads"].([]map[string]any)
-	if len(list) == 0 {
-		return
+	var id int64
+	for _, item := range list {
+		if item["recommended"] == true {
+			id, _ = item["id"].(int64)
+			break
+		}
 	}
-	id, _ := list[0]["id"].(int64)
+	if id <= 0 && len(list) > 0 {
+		id, _ = list[0]["id"].(int64)
+	}
 	if id <= 0 {
 		return
 	}
@@ -413,8 +421,8 @@ func (a *App) localDetect(r *http.Request, uid int64, question string) (map[stri
 	switch status {
 	case matchStatusMatched:
 		out["reason"] = "local_match"
-	case matchStatusFallback:
-		out["reason"] = "fallback"
+	case matchStatusConfigIncomplete:
+		out["reason"] = "config_incomplete"
 	case matchStatusInputNotMatchable:
 		out["reason"] = "input_not_matchable"
 	case matchStatusNoMatchMainIntent:
@@ -424,7 +432,7 @@ func (a *App) localDetect(r *http.Request, uid int64, question string) (map[stri
 	}
 	if !member {
 		out["entitlement_note"] = "no_entitlement"
-		if status != matchStatusMatched && status != matchStatusFallback {
+		if status != matchStatusMatched {
 			out["reason"] = "no_entitlement"
 		}
 	}
@@ -618,7 +626,7 @@ func (a *App) appFollowup(w http.ResponseWriter, r *http.Request) error {
 	body["quota_outcome"] = decision.Status
 	body["entitlement"] = decision.Entitlement
 	body["charged"] = decision.Status == quotaCharged && decision.Entitlement != entTrial
-	if err := a.attachRedrawOffer(r.Context(), id, turn, body); err != nil {
+	if err := a.attachRedrawOffer(r.Context(), id, turn, followupPurpose(body), body); err != nil {
 		a.clearPendingIdem(r, scope, idemKey)
 		return err
 	}
@@ -684,84 +692,83 @@ func ensureUserTurn(ctx context.Context, ex execer, readingID, turn int64, text 
 }
 
 func (a *App) answerFollowup(ctx context.Context, readingID, uid, turn int64, text string) (map[string]any, error) {
-	var question string
 	var cards *string
-	var tarotistID *int64
-	if err := a.Store.QueryRow(ctx, `SELECT question, cards, tarotist_id FROM readings WHERE id=$1`, readingID).Scan(&question, &cards, &tarotistID); err != nil {
+	if err := a.Store.QueryRow(ctx, `SELECT cards FROM readings WHERE id=$1`, readingID).Scan(&cards); err != nil {
 		return nil, err
 	}
 	if cards == nil || *cards == "" {
 		return nil, biz("牌面尚未固定")
 	}
-	prompt := a.personaPrompt(ctx, tarotistID, uid) + "\n问题：" + question + "\n牌面：" + *cards + "\n追问：" + text + "\n不要改牌。把回答拆成不超过四个短气泡，气泡之间用空行分隔。"
-	ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "followup"})
-	_, _, output, err := a.runEino(ctx, "tarotist", prompt)
+	system, prompt, err := a.followupPrompt(ctx, readingID, uid, text)
+	if err != nil {
+		return nil, err
+	}
+	ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "followup", ChargeKey: "followup:" + fmtID(turn)})
+	_, _, output, err := a.runEinoVars(ctx, "tarotist", map[string]any{"question": prompt, "system": system})
 	if err != nil {
 		return map[string]any{"turn_id": turn, "error": "生成失败，可重试，未重新扣额度", "cards_unchanged": true, "bubbles": []string{}}, nil
 	}
-	parts := strings.Split(output, "\n\n")
-	bubbles := []string{}
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		bubbles = append(bubbles, part)
-		if len(bubbles) == 4 {
-			break
-		}
-	}
-	if len(bubbles) == 0 {
-		bubbles = []string{output}
-	}
-	var existing int
-	_ = a.Store.QueryRow(ctx, `SELECT count(*) FROM reading_messages WHERE reading_id=$1 AND turn_id=$2 AND role='assistant'`, readingID, turn).Scan(&existing)
-	if existing == 0 {
-		for i, bubble := range bubbles {
-			if _, err := a.Store.Exec(ctx, `INSERT INTO reading_messages(reading_id, turn_id, seq, role, content) VALUES ($1,$2,$3,'assistant',$4)`, readingID, turn, i+1, bubble); err != nil {
-				return nil, err
-			}
-		}
-	}
-	_, _ = a.Store.Exec(ctx, `UPDATE readings SET updated_at=now() WHERE id=$1`, readingID)
-	return map[string]any{"turn_id": turn, "bubbles": bubbles, "cards_unchanged": true}, nil
+	return a.storeFollowupAnswer(ctx, readingID, turn, text, output)
 }
 
 // answerFollowupStreaming 与 answerFollowup 相同的生成与落库，但流式回调 onChunk 下发原始增量。
 // 全部收完后按空行切成不超过四个气泡落库，返回与非流式一致的 body。
 func (a *App) answerFollowupStreaming(ctx context.Context, readingID, uid, turn int64, text string, onChunk func(string) error) (map[string]any, error) {
-	var question string
 	var cards *string
-	var tarotistID *int64
-	if err := a.Store.QueryRow(ctx, `SELECT question, cards, tarotist_id FROM readings WHERE id=$1`, readingID).Scan(&question, &cards, &tarotistID); err != nil {
+	if err := a.Store.QueryRow(ctx, `SELECT cards FROM readings WHERE id=$1`, readingID).Scan(&cards); err != nil {
 		return nil, err
 	}
 	if cards == nil || *cards == "" {
 		return nil, biz("牌面尚未固定")
 	}
-	prompt := a.personaPrompt(ctx, tarotistID, uid) + "\n问题：" + question + "\n牌面：" + *cards + "\n追问：" + text + "\n不要改牌。把回答拆成不超过四个短气泡，气泡之间用空行分隔。"
-	ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "followup"})
-	_, _, output, err := a.runEinoStream(ctx, "tarotist", prompt, onChunk)
+	system, prompt, err := a.followupPrompt(ctx, readingID, uid, text)
+	if err != nil {
+		return nil, err
+	}
+	ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "followup", ChargeKey: "followup:" + fmtID(turn)})
+	pending := ""
+	_, _, output, err := a.runEinoStreamVars(ctx, "tarotist", map[string]any{"question": prompt, "system": system}, func(chunk string) error {
+		if onChunk == nil {
+			return nil
+		}
+		emit, next := consumeFollowupStream(pending, chunk)
+		pending = next
+		if emit == "" {
+			return nil
+		}
+		return onChunk(emit)
+	})
 	if err != nil {
 		return map[string]any{"turn_id": turn, "error": "生成失败，可重试，未重新扣额度", "cards_unchanged": true, "bubbles": []string{}}, nil
 	}
-	parts := strings.Split(output, "\n\n")
-	bubbles := []string{}
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		bubbles = append(bubbles, part)
-		if len(bubbles) == 4 {
-			break
+	if onChunk != nil && pending != "" {
+		if _, ok := parseRedrawMark(pending); !ok {
+			_ = onChunk(pending)
 		}
 	}
-	if len(bubbles) == 0 {
-		bubbles = []string{output}
+	return a.storeFollowupAnswer(ctx, readingID, turn, text, output)
+}
+
+func (a *App) storeFollowupAnswer(ctx context.Context, readingID, turn int64, userText, output string) (map[string]any, error) {
+	var kind string
+	_ = a.Store.QueryRow(ctx, `SELECT type FROM readings WHERE id=$1`, readingID).Scan(&kind)
+	visible := output
+	purpose := ""
+	limit := 4
+	if followupKindUsesRules(kind) {
+		visible, purpose = splitFollowupRedraw(output, userText)
+		limit = 8
+		if reason := readingflow.InterpretationLeakReason(visible); reason != "" {
+			if cleaned, ok := readingflow.StripInterpretationLeak(visible); ok && readingflow.InterpretationLeakReason(cleaned) == "" {
+				visible = cleaned
+			} else {
+				return map[string]any{"turn_id": turn, "error": "生成失败，可重试，未重新扣额度", "cards_unchanged": true, "bubbles": []string{}}, nil
+			}
+		}
 	}
+	bubbles := splitFollowupBubbles(visible, limit)
 	var existing int
-	_ = a.Store.QueryRow(ctx, `SELECT count(*) FROM reading_messages WHERE reading_id=$1 AND turn_id=$2 AND role='assistant'`, readingID, turn).Scan(&existing)
+	_ = a.Store.QueryRow(ctx, `SELECT count(*) FROM reading_messages WHERE reading_id=$1 AND turn_id=$2 AND role='assistant' AND style<>'redraw'`, readingID, turn).Scan(&existing)
 	if existing == 0 {
 		for i, bubble := range bubbles {
 			if _, err := a.Store.Exec(ctx, `INSERT INTO reading_messages(reading_id, turn_id, seq, role, content) VALUES ($1,$2,$3,'assistant',$4)`, readingID, turn, i+1, bubble); err != nil {
@@ -770,7 +777,30 @@ func (a *App) answerFollowupStreaming(ctx context.Context, readingID, uid, turn 
 		}
 	}
 	_, _ = a.Store.Exec(ctx, `UPDATE readings SET updated_at=now() WHERE id=$1`, readingID)
-	return map[string]any{"turn_id": turn, "bubbles": bubbles, "cards_unchanged": true}, nil
+	body := map[string]any{"turn_id": turn, "bubbles": bubbles, "cards_unchanged": true}
+	if purpose != "" {
+		body["redraw_purpose"] = purpose
+	}
+	return body, nil
+}
+
+func splitFollowupBubbles(output string, limit int) []string {
+	parts := strings.Split(output, "\n\n")
+	bubbles := []string{}
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		bubbles = append(bubbles, part)
+		if limit > 0 && len(bubbles) == limit {
+			break
+		}
+	}
+	if len(bubbles) == 0 && strings.TrimSpace(output) != "" {
+		bubbles = []string{strings.TrimSpace(output)}
+	}
+	return bubbles
 }
 
 func (a *App) personaPrompt(ctx context.Context, tarotistID *int64, uid int64) string {
@@ -798,12 +828,19 @@ func (a *App) personaPrompt(ctx context.Context, tarotistID *int64, uid int64) s
 func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
 		Question string `json:"question"`
+		ThemeKey string `json:"theme_key"`
 	}
 	if err := decode(r, &req); err != nil || strings.TrimSpace(req.Question) == "" {
 		return biz("问题不能为空")
 	}
 	question := strings.TrimSpace(req.Question)
-	det := detectQuestion(question)
+	themeKey := strings.TrimSpace(req.ThemeKey)
+	if themeKey != "" {
+		if err := validateExploreThemeKey(themeKey); err != nil {
+			return err
+		}
+	}
+	det := applyExploreThemeLock(detectQuestion(question), themeKey)
 	reasonTitle := "为什么建议修改？"
 	switch det.Kind {
 	case questionSpecific:
@@ -811,10 +848,18 @@ func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) err
 	case questionInvalid:
 		reasonTitle = "为什么看不出问题？"
 	}
+	detectText := det.DetectText
+	// Local lexicon first. When the scene is unclear, try AI detect/rewrite; fall back on failure.
+	useAI := det.Kind == questionBroad && sceneUncertain(det)
+	if useAI {
+		if text, ok := a.aiDetectReason(r.Context(), question); ok {
+			detectText = text
+		}
+	}
 	messages := []map[string]any{{
 		"kind": "interpretation", "from": "server", "style": "detect",
 		"title": "塔塔 · 问题检测", "status": "已完成", "reason_title": reasonTitle,
-		"text": det.DetectText, "detection_status": string(det.Kind),
+		"text": detectText, "detection_status": string(det.Kind),
 	}}
 	readingID, _ := a.ensureDetectReading(r, question)
 	wrap := func(extra map[string]any) map[string]any {
@@ -827,35 +872,52 @@ func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) err
 		}
 		return out
 	}
-	if det.Kind != questionBroad {
+	// Invalid input has nothing to recommend. Specific questions still get the
+	// same scene-locked preset fallback, so a clear ask is not an empty list.
+	if det.Kind == questionInvalid || (det.Kind == questionSpecific && len(det.Scenes) == 0) {
 		writeOK(w, wrap(nil))
 		return nil
 	}
-	rows, err := a.Store.Query(r.Context(), `SELECT body, category, scene FROM preset_questions WHERE enabled=true
-		ORDER BY CASE pool WHEN 'featured' THEN 0 ELSE 1 END, sort_order, question_id`)
-	if err != nil {
-		return err
+	var picked []presetRow
+	if useAI {
+		rewriteCtx := r.Context()
+		if uid, uerr := a.appActor(r); uerr == nil && uid > 0 {
+			rewriteCtx = mergeAIBill(rewriteCtx, aiBill{
+				UserID: uid, ReadingID: readingID,
+				ChargeKey: "rewrite:" + fmtID(uid) + ":" + fmtID(time.Now().UnixNano()),
+			})
+		}
+		if aiPicked, ok := a.aiRewriteSuggestions(rewriteCtx, question); ok {
+			picked = aiPicked
+		}
 	}
-	defer rows.Close()
-	presets := []presetRow{}
-	for rows.Next() {
-		var item presetRow
-		if err := rows.Scan(&item.body, &item.category, &item.scene); err != nil {
+	if len(picked) == 0 {
+		rows, err := a.Store.Query(r.Context(), `SELECT body, category, scene FROM preset_questions WHERE enabled=true
+			ORDER BY CASE pool WHEN 'featured' THEN 0 ELSE 1 END, sort_order, question_id`)
+		if err != nil {
 			return err
 		}
-		item.body = strings.TrimSpace(item.body)
-		item.scene = strings.TrimSpace(item.scene)
-		if item.scene == "" {
-			item.scene = sceneFromCategory(item.category)
+		defer rows.Close()
+		presets := []presetRow{}
+		for rows.Next() {
+			var item presetRow
+			if err := rows.Scan(&item.body, &item.category, &item.scene); err != nil {
+				return err
+			}
+			item.body = strings.TrimSpace(item.body)
+			item.scene = strings.TrimSpace(item.scene)
+			if item.scene == "" {
+				item.scene = sceneFromCategory(item.category)
+			}
+			if item.body != "" {
+				presets = append(presets, item)
+			}
 		}
-		if item.body != "" {
-			presets = append(presets, item)
+		if err := rows.Err(); err != nil {
+			return err
 		}
+		picked = refineBroadSuggestions(det, presets)
 	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	picked := refineBroadSuggestions(det, presets)
 	if len(picked) == 0 {
 		writeOK(w, wrap(nil))
 		return nil
@@ -979,11 +1041,9 @@ func (a *App) appSpreadChoices(w http.ResponseWriter, r *http.Request) error {
 	if len(spreads) == 0 {
 		return biz("牌阵不可用")
 	}
-	// Overlay PRD §6.4 local match onto response recommended flags so App that
-	// only reads spread-choices still sees the question-matched spread first.
-	// Explore uses theme catalog spreads; skip question-match overlay.
+	// Overlay 牌阵检测规则 dual-zone picks. Explore uses theme catalog; skip.
 	if kind != "explore" {
-		_ = a.applyLocalRecommendToSpreadChoices(r, id, question, spreads)
+		spreads, _ = a.applyLocalRecommendToSpreadChoices(r, id, question, spreads)
 	}
 	msg := spreadChoiceMessage(spreads)
 	// Ordinary + explore both offer normal/numerology. Tarotist/daily omit
@@ -1046,38 +1106,57 @@ func asInt64OK(v any) (int64, bool) {
 	}
 }
 
-// applyLocalRecommendToSpreadChoices marks at most one spread as recommended
-// (local match or fallback). Does not blank the list when catalog is empty.
-func (a *App) applyLocalRecommendToSpreadChoices(r *http.Request, readingID int64, question string, spreads []map[string]any) int64 {
+// applyLocalRecommendToSpreadChoices overlays 牌阵检测规则 dual-zone picks.
+// On MATCHED: return only the two zone picks (fit order), one recommended=true badge.
+// Otherwise: clear badges and keep the full catalog for manual pick / 更多牌阵.
+func (a *App) applyLocalRecommendToSpreadChoices(r *http.Request, readingID int64, question string, spreads []map[string]any) ([]map[string]any, int64) {
 	payload := map[string]any{"question": strings.TrimSpace(question)}
 	if err := a.attachRecommendation(r, payload); err != nil {
-		return 0
+		return spreads, 0
 	}
+	status, _ := payload["match_status"].(string)
 	list, _ := payload["recommended_spreads"].([]map[string]any)
-	if len(list) == 0 {
-		// Keep any DB recommended flags already loaded; do not wipe to all-false.
-		return 0
-	}
-	matchedID, _ := list[0]["id"].(int64)
-	if matchedID <= 0 {
-		return 0
-	}
-	matchedIdx := -1
-	for i, item := range spreads {
-		id, _ := item["id"].(int64)
-		isMatch := id == matchedID
-		item["recommended"] = isMatch
-		if isMatch {
-			matchedIdx = i
+	if status != matchStatusMatched || len(list) != 2 {
+		for _, item := range spreads {
+			item["recommended"] = false
 		}
+		return spreads, 0
 	}
-	if matchedIdx > 0 {
-		matched := spreads[matchedIdx]
-		copy(spreads[1:matchedIdx+1], spreads[0:matchedIdx])
-		spreads[0] = matched
+
+	byID := map[int64]map[string]any{}
+	for _, item := range spreads {
+		id, _ := item["id"].(int64)
+		byID[id] = item
+	}
+	ordered := make([]map[string]any, 0, 2)
+	var badgeID int64
+	for _, rec := range list {
+		id, _ := rec["id"].(int64)
+		src := byID[id]
+		if src == nil {
+			continue
+		}
+		badge := rec["recommended"] == true
+		src["recommended"] = badge
+		if zone, _ := rec["category"].(string); zone != "" {
+			src["category"] = zone
+		}
+		if label, _ := rec["category_label"].(string); label != "" {
+			src["category_label"] = label
+		}
+		if badge {
+			badgeID = id
+		}
+		ordered = append(ordered, src)
+	}
+	if len(ordered) != 2 {
+		for _, item := range spreads {
+			item["recommended"] = false
+		}
+		return spreads, 0
 	}
 	a.rememberRecommendation(r.Context(), readingID, payload)
-	return matchedID
+	return ordered, badgeID
 }
 
 func spreadChoiceTitle() string {
@@ -1626,12 +1705,30 @@ func (a *App) conversationCardItems(r *http.Request, cards []drawnCard) []map[st
 
 type redrawOffer struct {
 	Title   string   `json:"title"`
+	Purpose string   `json:"purpose,omitempty"`
 	Actions []string `json:"actions"`
 	Choice  string   `json:"choice"`
 }
 
-func (a *App) attachRedrawOffer(ctx context.Context, readingID, turn int64, body map[string]any) error {
-	offer, err := a.ensureRedrawOffer(ctx, readingID, turn)
+func followupPurpose(body map[string]any) string {
+	purpose, _ := body["redraw_purpose"].(string)
+	return strings.TrimSpace(purpose)
+}
+
+func (a *App) attachRedrawOffer(ctx context.Context, readingID, turn int64, purpose string, body map[string]any) error {
+	purpose = strings.TrimSpace(purpose)
+	if purpose == "" {
+		var raw string
+		err := a.Store.QueryRow(ctx, `SELECT content FROM reading_messages WHERE reading_id=$1 AND turn_id=$2 AND style='redraw'`, readingID, turn).Scan(&raw)
+		if err != nil {
+			return nil
+		}
+		if offer := redrawOfferView(raw, turn); offer != nil {
+			body["redraw"] = offer
+		}
+		return nil
+	}
+	offer, err := a.ensureRedrawOffer(ctx, readingID, turn, purpose)
 	if err != nil || offer == nil {
 		return err
 	}
@@ -1639,12 +1736,16 @@ func (a *App) attachRedrawOffer(ctx context.Context, readingID, turn int64, body
 	return nil
 }
 
-func (a *App) ensureRedrawOffer(ctx context.Context, readingID, turn int64) (map[string]any, error) {
-	var kind, drawMode string
-	if err := a.Store.QueryRow(ctx, `SELECT type, draw_mode FROM readings WHERE id=$1`, readingID).Scan(&kind, &drawMode); err != nil {
+func (a *App) ensureRedrawOffer(ctx context.Context, readingID, turn int64, purpose string) (map[string]any, error) {
+	purpose = strings.TrimSpace(purpose)
+	if purpose == "" {
+		return nil, nil
+	}
+	var kind string
+	if err := a.Store.QueryRow(ctx, `SELECT type FROM readings WHERE id=$1`, readingID).Scan(&kind); err != nil {
 		return nil, err
 	}
-	if kind != "normal" || drawMode == "numerology" {
+	if !followupKindUsesRules(kind) {
 		return nil, nil
 	}
 	var raw string
@@ -1653,11 +1754,25 @@ func (a *App) ensureRedrawOffer(ctx context.Context, readingID, turn int64) (map
 		return nil, err
 	}
 	if err != nil {
+		n, err := a.followupRedrawCount(ctx, readingID)
+		if err != nil {
+			return nil, err
+		}
+		if n >= followupRedrawLimit {
+			return nil, nil
+		}
+		open, err := a.followupRedrawOpen(ctx, readingID)
+		if err != nil {
+			return nil, err
+		}
+		if open {
+			return nil, nil
+		}
 		var seq int
 		if err := a.Store.QueryRow(ctx, `SELECT COALESCE(max(seq),0)+1 FROM reading_messages WHERE reading_id=$1 AND turn_id=$2`, readingID, turn).Scan(&seq); err != nil {
 			return nil, err
 		}
-		payload, _ := json.Marshal(redrawOffer{Title: "补抽牌面", Actions: []string{"draw", "skip"}})
+		payload, _ := json.Marshal(redrawOffer{Title: "补抽牌面", Purpose: purpose, Actions: []string{"draw", "skip"}})
 		if _, err := a.Store.Exec(ctx, `INSERT INTO reading_messages(reading_id, turn_id, seq, role, kind, style, content)
 			VALUES ($1,$2,$3,'assistant','suggestion','redraw',$4)`, readingID, turn, seq, string(payload)); err != nil {
 			return nil, err
@@ -1679,6 +1794,9 @@ func redrawOfferView(raw string, turn int64) map[string]any {
 	item := map[string]any{
 		"kind": "suggestion", "from": "server", "style": "redraw", "turn_id": turn,
 		"title": title, "actions": redrawActions(), "pending": prompt.Choice == "",
+	}
+	if purpose := strings.TrimSpace(prompt.Purpose); purpose != "" {
+		item["purpose"] = purpose
 	}
 	if prompt.Choice != "" {
 		item["choice"] = prompt.Choice
@@ -1773,6 +1891,7 @@ func (a *App) appFollowupRedraw(w http.ResponseWriter, r *http.Request) error {
 	}
 	var req struct {
 		Action string `json:"action"`
+		Number int    `json:"number"`
 	}
 	if err := decode(r, &req); err != nil || (req.Action != "draw" && req.Action != "skip") {
 		return biz("当前状态不能补抽")
@@ -1783,12 +1902,12 @@ func (a *App) appFollowupRedraw(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer tx.Rollback(r.Context())
 	var turn, msgID int64
-	var raw, cardsRaw string
-	err = tx.QueryRow(r.Context(), `SELECT m.id, m.turn_id, m.content, COALESCE(r.cards,'')
+	var raw, cardsRaw, kind, drawMode, mapRaw string
+	err = tx.QueryRow(r.Context(), `SELECT m.id, m.turn_id, m.content, COALESCE(r.cards,''), r.type, COALESCE(r.draw_mode,''), COALESCE(r.numerology_map,'')
 		FROM reading_messages m
 		JOIN readings r ON r.id=m.reading_id
-		WHERE m.reading_id=$1 AND m.style='redraw' AND r.type='normal' AND r.draw_mode<>'numerology'
-		ORDER BY m.turn_id DESC LIMIT 1 FOR UPDATE OF m`, id).Scan(&msgID, &turn, &raw, &cardsRaw)
+		WHERE m.reading_id=$1 AND m.style='redraw' AND r.type IN ('normal','explore','daily')
+		ORDER BY m.turn_id DESC LIMIT 1 FOR UPDATE OF m`, id).Scan(&msgID, &turn, &raw, &cardsRaw, &kind, &drawMode, &mapRaw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return biz("当前状态不能补抽")
 	}
@@ -1796,8 +1915,21 @@ func (a *App) appFollowupRedraw(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var prompt redrawOffer
-	if err := json.Unmarshal([]byte(raw), &prompt); err != nil || prompt.Choice != "" {
+	if err := json.Unmarshal([]byte(raw), &prompt); err != nil || prompt.Choice != "" || !followupKindUsesRules(kind) {
 		return biz("当前状态不能补抽")
+	}
+	if req.Action == "draw" {
+		var drawn int
+		if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM reading_messages
+			WHERE reading_id=$1 AND style='redraw' AND COALESCE(content::json->>'choice','')='draw'`, id).Scan(&drawn); err != nil {
+			return err
+		}
+		if drawn >= followupRedrawLimit {
+			return biz("补抽次数已用完")
+		}
+		if drawMode == "numerology" && (req.Number < 1 || req.Number > 78) {
+			return biz("请输入要补抽的灵数")
+		}
 	}
 	prompt.Choice = req.Action
 	updated, _ := json.Marshal(prompt)
@@ -1806,9 +1938,16 @@ func (a *App) appFollowupRedraw(w http.ResponseWriter, r *http.Request) error {
 	}
 	body := map[string]any{"redraw": redrawOfferView(string(updated), turn)}
 	if req.Action == "draw" {
-		card, cards, err := appendClarifier(cardsRaw)
-		if err != nil {
-			return err
+		var card drawnCard
+		var cards []drawnCard
+		var drawErr error
+		if drawMode == "numerology" {
+			card, cards, drawErr = appendNumerologyClarifier(cardsRaw, mapRaw, req.Number)
+		} else {
+			card, cards, drawErr = appendClarifier(cardsRaw)
+		}
+		if drawErr != nil {
+			return drawErr
 		}
 		if _, err := tx.Exec(r.Context(), `UPDATE readings SET cards=$1, updated_at=now() WHERE id=$2`, mustJSON(cards), id); err != nil {
 			return err
@@ -1854,10 +1993,47 @@ func appendClarifier(raw string) (drawnCard, []drawnCard, error) {
 			skip[def.ID] = true
 		}
 	}
-	added, err := drawCardsSkipping([]position{{Index: len(cards) + 1}}, skip)
+	added, err := drawCardsSkipping([]position{{Index: len(cards) + 1, Name: "补抽"}}, skip)
 	if err != nil {
 		return drawnCard{}, nil, err
 	}
+	added[0].PositionName = "补抽"
+	cards = append(cards, added[0])
+	return added[0], cards, nil
+}
+
+func appendNumerologyClarifier(cardsRaw, mapRaw string, number int) (drawnCard, []drawnCard, error) {
+	var cards []drawnCard
+	if strings.TrimSpace(cardsRaw) != "" {
+		if err := json.Unmarshal([]byte(cardsRaw), &cards); err != nil {
+			return drawnCard{}, nil, err
+		}
+	}
+	if strings.TrimSpace(mapRaw) == "" {
+		return drawnCard{}, nil, biz("请先用灵数抽牌")
+	}
+	var slots []numerologySlot
+	if err := json.Unmarshal([]byte(mapRaw), &slots); err != nil {
+		return drawnCard{}, nil, biz("牌面数据异常")
+	}
+	if len(cards) >= 78 {
+		return drawnCard{}, nil, biz("78 张牌已全部使用")
+	}
+	for _, card := range cards {
+		if card.Number == number {
+			return drawnCard{}, nil, biz("灵数不能重复")
+		}
+	}
+	added, err := cardsFromNumerologyMap(slots, []int{number}, []position{{Index: len(cards) + 1, Name: "补抽"}})
+	if err != nil {
+		return drawnCard{}, nil, err
+	}
+	for _, card := range cards {
+		if card.CardID == added[0].CardID && card.Name == added[0].Name {
+			return drawnCard{}, nil, biz("牌面不能重复")
+		}
+	}
+	added[0].PositionName = "补抽"
 	cards = append(cards, added[0])
 	return added[0], cards, nil
 }

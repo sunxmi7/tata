@@ -53,9 +53,11 @@ type iapVerifyRequest struct {
 }
 
 type iapCreateOrderRequest struct {
-	SkuCode   string `json:"sku_code"`
-	ProductID string `json:"product_id"`
-	Channel   string `json:"channel"` // 默认 apple_iap；alipay 二期
+	SkuCode    string `json:"sku_code"`
+	ProductID  string `json:"product_id"`
+	Channel    string `json:"channel"` // 默认 apple_iap；alipay 二期
+	DeckCode   string `json:"deck_code"`
+	ReportYear int    `json:"report_year"`
 }
 
 type iapRestoreRequest struct {
@@ -114,17 +116,23 @@ func (a *App) appIAPVerify(w http.ResponseWriter, r *http.Request) error {
 	}
 	out, err := a.verifyPurchase(r.Context(), uid, purchase)
 	if err != nil {
+		var be *bizError
+		if errors.As(err, &be) && (be.code == "apple_not_found" || be.code == "apple_retryable") {
+			writeOK(w, map[string]any{
+				"grant_result":   grantResultPending,
+				"order_uuid":     purchase.OrderUUID,
+				"transaction_id": purchase.TransactionID,
+				"product_id":     purchase.ProductID,
+				"environment":    purchase.Environment,
+				"verify_status":  "pending",
+				"credit_status":  iapCreditNone,
+				"message":        be.msg,
+			})
+			return nil
+		}
 		return err
 	}
-	if out["credit_status"] == iapCreditCredited {
-		if tasks := a.resumeQuotaAfterCredit(r.Context(), uid); len(tasks) > 0 {
-			out["resumed_tasks"] = tasks
-			if view, viewErr := quotaView(r.Context(), a.Store, uid); viewErr == nil {
-				out["quota_remaining"] = view["quota_remaining"]
-				out["balance"] = view["balance"]
-			}
-		}
-	}
+	a.attachEntitlements(r.Context(), uid, out)
 	writeOK(w, out)
 	return nil
 }
@@ -162,47 +170,40 @@ func (a *App) appIAPRestore(w http.ResponseWriter, r *http.Request) error {
 		purchase, err := item.purchase(iapSourceRestore)
 		if err != nil {
 			results = append(results, map[string]any{
-				"transaction_id": item.TransactionID,
-				"verify_status":  iapVerifyFailed,
-				"credit_status":  iapCreditNone,
-				"message":        err.Error(),
+				"transaction_id":  item.TransactionID,
+				"verify_status":   iapVerifyFailed,
+				"credit_status":   iapCreditNone,
+				"grant_result":    grantResultFailed,
+				"restore_outcome": restoreFailed,
+				"message":         err.Error(),
 			})
 			continue
 		}
 		out, err := a.verifyPurchase(r.Context(), uid, purchase)
 		if err != nil {
-			msg := "内部错误"
-			var be *bizError
-			if errors.As(err, &be) {
-				msg = be.msg
+			outcome, msg := classifyPurchaseErr(err)
+			grant := grantResultFailed
+			if outcome == restoreNoRecord || outcome == restoreRetryable {
+				grant = grantResultPending
 			}
 			results = append(results, map[string]any{
-				"transaction_id": purchase.TransactionID,
-				"verify_status":  iapVerifyFailed,
-				"credit_status":  iapCreditNone,
-				"message":        msg,
+				"transaction_id":  purchase.TransactionID,
+				"verify_status":   iapVerifyFailed,
+				"credit_status":   iapCreditNone,
+				"grant_result":    grant,
+				"restore_outcome": outcome,
+				"message":         msg,
 			})
 			continue
 		}
+		out["restore_outcome"] = restoreOutcomeOf(out)
+		a.attachEntitlements(r.Context(), uid, out)
 		results = append(results, out)
 	}
 	body := map[string]any{
 		"restore_hook_enabled":        hook,
 		"restore_required_first_pack": required,
 		"results":                     results,
-	}
-	credited := false
-	for _, item := range results {
-		row, ok := item.(map[string]any)
-		if ok && row["credit_status"] == iapCreditCredited {
-			credited = true
-			break
-		}
-	}
-	if credited {
-		if tasks := a.resumeQuotaAfterCredit(r.Context(), uid); len(tasks) > 0 {
-			body["resumed_tasks"] = tasks
-		}
 	}
 	writeOK(w, body)
 	return nil
@@ -235,8 +236,13 @@ func (a *App) appIAPSKUs(w http.ResponseWriter, r *http.Request) error {
 	}
 	uid, _ := a.appActor(r)
 	member := false
+	yearSub := false
 	if uid > 0 {
 		member, err = hasActiveMembership(r.Context(), a.Store, uid)
+		if err != nil {
+			return err
+		}
+		yearSub, err = a.hasYearSubscription(r.Context(), uid)
 		if err != nil {
 			return err
 		}
@@ -250,7 +256,8 @@ func (a *App) appIAPSKUs(w http.ResponseWriter, r *http.Request) error {
 		if k == iapKindQuotaPack && !member {
 			continue
 		}
-		if k == iapKindYearlyUnlock && member {
+		// 年卡免费解锁年运，目录里不卖 yearly_unlock。月卡和非会员都能看到并购买。
+		if k == iapKindYearlyUnlock && yearSub {
 			continue
 		}
 		item["unit"] = "quota"
@@ -312,7 +319,7 @@ func (a *App) appIAPCreateOrder(w http.ResponseWriter, r *http.Request) error {
 		return biz("账号已合并到其他账号")
 	}
 
-	sku, amount, currency, productID, err := a.resolveCreateSKU(r.Context(), req, channel)
+	plan, err := a.resolveCreateSKU(r.Context(), req, channel)
 	if err != nil {
 		return err
 	}
@@ -325,37 +332,55 @@ func (a *App) appIAPCreateOrder(w http.ResponseWriter, r *http.Request) error {
 	if channel == iapChannelAlipay {
 		source = "alipay"
 	}
+	var reportYear any
+	if plan.ReportYear != nil {
+		reportYear = *plan.ReportYear
+	}
 	var orderID int64
 	err = a.Store.QueryRow(r.Context(), `INSERT INTO iap_orders(
 		user_id, uuid, channel, status, sku_id, sku_code, sku_kind,
 		platform, product_id, store_transaction_id, verify_status, credit_status, source,
-		amount_minor, currency, verify_authority)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'','pending','none',$10,$11,$12,'')
+		amount_minor, currency, verify_authority, deck_code, deck_codes, report_year)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'','pending','none',$10,$11,$12,'',$13,$14,$15)
 		RETURNING id`,
-		uid, orderUUID, channel, iapStatusPending, sku.ID, sku.Code, sku.Kind,
-		platform, productID, source, amount, currency).Scan(&orderID)
+		uid, orderUUID, channel, iapStatusPending, plan.SKU.ID, plan.SKU.Code, plan.SKU.Kind,
+		platform, plan.ProductID, source, plan.Amount, plan.Currency,
+		plan.DeckCode, mustJSON(plan.DeckCodes), reportYear).Scan(&orderID)
 	if err != nil {
 		return err
 	}
+	var yearOut any
+	if plan.ReportYear != nil {
+		yearOut = *plan.ReportYear
+	}
 	writeOK(w, map[string]any{
-		"order_id":   orderID,
-		"order_uuid": orderUUID,
-		"product_id": productID,
-		"channel":    channel,
-		"status":     iapStatusPending,
-		"sku_code":   sku.Code,
-		"sku_kind":   sku.Kind,
+		"order_id":       orderID,
+		"order_uuid":     orderUUID,
+		"product_id":     plan.ProductID,
+		"channel":        channel,
+		"status":         iapStatusPending,
+		"sku_code":       plan.SKU.Code,
+		"sku_kind":       plan.SKU.Kind,
+		"amount_minor":   plan.Amount,
+		"currency":       plan.Currency,
+		"deck_code":      plan.DeckCode,
+		"deck_codes":     plan.DeckCodes,
+		"report_year":    yearOut,
+		"purchase_ready": true,
 	})
 	return nil
 }
 
-func (a *App) resolveCreateSKU(ctx context.Context, req iapCreateOrderRequest, channel string) (*iapSKU, any, string, string, error) {
+func (a *App) resolveCreateSKU(ctx context.Context, req iapCreateOrderRequest, channel string) (*createPlan, error) {
 	code := strings.TrimSpace(req.SkuCode)
 	productID := strings.TrimSpace(req.ProductID)
+	deckCode := strings.TrimSpace(req.DeckCode)
 	if code == "" && productID == "" {
-		return nil, nil, "", "", biz("请传 sku_code 或 product_id")
+		return nil, biz("请传 sku_code 或 product_id")
 	}
-	var (
+	const cols = `id, code, kind, quota_grant, enabled,
+			app_store_product_id, price_amount_minor, price_currency, period_unit, period_count, display_name, COALESCE(deck_codes,'[]')`
+	type candidate struct {
 		sku        iapSKU
 		appProduct sql.NullString
 		price      sql.NullInt64
@@ -363,43 +388,89 @@ func (a *App) resolveCreateSKU(ctx context.Context, req iapCreateOrderRequest, c
 		periodUnit string
 		periodCnt  sql.NullInt64
 		name       string
-		err        error
-	)
-	const cols = `id, code, kind, quota_grant, enabled,
-			app_store_product_id, price_amount_minor, price_currency, period_unit, period_count, display_name`
+		deckCodes  string
+	}
+	scan := func(row *sql.Row) (candidate, error) {
+		var c candidate
+		err := row.Scan(&c.sku.ID, &c.sku.Code, &c.sku.Kind, &c.sku.Grant, &c.sku.Enabled,
+			&c.appProduct, &c.price, &c.currency, &c.periodUnit, &c.periodCnt, &c.name, &c.deckCodes)
+		return c, err
+	}
+	var picked candidate
 	if code != "" {
-		err = a.Store.QueryRow(ctx, `SELECT `+cols+` FROM iap_skus WHERE code=$1`, code).Scan(
-			&sku.ID, &sku.Code, &sku.Kind, &sku.Grant, &sku.Enabled,
-			&appProduct, &price, &currency, &periodUnit, &periodCnt, &name)
+		c, err := scan(a.Store.QueryRow(ctx, `SELECT `+cols+` FROM iap_skus WHERE code=$1`, code))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, biz("商品未映射")
+		}
+		if err != nil {
+			return nil, err
+		}
+		picked = c
 	} else {
-		err = a.Store.QueryRow(ctx, `SELECT `+cols+` FROM iap_skus WHERE app_store_product_id=$1`, productID).Scan(
-			&sku.ID, &sku.Code, &sku.Kind, &sku.Grant, &sku.Enabled,
-			&appProduct, &price, &currency, &periodUnit, &periodCnt, &name)
+		rows, err := a.Store.Query(ctx, `SELECT `+cols+` FROM iap_skus WHERE app_store_product_id=$1 ORDER BY id`, productID)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var list []candidate
+		for rows.Next() {
+			var c candidate
+			if err := rows.Scan(&c.sku.ID, &c.sku.Code, &c.sku.Kind, &c.sku.Grant, &c.sku.Enabled,
+				&c.appProduct, &c.price, &c.currency, &c.periodUnit, &c.periodCnt, &c.name, &c.deckCodes); err != nil {
+				return nil, err
+			}
+			list = append(list, c)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		if len(list) == 0 {
+			return nil, biz("商品未映射")
+		}
+		if len(list) == 1 {
+			picked = list[0]
+		} else {
+			if deckCode == "" {
+				return nil, biz("请指定牌组")
+			}
+			matched := false
+			for _, c := range list {
+				if c.sku.Kind == "deck_single" && stringIn(deckCodeList(c.deckCodes), deckCode) {
+					picked = c
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return nil, biz("牌组不在该商品中")
+			}
+		}
 	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil, "", "", biz("商品未映射")
-	}
-	if err != nil {
-		return nil, nil, "", "", err
-	}
+	sku := picked.sku
 	if !sku.Enabled {
-		return nil, nil, "", "", biz("商品未启用")
+		return nil, biz("商品未启用")
 	}
-	sku.PeriodUnit = periodUnit
-	sku.PeriodCount = periodCnt
-	sku.PriceMinor = price
-	sku.Currency = currency
-	sku.DisplayName = name
-	pid := strings.TrimSpace(appProduct.String)
+	if sku.Kind == "deck_year" {
+		return nil, biz("年度畅享包含在年卡中，请购买年卡")
+	}
+	sku.PeriodUnit = picked.periodUnit
+	sku.PeriodCount = picked.periodCnt
+	sku.PriceMinor = picked.price
+	sku.Currency = picked.currency
+	sku.DisplayName = picked.name
+	codes := deckCodeList(picked.deckCodes)
+	pid := strings.TrimSpace(picked.appProduct.String)
 	if channel == iapChannelApple {
 		if pid == "" {
-			return nil, nil, "", "", biz("商品未配置 App Store 商品号")
+			return nil, biz("商品未配置 App Store 商品号")
 		}
 		if productID != "" && productID != pid {
-			return nil, nil, "", "", biz("商品号与 SKU 不一致")
+			return nil, biz("商品号与 SKU 不一致")
+		}
+		if !applePurchaseReady(sku.Kind, sku.Enabled, pid, picked.price, picked.currency, sku.Grant, codes) {
+			return nil, biz("商品未完整配置，不能发起购买")
 		}
 	} else {
-		// 支付宝等：无商店商品号时用 sku code 作为订单快照
 		if pid == "" {
 			pid = sku.Code
 		}
@@ -407,18 +478,55 @@ func (a *App) resolveCreateSKU(ctx context.Context, req iapCreateOrderRequest, c
 			pid = productID
 		}
 	}
-	if channel == iapChannelAlipay && !price.Valid {
-		return nil, nil, "", "", biz("商品未配置价格，无法支付宝下单")
+	if channel == iapChannelAlipay && !picked.price.Valid {
+		return nil, biz("商品未配置价格，无法支付宝下单")
 	}
-	var amount any
-	cur := ""
-	if price.Valid {
-		amount = price.Int64
+	plan := &createPlan{SKU: &sku, ProductID: pid, DeckCodes: codes}
+	if picked.price.Valid {
+		plan.Amount = picked.price.Int64
 	}
-	if currency.Valid {
-		cur = currency.String
+	if picked.currency.Valid {
+		plan.Currency = picked.currency.String
 	}
-	return &sku, amount, cur, pid, nil
+	switch sku.Kind {
+	case "deck_single":
+		if deckCode == "" {
+			if len(codes) == 1 {
+				deckCode = codes[0]
+			}
+		}
+		if deckCode == "" {
+			return nil, biz("请指定牌组")
+		}
+		if len(codes) > 0 && !stringIn(codes, deckCode) {
+			return nil, biz("牌组不在该商品中")
+		}
+		if _, ok, err := a.enabledDeck(ctx, deckCode); err != nil {
+			return nil, err
+		} else if !ok {
+			return nil, biz("牌组不存在")
+		}
+		plan.DeckCode = deckCode
+		plan.DeckCodes = []string{deckCode}
+	case "deck_bundle":
+		if len(codes) == 0 {
+			return nil, biz("这个商品没有包含牌组")
+		}
+		plan.DeckCodes = append([]string{}, codes...)
+	case iapKindYearlyUnlock:
+		year := beijingNow().Year()
+		if req.ReportYear != 0 {
+			if req.ReportYear < 2000 || req.ReportYear > 2100 {
+				return nil, biz("报告年份不正确")
+			}
+			year = req.ReportYear
+		}
+		plan.ReportYear = &year
+	}
+	if plan.DeckCodes == nil {
+		plan.DeckCodes = []string{}
+	}
+	return plan, nil
 }
 
 func (a *App) adminListIAPOrders(w http.ResponseWriter, r *http.Request) error {
@@ -828,6 +936,10 @@ func (req iapVerifyRequest) purchase(source string) (iapPurchase, error) {
 	if err != nil {
 		return iapPurchase{}, err
 	}
+	env, err := normalizeAppleEnv(req.Environment)
+	if err != nil {
+		return iapPurchase{}, err
+	}
 	return iapPurchase{
 		Platform:              req.Platform,
 		ProductID:             req.ProductID,
@@ -838,7 +950,7 @@ func (req iapVerifyRequest) purchase(source string) (iapPurchase, error) {
 		PurchasedAt:           purchased,
 		Source:                source,
 		OrderUUID:             strings.TrimSpace(req.OrderUUID),
-		Environment:           strings.TrimSpace(req.Environment),
+		Environment:           env,
 	}, nil
 }
 
@@ -887,7 +999,8 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 		if !appleTxn.PurchaseDate.IsZero() {
 			in.PurchasedAt = &appleTxn.PurchaseDate
 		}
-		if in.Receipt == "" {
+		// StoreKit 2 的 signedTransaction 常超过 8192。苹果已确认交易后只存标记，避免验单被「票据过长」拒掉。
+		if in.Receipt == "" || len(in.Receipt) > 8192 {
 			in.Receipt = "app_store_api:" + in.TransactionID
 		}
 	} else if in.Authority == "" {
@@ -981,7 +1094,7 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 				return nil, err
 			}
 			if owner != uid {
-				return nil, biz("交易号已使用")
+				return nil, bizCode("cross_account", "交易号已使用")
 			}
 			if status == iapVerifyVerified {
 				snap, err := iapOrderSnapshot(ctx, tx, orderID, true)
@@ -998,7 +1111,11 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 		}
 	}
 
-	sku, err := findSKU(ctx, tx, in.Platform, in.ProductID)
+	ful, err := loadOrderFulfillment(ctx, tx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	sku, err := resolveVerifySKU(ctx, tx, in.Platform, in.ProductID, ful.SKUCode, ful.DeckCode)
 	if err != nil {
 		return nil, err
 	}
@@ -1074,15 +1191,30 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 		if held {
 			write.CreditStatus = iapCreditDeferred
 			write.Message = "下一期尚未开始"
+			if start, end, ok := queuedMembershipWindow(ctx, tx, subID, periodEnd); ok {
+				write.PeriodStart = &start
+				write.PeriodEnd = &end
+			}
+		}
+		// A stacked year starts with the deferred term. An immediate upgrade opens the pass now.
+		if sku.Kind == iapKindYear && !held {
+			end := *periodEnd
+			if end.After(now) {
+				if err := syncYearDeckPass(ctx, tx, uid, end); err != nil {
+					return nil, err
+				}
+			} else if err := clampYearDeckPass(ctx, tx, uid, end); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if sku.Kind == iapKindYearlyUnlock {
 		if write.CreditStatus == iapCreditCredited {
-			year := beijingNow().Year()
-			if _, err := tx.Exec(ctx, `INSERT INTO yearly_reports(user_id, year, unlocked, unlock_source, unlocked_at)
-				VALUES ($1,$2,TRUE,'purchase',now())
-				ON CONFLICT (user_id, year) DO UPDATE SET unlocked=TRUE, unlock_source='purchase', unlocked_at=COALESCE(yearly_reports.unlocked_at, now())`,
-				uid, year); err != nil {
+			year := ful.ReportYear
+			if year <= 0 {
+				year = beijingNow().Year()
+			}
+			if err := creditYearlyUnlock(ctx, tx, uid, year); err != nil {
 				return nil, err
 			}
 		}
@@ -1113,7 +1245,7 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 			if err != nil {
 				return nil, err
 			}
-			_, msg, err := applyDeckUnlock(ctx, tx, uid, product, "")
+			msg, err := grantFrozenDecks(ctx, tx, uid, product, ful)
 			if err != nil {
 				return nil, err
 			}
@@ -1142,9 +1274,20 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 func mapAppleVerifyErr(err error) error {
 	var be *bizError
 	if errors.As(err, &be) {
-		return err
+		switch be.msg {
+		case "苹果交易不存在":
+			return bizCode("apple_not_found", be.msg)
+		case "苹果验单请求失败", "苹果验单响应读取失败", "苹果验单响应无效", "苹果交易校验失败":
+			return bizCode("apple_retryable", be.msg)
+		default:
+			return err
+		}
 	}
-	return biz("苹果验单失败")
+	msg := err.Error()
+	if strings.Contains(msg, "404") || strings.Contains(msg, "交易不存在") {
+		return bizCode("apple_not_found", "苹果交易不存在")
+	}
+	return bizCode("apple_retryable", "苹果验单失败")
 }
 
 func (a *App) attachPendingOrder(ctx context.Context, tx Tx, uid int64, in iapPurchase, receiptHash string) (int64, bool, error) {
@@ -1180,7 +1323,7 @@ func (a *App) attachPendingOrder(ctx context.Context, tx Tx, uid int64, in iapPu
 	if err == nil {
 		if existingID != orderID {
 			if existingOwner != uid {
-				return 0, false, biz("交易号已使用")
+				return 0, false, bizCode("cross_account", "交易号已使用")
 			}
 			return existingID, existingVerify == iapVerifyVerified, nil
 		}
@@ -1238,6 +1381,7 @@ type iapOrderWrite struct {
 	Authority      string
 	Channel        string
 	PaidAt         *time.Time
+	GrantResult    string
 }
 
 func finishIAPOrder(ctx context.Context, tx Tx, orderID int64, w iapOrderWrite) error {
@@ -1279,6 +1423,10 @@ func finishIAPOrder(ctx context.Context, tx Tx, orderID int64, w iapOrderWrite) 
 			status = iapStatusFailed
 		}
 	}
+	grant := w.GrantResult
+	if grant == "" {
+		grant = deriveGrantResult(w.VerifyStatus, w.CreditStatus, false)
+	}
 	_, err := tx.Exec(ctx, `UPDATE iap_orders SET
 		sku_id=$1, sku_code=$2, sku_kind=$3,
 		verify_status=$4, credit_status=$5, credited_quota=$6,
@@ -1291,11 +1439,12 @@ func finishIAPOrder(ctx context.Context, tx Tx, orderID int64, w iapOrderWrite) 
 		verify_authority=CASE WHEN $16='' THEN verify_authority ELSE $16 END,
 		channel=CASE WHEN $17='' THEN channel ELSE $17 END,
 		paid_at=COALESCE($18, paid_at),
+		grant_result=$19,
 		updated_at=now()
-		WHERE id=$19`,
+		WHERE id=$20`,
 		skuID, code, kind, w.VerifyStatus, w.CreditStatus, credited,
 		w.PeriodStart, w.PeriodEnd, subID, w.Message, verifiedAt, price, currency,
-		status, w.Environment, w.Authority, w.Channel, w.PaidAt, orderID)
+		status, w.Environment, w.Authority, w.Channel, w.PaidAt, grant, orderID)
 	return err
 }
 
@@ -1303,6 +1452,53 @@ func upsertIAPSubscription(ctx context.Context, tx Tx, uid int64, sku *iapSKU, i
 	skuKind := "month"
 	if sku.Kind == "year_subscription" {
 		skuKind = "year"
+	}
+	now := time.Now().UTC()
+	var liveID int64
+	var liveKind, liveStatus string
+	var liveExp time.Time
+	liveErr := tx.QueryRow(ctx, `SELECT id, sku_kind, status, expires_at FROM subscriptions
+		WHERE user_id=$1 AND status='active' AND expires_at > $2
+		  AND merge_state NOT IN ('superseded','expired')
+		ORDER BY CASE sku_kind WHEN 'year' THEN 0 ELSE 1 END, expires_at DESC
+		LIMIT 1 FOR UPDATE`, uid, now).Scan(&liveID, &liveKind, &liveStatus, &liveExp)
+	if liveErr == nil && status == "active" && liveStatus == "active" && liveExp.After(now) && (end.After(liveExp) || skuKind != liveKind) {
+		// Same-plan renewal extends to the store expiry. Month → year shows the year immediately.
+		// A store expiry that does not pass the current month still stacks one year on that month,
+		// so the label and the date both move. A different shorter plan stays queued.
+		if skuKind == liveKind && end.After(liveExp) {
+			_, err := tx.Exec(ctx, `UPDATE subscriptions
+				SET sku_kind=$1, status=$2, expires_at=$3, sku_id=$4, last_order_id=$5,
+					pending_expires_at=NULL, pending_quota=NULL, pending_order_id=NULL, pending_sku_kind=''
+				WHERE id=$6`, skuKind, status, end, sku.ID, orderID, liveID)
+			return liveID, false, err
+		}
+		if liveKind == "month" && skuKind == "year" {
+			displayEnd := end
+			if !displayEnd.After(liveExp) {
+				displayEnd = membershipPendingEnd(liveExp, sku)
+			}
+			_, err := tx.Exec(ctx, `UPDATE subscriptions
+				SET sku_kind=$1, status=$2, expires_at=$3, sku_id=$4, last_order_id=$5,
+					pending_expires_at=NULL, pending_quota=NULL, pending_order_id=NULL, pending_sku_kind=''
+				WHERE id=$6`, skuKind, status, displayEnd, sku.ID, orderID, liveID)
+			return liveID, false, err
+		}
+		pendingEnd := end
+		if !end.After(liveExp) {
+			pendingEnd = membershipPendingEnd(liveExp, sku)
+		}
+		var pending any
+		if sku.Grant.Valid && sku.Grant.Int64 > 0 {
+			pending = int(sku.Grant.Int64)
+		}
+		_, err := tx.Exec(ctx, `UPDATE subscriptions
+			SET pending_expires_at=$1, pending_quota=$2, pending_order_id=$3, pending_sku_kind=$4
+			WHERE id=$5`, pendingEnd, pending, orderID, skuKind, liveID)
+		return liveID, true, err
+	}
+	if liveErr != nil && !errors.Is(liveErr, sql.ErrNoRows) {
+		return 0, false, liveErr
 	}
 	var id int64
 	err := tx.QueryRow(ctx, `SELECT id FROM subscriptions
@@ -1323,7 +1519,6 @@ func upsertIAPSubscription(ctx context.Context, tx Tx, uid int64, sku *iapSKU, i
 	if err = tx.QueryRow(ctx, `SELECT status, expires_at FROM subscriptions WHERE id=$1`, id).Scan(&curStatus, &curExp); err != nil {
 		return 0, false, err
 	}
-	now := time.Now().UTC()
 	if status == "active" && curStatus == "active" && curExp.After(now) && end.After(curExp) {
 		var pending any
 		if sku.Grant.Valid && sku.Grant.Int64 > 0 {
@@ -1341,6 +1536,41 @@ func upsertIAPSubscription(ctx context.Context, tx Tx, uid int64, sku *iapSKU, i
 	return id, false, err
 }
 
+// queuedMembershipWindow is the deferred term when a purchase was parked
+// behind the current membership instead of starting immediately.
+func queuedMembershipWindow(ctx context.Context, tx Tx, subID int64, purchaseEnd *time.Time) (time.Time, time.Time, bool) {
+	var current time.Time
+	var pending sql.NullTime
+	err := tx.QueryRow(ctx, `SELECT expires_at, pending_expires_at FROM subscriptions WHERE id=$1`, subID).Scan(&current, &pending)
+	if err != nil || !pending.Valid || !pending.Time.After(current) {
+		return time.Time{}, time.Time{}, false
+	}
+	// Store-dated renewals keep the receipt window. A term we extended past that
+	// receipt (Alipay year stacked on a month) uses the stacked window.
+	if purchaseEnd != nil && !pending.Time.After(purchaseEnd.UTC()) {
+		return time.Time{}, time.Time{}, false
+	}
+	return current, pending.Time, true
+}
+
+func membershipPendingEnd(from time.Time, sku *iapSKU) time.Time {
+	n := 1
+	if sku != nil && sku.PeriodCount.Valid && sku.PeriodCount.Int64 > 0 {
+		n = int(sku.PeriodCount.Int64)
+	}
+	unit := ""
+	if sku != nil {
+		unit = strings.TrimSpace(sku.PeriodUnit)
+		if unit == "" && sku.Kind == iapKindYear {
+			unit = "year"
+		}
+	}
+	if unit == "year" {
+		return from.AddDate(n, 0, 0)
+	}
+	return from.AddDate(0, n, 0)
+}
+
 func quotaReason(source, kind string) string {
 	if kind == iapKindQuotaPack {
 		if source == iapSourceRestore {
@@ -1354,28 +1584,12 @@ func quotaReason(source, kind string) string {
 	return "iap_period_refresh"
 }
 
-func findSKU(ctx context.Context, q rowQuery, platform, productID string) (*iapSKU, error) {
-	query := `SELECT id, code, kind, quota_grant, enabled FROM iap_skus WHERE app_store_product_id=$1`
-	if platform == iapPlatformPlay {
-		query = `SELECT id, code, kind, quota_grant, enabled FROM iap_skus WHERE play_product_id=$1`
-	}
-	var sku iapSKU
-	err := q.QueryRow(ctx, query, productID).Scan(&sku.ID, &sku.Code, &sku.Kind, &sku.Grant, &sku.Enabled)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &sku, nil
-}
-
 func loadDeckProductByCode(ctx context.Context, q rowQuery, code string) (deckProduct, error) {
 	var p deckProduct
 	err := q.QueryRow(ctx, `SELECT code, kind, display_name, COALESCE(price_amount_minor, 0), COALESCE(price_currency, 'CNY'),
-		deck_codes, covers_future, deduct_owned, note, enabled, sort_order
+		deck_codes, covers_future, deduct_owned, note, enabled, sort_order, COALESCE(app_store_product_id, '')
 		FROM iap_skus WHERE code=$1`, code).Scan(
-		&p.Code, &p.Kind, &p.Name, &p.Price, &p.Currency, &p.DeckCodes, &p.CoversFuture, &p.DeductOwned, &p.Note, &p.Enabled, &p.Sort)
+		&p.Code, &p.Kind, &p.Name, &p.Price, &p.Currency, &p.DeckCodes, &p.CoversFuture, &p.DeductOwned, &p.Note, &p.Enabled, &p.Sort, &p.AppStoreID)
 	return p, err
 }
 
@@ -1390,20 +1604,24 @@ func iapOrderSnapshot(ctx context.Context, q rowQuery, orderID int64, idempotent
 	var subExpires sql.NullTime
 	var auto sql.NullBool
 	var quotaBal int
+	var grantResult, deckCode, deckCodesRaw string
+	var reportYear sql.NullInt64
 	err := q.QueryRow(ctx, `SELECT o.user_id, o.uuid, o.channel, o.status, o.sku_code, o.sku_kind,
 		o.platform, o.product_id, o.store_transaction_id, o.original_transaction_id,
 		o.verify_status, o.credit_status, o.credited_quota,
 		o.period_start, o.period_end, o.source, o.verify_message, o.created_at, o.verified_at,
 		o.environment, o.verify_authority, o.paid_at,
 		s.status, s.expires_at, s.sku_kind, s.auto_renew,
-		COALESCE(d.quota_balance, 0)
+		COALESCE(d.quota_balance, 0),
+		o.grant_result, o.deck_code, o.deck_codes, o.report_year
 		FROM iap_orders o
 		LEFT JOIN subscriptions s ON s.id = o.subscription_id
 		LEFT JOIN quota_balances d ON d.user_id = o.user_id
 		WHERE o.id=$1`, orderID).Scan(&uid, &orderUUID, &channel, &status, &skuCode, &skuKind, &platform, &productID, &txn, &original,
 		&verifyStatus, &creditStatus, &credited, &periodStart, &periodEnd, &source, &message, &created, &verifiedAt,
 		&env, &authority, &paidAt,
-		&subStatus, &subExpires, &subKind, &auto, &quotaBal)
+		&subStatus, &subExpires, &subKind, &auto, &quotaBal,
+		&grantResult, &deckCode, &deckCodesRaw, &reportYear)
 	if err != nil {
 		return nil, err
 	}
@@ -1416,6 +1634,16 @@ func iapOrderSnapshot(ctx context.Context, q rowQuery, orderID int64, idempotent
 			"auto_renew": nullBool(auto),
 		}
 	}
+	if grantResult == "" {
+		grantResult = deriveGrantResult(verifyStatus, creditStatus, idempotent)
+	}
+	if idempotent && verifyStatus == iapVerifyVerified {
+		grantResult = grantResultAlready
+	}
+	var yearOut any
+	if reportYear.Valid && reportYear.Int64 > 0 {
+		yearOut = reportYear.Int64
+	}
 	return map[string]any{
 		"order_id": orderID, "order_uuid": orderUUID, "user_id": uid, "idempotent": idempotent, "unit": "quota",
 		"channel": channel, "status": status,
@@ -1423,12 +1651,14 @@ func iapOrderSnapshot(ctx context.Context, q rowQuery, orderID int64, idempotent
 		"platform": platform, "product_id": productID,
 		"store_transaction_id": txn, "original_transaction_id": original,
 		"verify_status": verifyStatus, "credit_status": creditStatus,
+		"grant_result":    grantResult,
 		"credited_quota":  nullInt(credited),
 		"quota_remaining": quotaBal,
 		"balance":         quotaBal,
 		"period_start":    nullTime(periodStart), "period_end": nullTime(periodEnd),
 		"source": source, "verify_message": message,
 		"environment": env, "verify_authority": authority, "paid_at": nullTime(paidAt),
+		"deck_code": deckCode, "deck_codes": deckCodeList(deckCodesRaw), "report_year": yearOut,
 		"subscription": subscription,
 	}, nil
 }
@@ -1450,6 +1680,10 @@ func quotaView(ctx context.Context, q rowQuery, uid int64) (map[string]any, erro
 		"membership":    nil,
 		"subscription":  nil,
 	}
+	pendingKind, pendingExp, err := loadPendingUpgrade(ctx, q, uid)
+	if err != nil {
+		return nil, err
+	}
 	if member {
 		label := "月度会员"
 		if kind == "year" {
@@ -1459,12 +1693,32 @@ func quotaView(ctx context.Context, q rowQuery, uid int64) (map[string]any, erro
 			"sku_kind": kind, "status": "active", "expires_at": exp, "auto_renew": nullBool(auto),
 			"type_label": label,
 		}
+		if pendingKind != "" {
+			sub["pending_sku_kind"] = pendingKind
+			sub["pending_expires_at"] = nullTime(pendingExp)
+		}
 		out["membership"] = sub
 		out["subscription"] = sub
 		out["quota_remaining"] = quota
 		out["balance"] = quota
 	}
 	return out, nil
+}
+
+func loadPendingUpgrade(ctx context.Context, q rowQuery, uid int64) (string, sql.NullTime, error) {
+	var kind string
+	var exp sql.NullTime
+	err := q.QueryRow(ctx, `SELECT pending_sku_kind, pending_expires_at FROM subscriptions
+		WHERE user_id=$1 AND status='active' AND expires_at > now()
+		  AND pending_sku_kind <> '' AND pending_expires_at IS NOT NULL
+		ORDER BY pending_expires_at DESC LIMIT 1`, uid).Scan(&kind, &exp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", sql.NullTime{}, nil
+	}
+	if err != nil {
+		return "", sql.NullTime{}, err
+	}
+	return kind, exp, nil
 }
 
 func (a *App) listIAPSKUs(ctx context.Context, enabledOnly bool, kind string) ([]map[string]any, error) {
@@ -1511,16 +1765,22 @@ func (a *App) listIAPSKUs(ctx context.Context, enabledOnly bool, kind string) ([
 		if err := rows.Scan(&id, &code, &kind, &name, &appID, &playID, &price, &currency, &grant, &periodUnit, &periodCount, &copyText, &note, &deckCodes, &coversFuture, &recommended, &enabled); err != nil {
 			return nil, err
 		}
+		codes := deckCodeList(deckCodes)
+		productID := ""
+		if appID.Valid {
+			productID = appID.String
+		}
 		list = append(list, map[string]any{
 			"id": id, "code": code, "kind": kind, "display_name": name,
 			"app_store_product_id": nullString(appID), "play_product_id": nullString(playID),
 			"price_amount_minor": nullInt(price), "price_currency": nullString(currency),
 			"quota_grant": nullInt(grant),
 			"period_unit": periodUnit, "period_count": nullInt(periodCount),
-			"copy": copyText, "note": note, "deck_codes": deckCodeList(deckCodes), "covers_future": coversFuture,
+			"copy": copyText, "note": note, "deck_codes": codes, "covers_future": coversFuture,
 			"is_recommended": recommended,
 			"enabled":        enabled, "unit": "quota", "display_label": T(ctx, displayLabelQuota),
-			"benefits": skuBenefits(ctx, kind, tarotistCount, followupLimit, followupReady, copyText),
+			"purchase_ready": applePurchaseReady(kind, enabled, productID, price, currency, grant, codes),
+			"benefits":       skuBenefits(ctx, kind, tarotistCount, followupLimit, followupReady, copyText),
 		})
 	}
 	return list, rows.Err()
@@ -1583,7 +1843,7 @@ func iapConfigView(ctx context.Context, q rowQuery, a *App) (map[string]any, err
 		"prefer_sandbox":              preferSandbox,
 		"alipay_enabled":              alipayReady,
 		"channels":                    []string{iapChannelApple, iapChannelAlipay, iapChannelPlay},
-		"note":                        "苹果支付指 App Store IAP，不是 Apple Pay。支付宝为 Android APP 一次性支付（无代扣）。",
+		"note":                        "苹果渠道是 App Store 内购。支付宝是 Android 一次性 APP 支付。",
 	}, nil
 }
 

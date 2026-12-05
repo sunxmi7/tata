@@ -220,9 +220,9 @@
 | 项 | 内容 |
 |---|---|
 | **UI** | explore 首屏/第二屏定稿；选阵/提问屏未到。 |
-| **OpenAPI** | `GET /explore/topics`（含 spread_id/stub）**已有**。 |
-| **选项** | topic→question 模板服务端映射 vs 客户端写死。 |
-| **挡住** | `POST /readings` 初始 payload 约定。 |
+| **OpenAPI** | `GET /explore/topics` **已有**：列表 `data.themes`（无 groups / 无 stub）；`?theme_key=` 详情含 `spreads[].quick_questions`。点选快捷题直接 `POST /readings`（explore）建单。 |
+| **选项** | （已对齐现行）客户端用 `quick_questions` 文案作 `question`，带 `theme_key` / `source=explore` 建单。 |
+| **挡住** | 无。 |
 
 ---
 
@@ -248,6 +248,7 @@
 | 2026-11-06 | Q-B5 | 牌组介绍写入 `decks.description` / `tags`，经 `/deck-preference` 与 `/copy/decks` 暴露。 |
 | 2026-11-07 | Q-B11 | App 不要手机号：删 bind-phone，档案不返回 phone。 |
 | 2026-11-18 | Q-B4 | 年运对齐 Pixso 1034:13493：十二宫 12 + 四季 4；资料补出生时间/地点。路径仍为 rhythm/domains。 |
+| 2026-12-03 | Q-C7 | 对齐现行：`/explore/topics` 为 themes（无 stub/groups）；`quick_questions` 点选直接建单。 |
 
 ---
 
@@ -260,3 +261,4 @@
 | 2026-11-03 | 当时范围内无缺 path；Q-B3/B4 曾标首版不做（已被 11-06 覆盖）。 |
 | 2026-11-06 | 已对齐项改已确认；过期 11-03 gap 文档删除。 |
 | 2026-11-07 | Q-B11 确认不要手机号；App 路由 73 条。 |
+| 2026-12-03 | Q-C7 去掉过时 stub 口径；探索快捷题改为直接建单。 |

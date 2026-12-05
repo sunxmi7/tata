@@ -169,7 +169,7 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
 | 一 | `cards` / `spread` | server | 星标「牌面预览」，多张牌 | `title`、`cards` |
 | 十九 | `cards` / `single` | server | 标题「牌面」，左边有尾巴，一张牌 | `title`、`turn_id`、`cards` |
 | 七 | `cards` / `pick` | server | 牌背按牌位排，上面是用户输入的数字，不对的牌位标红 | `slots` |
-| 十六 | `cards` / `choose` | server | 先确认牌阵和张数，再选择抽牌方式。牌阵卡与常规/灵数抽牌在同一块灰底里 | `title`、`spreads`（含 `positions`）、`draw_mode_label`、`draw_modes`。不返回 `more_spreads`；完整目录走 `GET /spreads`。登录时 data 顶层可带 `deck` / `deck_back_url` |
+| 十六 | `cards` / `choose` | server | 先确认牌阵和张数，再选择抽牌方式。牌阵卡与常规/灵数抽牌在同一块灰底里 | `title`、`spreads`（含 `positions`；普通 MATCHED 时固定 2 条且至多一条 `recommended=true`，可带 `category`）、`draw_mode_label`、`draw_modes`。不返回 `more_spreads`；「更多牌阵」走 `GET /spreads`（基础解读 / 多维解读两组）。登录时 data 顶层可带 `deck` / `deck_back_url` |
 | 三 | `interpretation` / `body` | server | 一整段解读，没有标题，没有尾巴 | `text`。追问回答再加 `turn_id`、`seq` |
 | 六 | `interpretation` / `detect` | server | 「塔塔 · 问题检测」加「已完成」，再加「为什么建议修改？」和说明 | `title`、`status`、`reason_title`、`text` |
 | 八 | `interpretation` / `guide` | server | 标题「输入专属数字」、示例输入框、两条灰色规则 | `title`、`placeholder`、`rules` |
@@ -210,17 +210,43 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
 
 `GET /api/app/v1/preset-questions`
 
-这是题库，不是对话消息。用户点中的 `body` 作为创建占卜的 `question`。
+这是题库，不是对话消息。**点击直接建单**：把点中的 `body` 作为 `question`，立刻 `POST /readings` 且 `source=preset`（`skip_detect=true`、`continue=spread`），不要只填入输入框，也不要先走 `/question-suggestions`。完整步骤见上文流程 A。
+
+### 探索目录与快捷问题
+
+`GET /api/app/v1/explore/topics`
+
+- 不传 `theme_key`：`data.themes[]`（每项 `theme_key` / `title` / `subtitle`）。**没有** `groups`。
+- 传 `theme_key`：该主题详情，含 `spreads[].quick_questions`（字符串数组）与 `positions`。
+
+**点选 `quick_questions` 某一句 = 点击直接建单**（与普通预设同思路，source 不同）：
+
+```json
+{
+  "question": "他近期会主动联系我吗？",
+  "type": "explore",
+  "source": "explore",
+  "theme_key": "yes_or_no"
+}
+```
+
+→ `skip_detect=true`、`continue=spread`。不要只填入输入框。探索手输才可先走 `/question-suggestions`（可带 `theme_key`）。普通「更多牌阵」走 `GET /spreads`（`data.groups` 基础/多维），与探索目录无关。
 
 ### 问题推荐
 
 `POST /api/app/v1/question-suggestions`
 
 ```json
-{ "question": "这是我自己输入的问题" }
+{ "question": "我最近的工作怎么样？" }
 ```
 
-登录 data 另含 `reading_id`、`continue=detect`、`skip_detect=false`（检测草稿）。宽泛时 `messages` 顺序是类型六、十二、十四、四、五；无效/具体通常只有类型六。推荐句子来自预设题库。用户点选推荐句或保留原句后，再用最终文案 `POST /readings` 确认开局（见上文流程 B）。
+探索手输可再带 `theme_key`，只在该主题里推荐。事业题留在事业，不出现感情句。`question` 非空时带上 `theme_key` 会正常检测。`question` 为空返回「问题不能为空」。未知 `theme_key` 返回「探索主题不存在」。`yes_or_no` / `either_or` 不锁定六类场景。
+
+```json
+{ "question": "我和他最近怎么样？", "theme_key": "career" }
+```
+
+登录 data 另含 `reading_id`、`continue=detect`、`skip_detect=false`（检测草稿）。宽泛时 `messages` 顺序是类型六、十二、十四、四、五；无效/具体通常只有类型六。推荐句子来自预设题库。用户点选推荐句或保留原句后，再用最终文案 `POST /readings` 确认开局（见上文流程 B）。确认后的记录是 `continue=spread`、`stage=pending_spread`。
 
 ```json
 {
@@ -283,7 +309,7 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
 { "question": "最近的我，最需要关注什么？", "type": "normal", "source": "preset", "draw_mode": "normal" }
 ```
 
-探索此刻抉择 / 主题占卜：
+探索此刻抉择 / 主题占卜（可无 question；点选快捷题时带上 question，见上文「探索目录与快捷问题」）：
 
 ```json
 { "type": "explore", "source": "explore", "theme_key": "yes_or_no" }
@@ -301,11 +327,21 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
 
 `GET /api/app/v1/readings/{id}/spread-choices`
 
-返回一条类型十六。不再带 `more_spreads`。完整分组目录仍走 `GET /spreads`；探索主题牌阵也可先看 `GET /explore/topics?theme_key=`。登录用户 data 顶层可带 `deck` / `deck_back_url`。
+返回一条类型十六。不再带 `more_spreads`。登录用户 data 顶层可带 `deck` / `deck_back_url`。探索主题目录也可先看 `GET /explore/topics?theme_key=`。
 
-- 普通占卜：`theme_key=''` 的牌阵，带 `draw_modes`（常规/灵数）。
-- 探索：只返回该次 `theme_key` 的主题牌阵（创建未带则全部探索阵），同样带 `draw_modes`；选阵时提交 `draw_mode=normal|numerology`。
+与 `POST /api/app/v1/readings/{id}/recommend` 同源本地匹配（不调模型）：
+
+| `match_status`（recommend 回包；choices 不单独回此字段，但列表裁剪规则相同） | `spread-choices` 的 `spreads` | 角标 |
+|---|---|---|
+| `MATCHED` | **仅 2 条**：基础解读（1–3）+ 多维解读（≥4）各一，按适配排序；可带 `category` / `category_label` | 全页仅一条 `recommended=true` |
+| `CONFIG_INCOMPLETE` | 普通牌阵**完整目录** | 全部 `false`（不伪造缺区） |
+| `INPUT_NOT_MATCHABLE` / `NO_MATCH*` | 完整目录 | 全部 `false`（已无 `FALLBACK`） |
+
+- 普通占卜：上表 + `draw_modes`（常规/灵数）。其余牌阵入口是「更多牌阵」→ `GET /spreads`。
+- 探索：只返回该次 `theme_key` 的主题牌阵（创建未带则全部探索阵），同样带 `draw_modes`；不做双区裁剪。
 - 塔罗师：普通牌阵列表，不带 `draw_modes`。
+
+`MATCHED` 示例（注意只有两套，且只有一条推荐角标）：
 
 ```json
 {
@@ -324,15 +360,99 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
         { "id": "numerology", "label": "灵数抽牌", "hint": "输入专属数字，揭晓属于你的塔罗牌。" }
       ],
       "spreads": [
-        { "id": 1, "name": "时间流", "description": "三张牌串联成完整因果线。", "short_sentence": "", "card_count": 3, "positions": [{"index":1,"name":"过去","meaning":""},{"index":2,"name":"现在","meaning":""},{"index":3,"name":"未来","meaning":""}], "recommended": true, "selected": false, "thumbnail": "" },
-        { "id": 2, "name": "一张牌", "description": "", "short_sentence": "", "card_count": 1, "positions": [{"index":1,"name":"焦点","meaning":""}], "recommended": false, "selected": false, "thumbnail": "" }
+        {
+          "id": 1,
+          "name": "单张牌占卜",
+          "description": "聚焦问题核心，快速获得启发与指引。",
+          "short_sentence": "",
+          "card_count": 1,
+          "positions": [{"index": 1, "name": "", "meaning": ""}],
+          "recommended": true,
+          "selected": false,
+          "thumbnail": "https://example.com/uploads/decks/back.png",
+          "category": "basic",
+          "category_label": "基础解读"
+        },
+        {
+          "id": 8,
+          "name": "简单十字牌阵",
+          "description": "核心、阻碍、潜在基础与行动方向展开解读。",
+          "short_sentence": "",
+          "card_count": 4,
+          "positions": [{"index": 1}, {"index": 2}, {"index": 3}, {"index": 4}],
+          "recommended": false,
+          "selected": false,
+          "thumbnail": "https://example.com/uploads/decks/back.png",
+          "category": "multi",
+          "category_label": "多维解读"
+        }
       ]
     }
   ]
 }
 ```
 
-`recommended` 由该次问题的本地匹配覆盖：命中一张为 `true` 并置顶。`description` 是牌阵含义。
+客户端可用 `category`（或 `card_count`）把两套画成「基础解读 / 多维解读」两个区域；角标只看 `recommended`。`description` 是牌阵含义。
+
+### 更多牌阵目录
+
+`GET /api/app/v1/spreads`
+
+响应 `data` 是分组对象，**不是**牌阵数组：
+
+```json
+{
+  "groups": [
+    {
+      "category": "basic",
+      "category_label": "基础解读",
+      "title": "基础解读",
+      "spreads": [
+        {
+          "id": 1,
+          "name": "单张牌占卜",
+          "card_count": 1,
+          "category": "basic",
+          "category_label": "基础解读",
+          "depth_group": "quick",
+          "depth_label": "快速指引",
+          "recommended": false,
+          "thumbnail": "https://example.com/uploads/decks/back.png"
+        }
+      ]
+    },
+    {
+      "category": "multi",
+      "category_label": "多维解读",
+      "title": "多维解读",
+      "spreads": [
+        {
+          "id": 8,
+          "name": "简单十字牌阵",
+          "card_count": 4,
+          "category": "multi",
+          "category_label": "多维解读",
+          "depth_group": "advanced",
+          "depth_label": "进阶分析",
+          "recommended": false,
+          "thumbnail": "https://example.com/uploads/decks/back.png"
+        }
+      ]
+    }
+  ]
+}
+```
+
+App 分区请用组级 `category` / `title`（固定两组）。**不要**再依赖组级 `depth_group`（已移除）。条目上的 `depth_group` 仍是库内运营标签；条目 `recommended` 是库内字段，选阵角标以 `spread-choices` 为准。
+
+### 推荐接口（可选，与选阵同源）
+
+`POST /api/app/v1/readings/{id}/recommend`
+
+- `MATCHED`：`recommended_spreads` 长度 2，仅一条 `recommended=true`。
+- `CONFIG_INCOMPLETE`：0–1 条，全部 `recommended=false`。
+- `INPUT_NOT_MATCHABLE` / `NO_MATCH*`：空数组（无 `FALLBACK`）。
+- 另有 `detection_status`、`main_intent`、`main_structure`、`reason`、`mapping_status` 等字段，详见 `docs/openapi-app.yaml` 的 `DetectResult`。
 
 用户点中后：
 
@@ -613,3 +733,80 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
    **可选：** `POST /numerology` 交齐数字 → `continue=interpret` → `POST /interpret`（空 body）
 
 `POST /numerology` 任意 numbers（含空数组、校验失败）都会在 data 里带上 `status` / `continue` / `stage` / `draw_mode` / `reading`，不要因缺这些字段把 200 当成失败。若反复 `GET`→空 body `interpret` 且无 cards，会「当前状态不能生成解读」——灵数也要像普通一样交牌，或走可选 `/numerology`。
+
+## 额度与会员进度条（GET /quota）
+
+权威字段与 examples 见 `docs/openapi-app.yaml` → `GET /api/app/v1/quota`。本段是 App 对接摘要。
+
+必须登录。展示用读接口，**不**改变账本扣减 / 结转 / 失效写路径。
+
+### 非会员（`is_member=false`）
+
+- **不返回** `quota_remaining` / `quota_total` / `quota_percent` / `balance`。
+- **必返** `daily_free_remaining`：非负整数；按业务日 `cycle` 与扣减记录计算。用完为 `0`，字段不能省略。
+- 邀请奖励、管理员赠送仍用 `invite_remaining`、`admin_grant_free_remaining`（另有 `invite_count` / `max_invites`），不要并进每日免费。
+
+### 会员（`is_member=true`）
+
+- 同一快照返回：
+  - `quota_remaining`：可用统一额度；用完为 `0`（不省略）。
+  - `quota_total`：当前生效会员周期的进度总量；非负整数或 `null`。
+  - `quota_percent`：`quota_remaining / quota_total` 四舍五入后的整数，0–100。`100/150` 为 `67`。
+  - `balance`：与 `quota_remaining` 同值。
+- 不返回 `daily_free_remaining`。
+- 当 `quota_total > 0` 时：`0 ≤ quota_remaining ≤ quota_total`。
+- `quota_total` 为 `null` 或 `0`：`quota_percent` 为 `null`，只显示余额，不画进度分母。
+
+### 总量与结转（与现网账本一致）
+
+- 计入本周期**实际到账**；待支付 / 待入账 / 重复回调不加总量。
+- 补充包实际到账后：余额与总量同时加（例：`100/150` → 到账 50 → `150/200`）。
+- 消耗只减余额；退回原扣减只恢复余额，总量不变。
+- 新周期 `iap_period_refresh` / `iap_restore_period_refresh`：先清零再入账，**不结转**上期剩余 → 到账 150 就是 `150/150`。
+- 提前续费未生效（`pending_*`）：仍返回**当前**周期的 remaining/total。
+- 到期：清零可用额度（不冻结），转非会员后走非会员契约。
+- 历史账本无法确定总量：`quota_remaining` 仍可有值，`quota_total=null`。
+
+### 字段示例（脱敏）
+
+补充包到账前 `100/150`：
+
+```json
+{"code":0,"data":{"is_member":true,"quota_remaining":100,"quota_total":150,"quota_percent":67,"balance":100,"can_buy_pack":true},"message":""}
+```
+
+补充包到账后 `150/200`：
+
+```json
+{"code":0,"data":{"is_member":true,"quota_remaining":150,"quota_total":200,"quota_percent":75,"balance":150,"can_buy_pack":true},"message":""}
+```
+
+用完为 0（字段保留）`0/150`：
+
+```json
+{"code":0,"data":{"is_member":true,"quota_remaining":0,"quota_total":150,"quota_percent":0,"balance":0,"can_buy_pack":true},"message":""}
+```
+
+提前续费未生效（仍当前周期，例含补充包）`150/200`：
+
+```json
+{"code":0,"data":{"is_member":true,"quota_remaining":150,"quota_total":200,"quota_percent":75,"balance":150,"can_buy_pack":true},"message":""}
+```
+
+新周期生效不结转 `150/150`：
+
+```json
+{"code":0,"data":{"is_member":true,"quota_remaining":150,"quota_total":150,"quota_percent":100,"balance":150,"can_buy_pack":true},"message":""}
+```
+
+到期后非会员：
+
+```json
+{"code":0,"data":{"is_member":false,"can_buy_pack":false,"daily_free_remaining":1},"message":""}
+```
+
+## 会员权益与邀请码
+
+`GET /api/app/v1/iap/entitlements` 已注册。未登录返回 JSON `401`，`message` 为「未登录或令牌无效」。登录后 `code=0`：`is_member`、`unit=quota`、`display_label=额度`、`can_buy_pack`、`membership`、`subscription`。非会员后两项为 null，不带余额。会员时这两项是同一个对象，并带 `quota_remaining` / `balance`（进度分母 `quota_total` 以 `GET /quota` 为准）。
+
+`GET /api/app/v1/invites` 的 `code` 是 6 位 `public_id`，与 `GET /profile` 的 `public_id` 相同。打开链接和绑定只认这 6 位短码。纯数字账号 id 返回「邀请码不正确」。

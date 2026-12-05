@@ -288,20 +288,30 @@ func TestInviteLinkAttributesOnLogin(t *testing.T) {
 	store, ts := newMergeServer(t)
 	inviterToken, inviterID := registerUser(t, ts, store, "inviter")
 	view := listOne(t, ts, inviterToken, "/api/app/v1/invites")
-	if view["link"] != "/invite/"+fmt.Sprint(inviterID) {
-		t.Fatalf("link: %#v", view["link"])
+	code, _ := view["code"].(string)
+	if code == "" || len(code) != 6 || view["link"] != "/invite/"+code {
+		t.Fatalf("link: %#v", view)
 	}
 	deviceID := fmt.Sprintf("device-invite-%d", time.Now().UnixNano())
-	must(t, ts, "", http.MethodPost, "/api/app/v1/invites/open", map[string]any{"device_id": deviceID, "code": fmt.Sprint(inviterID)})
+	must(t, ts, "", http.MethodPost, "/api/app/v1/invites/open", map[string]any{"device_id": deviceID, "code": code})
 	email := uniqueEmail("invited")
 	otp := sendEmailCode(t, ts, "", email, "login")
 	session := create(t, ts, "", "/api/app/v1/auth/login", map[string]any{"email": email, "code": otp, "device_id": deviceID})
-	var source string
-	if err := store.QueryRow(t.Context(), `SELECT source FROM invite_rewards WHERE invitee_id=$1`, asID(session["id"])).Scan(&source); err != nil {
+	var source, storedCode string
+	if err := store.QueryRow(t.Context(), `SELECT source, invite_code FROM invite_rewards WHERE invitee_id=$1`, asID(session["id"])).Scan(&source, &storedCode); err != nil {
 		t.Fatal(err)
 	}
-	if source != "link" {
-		t.Fatalf("source: %s", source)
+	if source != "link" || storedCode != code {
+		t.Fatalf("source=%s code=%s want %s", source, storedCode, code)
+	}
+
+	// Old decimal app_users.id invite codes are rejected.
+	msg, _ := call(t, ts, "", http.MethodPost, "/api/app/v1/invites/open", map[string]any{
+		"device_id": fmt.Sprintf("device-invite-legacy-%d", time.Now().UnixNano()),
+		"code":      fmt.Sprint(inviterID),
+	})
+	if msg != "邀请码不正确" {
+		t.Fatalf("legacy code: %s", msg)
 	}
 }
 
@@ -312,15 +322,18 @@ func TestRecommendUsesConfiguredSpread(t *testing.T) {
 	rid := asID(reading["id"])
 	payload := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/recommend", rid), map[string]any{})
 	items, _ := payload["recommended_spreads"].([]any)
-	if len(items) != 1 {
-		t.Fatalf("want exactly 1 spread: %#v", payload)
+	if len(items) != 2 {
+		t.Fatalf("want exactly 2 zone spreads: %#v", payload)
 	}
 	item := items[0].(map[string]any)
-	if item["name"] != "单张牌占卜" {
-		t.Fatalf("I01 should prefer 单张牌占卜: %#v", item)
+	if item["name"] != "单张牌占卜" || item["recommended"] != true {
+		t.Fatalf("I01 should badge 单张牌占卜: %#v", item)
 	}
-	if item["description"] == nil || item["description"] == "" || item["card_count"] != float64(1) || item["recommended"] != true || item["thumbnail"] == nil || item["thumbnail"] == "" {
+	if item["description"] == nil || item["description"] == "" || item["card_count"] != float64(1) || item["thumbnail"] == nil || item["thumbnail"] == "" {
 		t.Fatalf("recommend fields incomplete: %#v", item)
+	}
+	if items[1].(map[string]any)["recommended"] != false {
+		t.Fatalf("second zone must not carry badge: %#v", items[1])
 	}
 	if payload["match_status"] != "MATCHED" || payload["mapping_status"] != "draft_v1" || payload["main_intent"] != "I01" {
 		t.Fatalf("recommend: %#v", payload)

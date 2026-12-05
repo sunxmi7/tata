@@ -13,27 +13,28 @@ import (
 )
 
 // Pixso 1034:13493 / 661：十二宫 12 张人生领域，不是月份。
+// 含义与《年度运势解读规则 1.0.0》的领域口径一致，生成时以这里的 position_meaning 为准。
 var yearlyHousePositions = []position{
-	{1, "自我", "这一年的自我与身份"},
-	{2, "财富", "这一年的财富与资源"},
-	{3, "沟通", "这一年的沟通与学习"},
-	{4, "家庭", "这一年的家庭与根基"},
-	{5, "创造", "这一年的创造与表达"},
-	{6, "日常", "这一年的日常与身体"},
-	{7, "伴侣", "这一年的伴侣与关系"},
-	{8, "深层", "这一年的深层与转化"},
-	{9, "远行", "这一年的远行与视野"},
-	{10, "事业", "这一年的事业与方向"},
-	{11, "社群", "这一年的社群与协作"},
-	{12, "潜意识", "这一年的潜意识与内在"},
+	{1, "自我", "自我认知、个人状态与外在表现。看自我认识、内在状态、个人表达及面对环境的方式。不得扩展到其他生活领域。"},
+	{2, "财富", "金钱、收入、资源与物质安全感。看资源管理、财务观念、物质积累、投入与支出。不得写成具体收入金额。"},
+	{3, "沟通", "表达、学习、交流与信息获取。看沟通方式、学习状态、信息处理及日常交流。"},
+	{4, "家庭", "家庭、居住环境与家庭关系。看家庭氛围、居住安排、家庭责任及稳定支持。"},
+	{5, "创造", "创造力、兴趣、娱乐与自我表达。看兴趣发展、创作表现、个人愉悦感及表达空间。"},
+	{6, "日常", "日常事务、生活习惯、工作流程与身心照料。看作息、日常安排、事务管理、精力分配及生活秩序。不得写成疾病诊断。"},
+	{7, "伴侣", "伴侣关系、一对一关系与合作。看亲密关系、双方相处、独立性、合作及关系边界。不得写成对方的真实想法。"},
+	{8, "深层", "深层关系、共享资源、转变与心理深处。看共享资源、深层变化、面对不确定性及内在转化。"},
+	{9, "远行", "远行、进修、视野拓展与跨地域经历。看学习深造、旅行、迁移、认知拓展及长期视野。"},
+	{10, "事业", "职业发展、社会角色与事业目标。看职业方向、发展空间、责任、成就及社会角色。不得断言必然升职。"},
+	{11, "社群", "朋友、社交圈、团队与长期愿景。看社交连接、群体支持、团队关系及长期目标。"},
+	{12, "潜意识", "内在情绪、潜在模式与隐藏压力。看内在需求、潜在动力、隐性压力及内在模式。"},
 }
 
-// Pixso 661:207：四季 4 张春夏秋冬，不是六大领域。
+// Pixso 661:207：四季 4 张春夏秋冬，不是六个生活领域。
 var yearlySeasonPositions = []position{
-	{1, "春", "这一年春天的节奏与变化"},
-	{2, "夏", "这一年夏天的节奏与变化"},
-	{3, "秋", "这一年秋天的节奏与变化"},
-	{4, "冬", "这一年冬天的节奏与变化"},
+	{1, "春", "1–3月。年初启动、方向调整、开始阶段。这是阶段节奏，不是新的生活领域。"},
+	{2, "夏", "4–6月。发展过程、精力投入、阶段表现。这是阶段节奏，不是新的生活领域。"},
+	{3, "秋", "7–9月。阶段成果、压力变化、必要调整。这是阶段节奏，不是新的生活领域。"},
+	{4, "冬", "10–12月。年末收尾、整合、总结与恢复。这是阶段节奏，不是新的生活领域。"},
 }
 
 type yearlyRow struct {
@@ -239,14 +240,8 @@ func (a *App) appYearlyGenerate(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if !row.profileAt.Valid {
-		return biz("请先填写基本信息")
-	}
-	if row.rhythmJSON == "" {
-		return biz("请先抽完十二宫牌阵")
-	}
-	if row.domainJSON == "" {
-		return biz("请先抽完四季牌阵")
+	if err := yearlyDrawReady(row); err != nil {
+		return err
 	}
 	if row.reportStatus == "ready" && strings.TrimSpace(row.report) != "" {
 		view, err := a.buildYearlyReport(r.Context(), uid, year, r)
@@ -290,11 +285,11 @@ func (a *App) yearlyActor(r *http.Request) (int64, int, error) {
 }
 
 func (a *App) requireYearlyUnlocked(ctx context.Context, uid int64, year int) error {
-	member, err := hasActiveMembership(ctx, a.Store, uid)
+	yearSub, err := a.hasYearSubscription(ctx, uid)
 	if err != nil {
 		return err
 	}
-	if member {
+	if yearSub {
 		return nil
 	}
 	row, err := a.loadYearlyRow(ctx, uid, year)
@@ -558,11 +553,101 @@ func parseYearlyBirthPlace(raw string) (string, error) {
 	return raw, nil
 }
 
-func buildYearlyPrompt(year int, birth, birthTime, birthPlace, gender, houseJSON, seasonJSON string) string {
+func yearlyDrawReady(row yearlyRow) error {
+	if !row.profileAt.Valid {
+		return biz("请先填写基本信息")
+	}
+	if strings.TrimSpace(row.rhythmJSON) == "" {
+		return biz("请先抽完十二宫牌阵")
+	}
+	if strings.TrimSpace(row.domainJSON) == "" {
+		return biz("请先抽完四季牌阵")
+	}
+	return validateYearlyCards(row.rhythmJSON, row.domainJSON)
+}
+
+// validateYearlyCards stops generation when the saved 12 houses and 4 seasons
+// are incomplete, mis-bound, missing orientation, duplicated, or disagree on card id and name.
+func validateYearlyCards(houseJSON, seasonJSON string) error {
+	houses, err := parseYearlyDrawn(houseJSON)
+	if err != nil {
+		return err
+	}
+	seasons, err := parseYearlyDrawn(seasonJSON)
+	if err != nil {
+		return err
+	}
+	seen := map[int]bool{}
+	if err := checkYearlySpread(houses, yearlyHousePositions, seen); err != nil {
+		return err
+	}
+	return checkYearlySpread(seasons, yearlySeasonPositions, seen)
+}
+
+func parseYearlyDrawn(raw string) ([]drawnCard, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" {
+		return nil, biz("牌面数据不完整")
+	}
+	var cards []drawnCard
+	if err := json.Unmarshal([]byte(raw), &cards); err != nil {
+		return nil, biz("牌面数据异常")
+	}
+	return cards, nil
+}
+
+func checkYearlySpread(cards []drawnCard, positions []position, seen map[int]bool) error {
+	if len(cards) != len(positions) {
+		return biz("牌面数据不完整")
+	}
+	for i, pos := range positions {
+		card := cards[i]
+		if card.Position != pos.Index || strings.TrimSpace(card.PositionName) != pos.Name {
+			return biz("牌位绑定错误")
+		}
+		if card.Orientation != "upright" && card.Orientation != "reversed" {
+			return biz("正逆位缺失")
+		}
+		def, ok := cardByID(card.CardID)
+		if !ok || def.Name != strings.TrimSpace(card.Name) {
+			return biz("牌面数据异常")
+		}
+		if seen[card.CardID] {
+			return biz("牌面数据异常")
+		}
+		seen[card.CardID] = true
+	}
+	return nil
+}
+
+func buildYearlyPrompt(year int, houseJSON, seasonJSON string) string {
 	var b strings.Builder
-	b.WriteString("你只解读，不得改牌、牌位或正逆位。\n")
-	b.WriteString("这是一份年度运势报告。先按 12 张十二宫牌解读人生领域（自我、财富、沟通、家庭、创造、日常、伴侣、深层、远行、事业、社群、潜意识），再按 4 张四季牌解读春夏秋冬的节奏变化，最后给一段总评与行动建议。\n")
-	fmt.Fprintf(&b, "年份：%d\n出生日期：%s\n出生时间：%s\n出生地点：%s\n性别：%s\n", year, birth, birthTime, birthPlace, gender)
-	fmt.Fprintf(&b, "十二宫牌面：%s\n四季牌面：%s\n", houseJSON, seasonJSON)
+	b.WriteString("只根据下列已经校验的 16 张牌生成正式年度报告。不要输出思考过程、规则说明或工作备注。\n")
+	fmt.Fprintf(&b, "年份：%d\n", year)
+	b.WriteString(formatYearlySpread("十二宫（按第一宫到第十二宫）", houseJSON, yearlyHousePositions))
+	b.WriteString(formatYearlySpread("四季（春、夏、秋、冬）", seasonJSON, yearlySeasonPositions))
+	if block := formatMajorMeaningsBlock(houseJSON); block != "" {
+		b.WriteString(block)
+	}
+	if block := formatMajorMeaningsBlock(seasonJSON); block != "" {
+		b.WriteString(block)
+	}
+	return b.String()
+}
+
+func formatYearlySpread(title, cardsJSON string, positions []position) string {
+	cards, err := parseYearlyDrawn(cardsJSON)
+	var b strings.Builder
+	b.WriteString(title)
+	b.WriteString("：\n")
+	if err != nil || len(cards) != len(positions) {
+		fmt.Fprintf(&b, "牌面：%s\n", cardsJSON)
+		return b.String()
+	}
+	for i, pos := range positions {
+		card := cards[i]
+		fmt.Fprintf(&b, "%d. %s：%s / %s %s card_id=%d\n",
+			pos.Index, pos.Name, pos.Meaning, strings.TrimSpace(card.Name), orientationLabel(card.Orientation), card.CardID)
+	}
 	return b.String()
 }

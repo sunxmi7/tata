@@ -55,6 +55,14 @@ func cardByName(name string) (cardDef, bool) {
 	return cardDef{}, false
 }
 
+func cardByID(id int) (cardDef, bool) {
+	all := deck()
+	if id < 0 || id >= len(all) || all[id].ID != id {
+		return cardDef{}, false
+	}
+	return all[id], true
+}
+
 func knownCardName(name string) bool {
 	_, ok := cardByName(name)
 	return ok

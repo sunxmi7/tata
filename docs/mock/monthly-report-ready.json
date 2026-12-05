@@ -7,12 +7,15 @@
     "empty_title": "",
     "exploration_count": 18,
     "companion_days": 12,
-    "focus_topics": [
-      { "title": "感情与关系", "count": 7, "ratio": 0.39 },
-      { "title": "工作与学业", "count": 5, "ratio": 0.28 },
-      { "title": "自我成长", "count": 4, "ratio": 0.22 },
-      { "title": "情绪与疗愈", "count": 2, "ratio": 0.11 }
-    ],
+    "theme_count": 4,
+    "focus": {
+      "state": "focused",
+      "text": "关系中的沟通",
+      "detail": "本月你多次围绕关系中的沟通进行探索。",
+      "count": 7,
+      "count_text": "本月共7次相关探索"
+    },
+    "focus_topics": [],
     "quote": "有连接，但现实推进不足——把期待说清楚，比反复猜测更有用。",
     "quote_status": "ready",
     "saved": true,

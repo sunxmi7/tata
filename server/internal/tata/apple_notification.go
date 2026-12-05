@@ -96,7 +96,7 @@ func (a *App) handleAppleNotification(ctx context.Context, nType, subtype string
 			out["action"] = "auto_renew_updated"
 			return out, nil
 		}
-		uid, err := a.findUserByOriginalTxn(ctx, iapPlatformAppStore, txn.OriginalTransactionID)
+		uid, err := a.findUserForAppleTxn(ctx, txn)
 		if err != nil {
 			return nil, err
 		}
@@ -118,6 +118,7 @@ func (a *App) handleAppleNotification(ctx context.Context, nType, subtype string
 			Channel:               iapChannelApple,
 			Authority:             iapAuthorityAPI,
 			FromNotification:      true,
+			OrderUUID:             strings.TrimSpace(txn.AppAccountToken),
 		}
 		if txn.PurchaseDate.IsZero() {
 			now := time.Now().UTC()
@@ -148,6 +149,20 @@ func (a *App) handleAppleNotification(ctx context.Context, nType, subtype string
 	}
 }
 
+func (a *App) findUserForAppleTxn(ctx context.Context, txn *appleStoreTxn) (int64, error) {
+	if token := strings.TrimSpace(txn.AppAccountToken); token != "" {
+		var uid int64
+		err := a.Store.QueryRow(ctx, `SELECT user_id FROM iap_orders WHERE uuid=$1`, token).Scan(&uid)
+		if err == nil {
+			return uid, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+	}
+	return a.findUserByOriginalTxn(ctx, iapPlatformAppStore, txn.OriginalTransactionID)
+}
+
 func (a *App) findUserByOriginalTxn(ctx context.Context, platform, original string) (int64, error) {
 	var uid int64
 	err := a.Store.QueryRow(ctx, `SELECT user_id FROM subscriptions
@@ -169,9 +184,11 @@ func (a *App) markSubscriptionExpired(ctx context.Context, txn *appleStoreTxn) e
 	if txn.ExpiresDate != nil {
 		end = txn.ExpiresDate.UTC()
 	}
-	_, err := a.Store.Exec(ctx, `UPDATE subscriptions SET status='expired', expires_at=$1
-		WHERE platform=$2 AND store_original_transaction_id=$3`, end, iapPlatformAppStore, txn.OriginalTransactionID)
-	return err
+	if _, err := a.Store.Exec(ctx, `UPDATE subscriptions SET status='expired', expires_at=$1
+		WHERE platform=$2 AND store_original_transaction_id=$3`, end, iapPlatformAppStore, txn.OriginalTransactionID); err != nil {
+		return err
+	}
+	return clampYearDeckPassByOriginal(ctx, a.Store, txn.OriginalTransactionID, end)
 }
 
 func (a *App) touchSubscriptionAutoRenew(ctx context.Context, txn *appleStoreTxn) error {
@@ -187,12 +204,44 @@ func (a *App) markAppleRefund(ctx context.Context, txn *appleStoreTxn) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `UPDATE iap_orders SET status=$1, verify_message='apple_refund', updated_at=now()
-		WHERE platform=$2 AND store_transaction_id=$3`, iapStatusRefunded, iapPlatformAppStore, txn.TransactionID); err != nil {
+	var orderID int64
+	err = tx.QueryRow(ctx, `SELECT id FROM iap_orders
+		WHERE platform=$1 AND store_transaction_id=$2`, iapPlatformAppStore, txn.TransactionID).Scan(&orderID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE subscriptions SET status='revoked'
+	orderFound := err == nil
+	if orderFound {
+		if _, err = tx.Exec(ctx, `UPDATE iap_orders SET status=$1, verify_message='apple_refund', updated_at=now()
+			WHERE id=$2`, iapStatusRefunded, orderID); err != nil {
+			return err
+		}
+	}
+	now := time.Now().UTC()
+	if orderFound {
+		// Only the order that currently grants membership revokes it.
+		// Apple's prorated refund of the old month must leave the upgraded year in place.
+		var uid int64
+		err = tx.QueryRow(ctx, `SELECT user_id FROM subscriptions WHERE last_order_id=$1`, orderID).Scan(&uid)
+		if errors.Is(err, sql.ErrNoRows) {
+			return tx.Commit(ctx)
+		}
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE subscriptions SET status='revoked' WHERE last_order_id=$1`, orderID); err != nil {
+			return err
+		}
+		if err = clampYearDeckPass(ctx, tx, uid, now); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
+	if _, err = tx.Exec(ctx, `UPDATE subscriptions SET status='revoked'
 		WHERE platform=$1 AND store_original_transaction_id=$2`, iapPlatformAppStore, txn.OriginalTransactionID); err != nil {
+		return err
+	}
+	if err = clampYearDeckPassByOriginal(ctx, tx, txn.OriginalTransactionID, now); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

@@ -526,7 +526,7 @@ func (a *App) appListCards(w http.ResponseWriter, r *http.Request) error {
 		}
 		items = append(items, item)
 	}
-	pub := d.public(r)
+	pub := d.public(r, a.riderWaiteBack(r.Context()))
 	meta := map[string]any{
 		"code": deckCode, "name": pub["name"], "status": "saved", "in_use": false,
 		"face_source": deckCode, "uploaded_count": uploaded, "card_count": 78,

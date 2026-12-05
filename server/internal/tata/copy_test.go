@@ -241,7 +241,7 @@ func TestDeckCatalogConfigurable(t *testing.T) {
 		t.Fatalf("seed deck: %#v", pref)
 	}
 	item := avail[0].(map[string]any)
-	if item["name"] != "莱德韦特" || item["thumbnail"] != absAsset(ts, defaultCardThumbnailPath) || item["available"] != true {
+	if item["name"] != "莱德韦特" || item["thumbnail"] != absAsset(ts, defaultCardThumbnailPath) || item["back_url"] != absAsset(ts, defaultCardThumbnailPath) || item["available"] != true {
 		t.Fatalf("seed preview: %#v", item)
 	}
 	if item["description"] != "" {
@@ -259,12 +259,37 @@ func TestDeckCatalogConfigurable(t *testing.T) {
 	if items, _ := catalog["items"].([]any); len(items) != 1 {
 		t.Fatalf("admin decks: %#v", catalog)
 	}
+	if _, err := store.Exec(t.Context(), `UPDATE decks SET back_url='https://cdn.example.test/rw-back.png' WHERE code='rider-waite'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Exec(t.Context(), `INSERT INTO deck_faces(deck_code, card_id, image_url) VALUES ('rider-waite', 0, 'https://cdn.example.test/rw-fool.png')
+		ON CONFLICT (deck_code, card_id) DO UPDATE SET image_url=EXCLUDED.image_url`); err != nil {
+		t.Fatal(err)
+	}
+	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/decks", map[string]any{
+		"code": "plain-deck", "name": "未配牌面", "enabled": true,
+	})
+	pref = listOne(t, ts, token, "/api/app/v1/deck-preference")
+	plain := copyDeckByCode(pref["available"], "plain-deck")
+	if plain["back_url"] != "https://cdn.example.test/rw-back.png" || plain["thumbnail"] != "https://cdn.example.test/rw-back.png" {
+		t.Fatalf("empty deck uses rider-waite back: %#v", plain)
+	}
+	cardsView := listOne(t, ts, token, "/api/app/v1/cards?deck=plain-deck")
+	for _, raw := range cardsView["items"].([]any) {
+		row := raw.(map[string]any)
+		if row["card_name"] == "愚者" {
+			if row["card_thumbnail"] != "https://cdn.example.test/rw-fool.png" {
+				t.Fatalf("empty deck face should follow rider-waite: %#v", row["card_thumbnail"])
+			}
+		}
+	}
+
 	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/decks", map[string]any{
 		"code": "test-deck", "name": "测试牌面", "enabled": true,
 	})
 	must(t, ts, token, http.MethodPut, "/api/app/v1/deck-preference", map[string]any{"code": "test-deck"})
 	pref = listOne(t, ts, token, "/api/app/v1/deck-preference")
-	if pref["code"] != "test-deck" || len(pref["available"].([]any)) != 2 {
+	if pref["code"] != "test-deck" || len(pref["available"].([]any)) != 3 {
 		t.Fatalf("switched: %#v", pref)
 	}
 
@@ -284,8 +309,8 @@ func TestDeckCatalogConfigurable(t *testing.T) {
 		row := raw.(map[string]any)
 		if row["code"] == "test-deck" {
 			found = true
-			if row["thumbnail"] != "https://cdn.example.test/deck-cover.png" || row["cover_url"] != "https://cdn.example.test/deck-cover.png" {
-				t.Fatalf("deck cover: %#v", row)
+			if row["thumbnail"] != "https://cdn.example.test/deck-back.png" || row["cover_url"] != "https://cdn.example.test/deck-back.png" {
+				t.Fatalf("deck layout uses back: %#v", row)
 			}
 			if row["back_url"] != "https://cdn.example.test/deck-back.png" {
 				t.Fatalf("deck back: %#v", row)
@@ -312,7 +337,7 @@ func TestDeckCatalogConfigurable(t *testing.T) {
 	if adminRow["face_count"].(float64) != 2 {
 		t.Fatalf("admin face_count: %#v", adminRow)
 	}
-	cardsView := listOne(t, ts, token, "/api/app/v1/cards?deck=test-deck")
+	cardsView = listOne(t, ts, token, "/api/app/v1/cards?deck=test-deck")
 	deckMeta, _ := cardsView["deck"].(map[string]any)
 	if deckMeta["back_url"] != "https://cdn.example.test/deck-back.png" || deckMeta["uploaded_count"].(float64) != 2 {
 		t.Fatalf("app cards deck meta: %#v", deckMeta)
@@ -335,6 +360,9 @@ func TestDeckCatalogConfigurable(t *testing.T) {
 		t.Fatalf("too many tags: %s", msg)
 	}
 
+	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/decks", map[string]any{
+		"code": "plain-deck", "enabled": false,
+	})
 	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/decks", map[string]any{
 		"code": "rider-waite", "enabled": false,
 	})

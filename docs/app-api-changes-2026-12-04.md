@@ -1,0 +1,105 @@
+# App 接口配合说明（2026-12-04）
+
+今天服务端改了月报和追问补抽。年度运势的接口字段没有变。完整定义以 `docs/openapi-app.yaml` 为准。
+
+## 1. 月报
+
+接口：`GET /api/app/v1/monthly-reports`
+
+### 三张统计卡
+
+| 卡片 | 字段 | 展示 |
+|---|---|---|
+| 本月探索 | `exploration_count` | 「N次」 |
+| 陪伴天数 | `companion_days` | 「N天」 |
+| 主题 | `theme_count` | 「N个」 |
+
+第三张卡是主题个数，不是某一个主题的名字。
+
+计数规则：
+
+- 只算已完成的普通占卜、探索、今日、明日。
+- 未完成记录和塔罗师不计入。
+- 日期先用运势日 `target_date`，没有再用业务日 `business_date`，最后才用创建时间。
+- 今日一牌、明日运势计入次数和天数，但不计入 `theme_count`。
+- `months` 里每个月的 `exploration_count` 用同一套规则。
+
+### 这个月的关注
+
+只读 `focus`，只展示一个方向。`focus_topics` 固定是空数组，不要再画主题占比或进度条。
+
+| `focus.state` | 页面 |
+|---|---|
+| `empty` | 这个月没有记录。标题用 `empty_title`：「这个月还没有抽过牌」 |
+| `none` | 「暂时还没有形成明显的关注问题。」 |
+| `scattered` | 标题「探索涉及多个方面」。说明用 `focus.detail` |
+| `focused` | 标题用 `focus.text`。说明用 `focus.detail`。次数用 `focus.count_text`，例如「本月共4次相关探索」 |
+
+`focus.count_text` 只在 `focused` 时出现。
+
+### 留给这个月的一句话
+
+只展示 `quote`。
+
+| `quote_status` | 处理 |
+|---|---|
+| `ready` | 展示 `quote` |
+| `pending` | 寄语还没生成。留空，不要截取某次解读原文 |
+| `insufficient` | 这个月没有可用的解读正文。留空 |
+
+空月份 `status=empty`，三项统计都是 0。
+
+样例：`docs/mock/monthly-report-ready.json`、`docs/mock/monthly-report-empty.json`。
+
+## 2. 追问补抽
+
+接口：
+
+- `POST /api/app/v1/readings/{id}/followups`
+- `POST /api/app/v1/readings/{id}/followups/redraw`
+
+适用范围：普通占卜、今日、明日、探索。塔罗师追问保持原样。年度运势没有追问补抽。
+
+### 回答
+
+按 `messages` 全部渲染。这四类追问最多 8 段，不要再截成 4 段。塔罗师仍最多 4 段。
+
+### 补抽卡
+
+不是每次追问都有补抽。只有 `messages` 里出现 `style=redraw` 且 `pending=true`，或者记录上 `redraw_pending=true`，才展示补抽卡。
+
+补抽卡新增 `purpose`，说明这张牌用来补充什么。有就展示，没有就不占位。
+
+按钮仍是 `actions`：`draw` 去抽牌，`skip` 跳过。
+
+### 点选
+
+请求体：
+
+```json
+{ "action": "draw" }
+```
+
+原来是灵数抽牌时，去抽牌必须带数字：
+
+```json
+{ "action": "draw", "number": 7 }
+```
+
+`number` 范围 1–78。普通抽牌不要传 `number`。
+
+同一问题最多接受 3 次「去抽牌」。之后仍可追问，但不会再给补抽卡。
+
+失败文案直接展示：
+
+- `当前状态不能补抽`
+- `请输入要补抽的灵数`
+- `补抽次数已用完`
+
+## 3. 年度运势
+
+`/api/app/v1/yearly-reports/{id}` 这组接口的字段不用改。
+
+生成前如果 16 张牌不完整，接口会失败。把返回的 `message` 直接展示，例如「牌面数据不完整」「牌面数据异常」「正逆位缺失」「牌位绑定错误」。
+
+报告正文仍是 `report` 一整段，内容会更长。年度运势不能补抽。

@@ -16,3 +16,12 @@ var promptDailyTomorrow string
 
 //go:embed prompts/explore.md
 var promptExplore string
+
+//go:embed prompts/yearly.md
+var promptYearly string
+
+//go:embed prompts/followup.md
+var promptFollowup string
+
+//go:embed prompts/monthly_quote.md
+var promptMonthlyQuote string

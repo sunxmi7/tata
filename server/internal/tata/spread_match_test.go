@@ -78,6 +78,36 @@ func TestSpreadMatchPicksByIntent(t *testing.T) {
 	}
 }
 
+func TestMatchBothZonesRequiresBasicAndMulti(t *testing.T) {
+	cfg := embeddedSpreadMatchConfig
+	rows := []dbSpreadRow{
+		{ID: 1, Name: "单张牌占卜", Count: 1},
+		{ID: 8, Name: "简单十字牌阵", Count: 4},
+		{ID: 13, Name: "六张关系牌阵", Count: 6},
+	}
+	basic, multi, status := cfg.matchBothZones(questionMatchSnapshot{
+		FormalQuestion:  "我应该接受这份工作吗？",
+		DetectionStatus: detectionStatusSpecific,
+		MainIntent:      "I01",
+		MainStructure:   "S01",
+		IntentRelation:  "single",
+	}, rows)
+	if status != matchStatusMatched || basic.row.Name != "单张牌占卜" || multi.row.Name != "简单十字牌阵" {
+		t.Fatalf("I01 both zones: status=%s basic=%s multi=%s", status, basic.row.Name, multi.row.Name)
+	}
+
+	_, _, incomplete := cfg.matchBothZones(questionMatchSnapshot{
+		FormalQuestion:  "他对我是什么感觉",
+		DetectionStatus: detectionStatusSpecific,
+		MainIntent:      "I12B",
+		MainStructure:   "S06",
+		IntentRelation:  "single",
+	}, rows)
+	if incomplete != matchStatusConfigIncomplete {
+		t.Fatalf("I12B only maps to multi: status=%s", incomplete)
+	}
+}
+
 func TestSpreadMatchRejectsPendingRuntimeI11(t *testing.T) {
 	cfg := embeddedSpreadMatchConfig
 	rows := []dbSpreadRow{
@@ -105,53 +135,57 @@ func TestRecommendLocalMatchAPI(t *testing.T) {
 	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "我应该接受这份工作吗？", "type": "normal"})
 	payload := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/recommend", asID(reading["id"])), map[string]any{})
 	items, _ := payload["recommended_spreads"].([]any)
-	if payload["match_status"] != matchStatusMatched || len(items) != 1 {
+	if payload["match_status"] != matchStatusMatched || len(items) != 2 {
 		t.Fatalf("specific recommend: %#v", payload)
 	}
-	item := items[0].(map[string]any)
-	if item["name"] != "单张牌占卜" || item["recommended"] != true || item["card_count"] == nil {
-		t.Fatalf("matched item: %#v", item)
+	badge, other := items[0].(map[string]any), items[1].(map[string]any)
+	if badge["recommended"] != true || other["recommended"] != false {
+		t.Fatalf("only one badge allowed: %#v %#v", badge, other)
+	}
+	if badge["name"] != "单张牌占卜" {
+		t.Fatalf("I01 basic should win badge: %#v", badge)
+	}
+	if badge["category"] != zoneBasic || other["category"] != zoneMulti {
+		t.Fatalf("zones: %#v %#v", badge, other)
 	}
 	if payload["mapping_status"] != "draft_v1" || payload["main_intent"] != "I01" || payload["main_structure"] != "S01" {
 		t.Fatalf("snapshot fields: %#v", payload)
 	}
 	if payload["reason"] != "local_match" && payload["reason"] != "no_entitlement" {
-		// member may be false for fresh user; matched still returns local_match
 		t.Fatalf("reason: %#v", payload["reason"])
 	}
 
 	broad := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "最近运势如何", "type": "normal"})
 	broadRec := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/recommend", asID(broad["id"])), map[string]any{})
-	if broadRec["match_status"] != matchStatusFallback || len(broadRec["recommended_spreads"].([]any)) != 1 {
-		t.Fatalf("broad should fallback to 1 spread: %#v", broadRec)
+	if broadRec["match_status"] != matchStatusInputNotMatchable {
+		t.Fatalf("broad should be INPUT_NOT_MATCHABLE: %#v", broadRec)
 	}
-	if broadRec["fallback_reason"] != matchStatusInputNotMatchable {
-		t.Fatalf("broad fallback_reason: %#v", broadRec["fallback_reason"])
+	if items, _ := broadRec["recommended_spreads"].([]any); len(items) != 0 {
+		t.Fatalf("broad must not fabricate recommend: %#v", broadRec)
 	}
 
 	invalid := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "????", "type": "normal"})
 	invalidRec := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/recommend", asID(invalid["id"])), map[string]any{})
-	if invalidRec["match_status"] != matchStatusFallback || len(invalidRec["recommended_spreads"].([]any)) != 1 {
-		t.Fatalf("invalid should fallback: %#v", invalidRec)
+	if invalidRec["match_status"] != matchStatusInputNotMatchable {
+		t.Fatalf("invalid should be INPUT_NOT_MATCHABLE: %#v", invalidRec)
 	}
 	_ = http.StatusOK
 }
 
-func TestSpreadChoicesFallbackKeepsRecommended(t *testing.T) {
+func TestSpreadChoicesBroadClearsRecommended(t *testing.T) {
 	store, ts := newMergeServer(t)
 	token, _ := registerUser(t, ts, store, "choicesfallback")
 	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "最近运势如何", "type": "normal"})
 	choices := listOne(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/spread-choices", asID(reading["id"])))
 	msgs, _ := choices["messages"].([]any)
 	spreads, _ := msgs[0].(map[string]any)["spreads"].([]any)
-	recCount := 0
+	if len(spreads) < 2 {
+		t.Fatalf("broad should keep full catalog for manual pick: %#v", spreads)
+	}
 	for _, raw := range spreads {
 		if raw.(map[string]any)["recommended"] == true {
-			recCount++
+			t.Fatalf("broad must not show 推荐牌阵 badge: %#v", spreads)
 		}
-	}
-	if recCount != 1 {
-		t.Fatalf("broad spread-choices should still mark 1 recommended: count=%d %#v", recCount, spreads)
 	}
 }
 
@@ -270,18 +304,22 @@ func TestSpreadChoicesOverlaysLocalRecommend(t *testing.T) {
 	}
 	choose := msgs[0].(map[string]any)
 	spreads, _ := choose["spreads"].([]any)
-	if len(spreads) == 0 {
-		t.Fatalf("empty spreads: %#v", choose)
+	if len(spreads) != 2 {
+		t.Fatalf("MATCHED should return exactly two zone picks: %#v", choose)
 	}
 	first := spreads[0].(map[string]any)
+	second := spreads[1].(map[string]any)
 	if first["name"] != "单张牌占卜" || first["recommended"] != true {
 		t.Fatalf("matched first: %#v", first)
+	}
+	if second["recommended"] != false {
+		t.Fatalf("second must not carry badge: %#v", second)
 	}
 	if first["positions"] == nil {
 		t.Fatalf("positions missing: %#v", first)
 	}
 	if choose["more_spreads"] != nil {
-		t.Fatalf("more_spreads should be omitted when full list returned: %#v", choose["more_spreads"])
+		t.Fatalf("more_spreads should be omitted; full catalog is GET /spreads: %#v", choose["more_spreads"])
 	}
 	if choices["deck"] == nil && choices["deck_back_url"] == nil {
 		t.Fatalf("deck back missing: %#v", choices)

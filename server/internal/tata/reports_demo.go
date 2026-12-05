@@ -59,20 +59,22 @@ func demoMonthlyReport(month, mode string, now time.Time) map[string]any {
 	if mode == "empty" {
 		return map[string]any{
 			"month": month, "status": "empty", "empty_title": "这个月还没有抽过牌",
-			"exploration_count": 0, "companion_days": 0, "focus_topics": []any{},
-			"quote": "", "quote_status": "pending", "saved": false, "saved_at": nil,
+			"exploration_count": 0, "companion_days": 0, "theme_count": 0,
+			"focus":        map[string]any{"state": "empty", "text": "", "detail": "", "count": 0},
+			"focus_topics": []any{},
+			"quote":        "", "quote_status": "pending", "saved": false, "saved_at": nil,
 			"months": months, "fields_confirmed": true, "content_invented": false,
 		}
 	}
 	return map[string]any{
 		"month": month, "status": "ready", "empty_title": "",
-		"exploration_count": 18, "companion_days": 12,
-		"focus_topics": []map[string]any{
-			{"title": "感情与关系", "count": 7, "ratio": 0.39},
-			{"title": "工作与学业", "count": 5, "ratio": 0.28},
-			{"title": "自我成长", "count": 4, "ratio": 0.22},
-			{"title": "情绪与疗愈", "count": 2, "ratio": 0.11},
+		"exploration_count": 18, "companion_days": 12, "theme_count": 4,
+		"focus": map[string]any{
+			"state": "focused", "text": "关系中的沟通",
+			"detail": "本月你多次围绕关系中的沟通进行探索。",
+			"count":  7, "count_text": "本月共7次相关探索",
 		},
+		"focus_topics":     []any{},
 		"quote":            "有连接，但现实推进不足——把期待说清楚，比反复猜测更有用。",
 		"quote_status":     "ready",
 		"saved":            true,
@@ -124,7 +126,7 @@ func demoYearlyReport(r *http.Request, year int, mode string) map[string]any {
 	}
 	base := map[string]any{
 		"year": year, "year_member_unlocks": true,
-		"unlock_price_minor": 2880, "unlock_price_currency": "CNY",
+		"unlock_price_minor": 1990, "unlock_price_currency": "CNY",
 		"content_status": "ready",
 		"theme":          bodies["theme"], "domain": bodies["domain"],
 		"rhythm": bodies["rhythm"], "action": bodies["action"],
