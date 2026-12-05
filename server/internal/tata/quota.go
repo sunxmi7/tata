@@ -976,6 +976,23 @@ func loadQuotaProgress(ctx context.Context, q rowQuery, uid int64) (remaining in
 	return remaining, sumTotal, nil
 }
 
+// quotaPercent is the progress bar as an integer 0–100.
+// 100/150 rounds to 67, matching the App display. A missing or zero total
+// returns nil so the client shows the balance without a bar.
+func quotaPercent(remaining int, total any) any {
+	n, ok := total.(int)
+	if !ok || n <= 0 {
+		return nil
+	}
+	if remaining < 0 {
+		remaining = 0
+	}
+	if remaining > n {
+		remaining = n
+	}
+	return (remaining*100 + n/2) / n
+}
+
 func loadPlayCost(ctx context.Context, ex execer, readingID int64) (int, bool, error) {
 	if readingID > 0 {
 		var cost sql.NullInt64

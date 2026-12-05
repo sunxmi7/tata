@@ -742,7 +742,7 @@ App 分区请用组级 `category` / `title`（固定两组）。**不要**再依
 
 ### 非会员（`is_member=false`）
 
-- **不返回** `quota_remaining` / `quota_total` / `balance`。
+- **不返回** `quota_remaining` / `quota_total` / `quota_percent` / `balance`。
 - **必返** `daily_free_remaining`：非负整数；按业务日 `cycle` 与扣减记录计算。用完为 `0`，字段不能省略。
 - 邀请奖励、管理员赠送仍用 `invite_remaining`、`admin_grant_free_remaining`（另有 `invite_count` / `max_invites`），不要并进每日免费。
 
@@ -751,10 +751,11 @@ App 分区请用组级 `category` / `title`（固定两组）。**不要**再依
 - 同一快照返回：
   - `quota_remaining`：可用统一额度；用完为 `0`（不省略）。
   - `quota_total`：当前生效会员周期的进度总量；非负整数或 `null`。
+  - `quota_percent`：`quota_remaining / quota_total` 四舍五入后的整数，0–100。`100/150` 为 `67`。
   - `balance`：与 `quota_remaining` 同值。
 - 不返回 `daily_free_remaining`。
 - 当 `quota_total > 0` 时：`0 ≤ quota_remaining ≤ quota_total`。
-- `quota_total` 为 `null` 或 `0`：只显示余额，不画进度分母。
+- `quota_total` 为 `null` 或 `0`：`quota_percent` 为 `null`，只显示余额，不画进度分母。
 
 ### 总量与结转（与现网账本一致）
 
@@ -771,31 +772,31 @@ App 分区请用组级 `category` / `title`（固定两组）。**不要**再依
 补充包到账前 `100/150`：
 
 ```json
-{"code":0,"data":{"is_member":true,"quota_remaining":100,"quota_total":150,"balance":100,"can_buy_pack":true},"message":""}
+{"code":0,"data":{"is_member":true,"quota_remaining":100,"quota_total":150,"quota_percent":67,"balance":100,"can_buy_pack":true},"message":""}
 ```
 
 补充包到账后 `150/200`：
 
 ```json
-{"code":0,"data":{"is_member":true,"quota_remaining":150,"quota_total":200,"balance":150,"can_buy_pack":true},"message":""}
+{"code":0,"data":{"is_member":true,"quota_remaining":150,"quota_total":200,"quota_percent":75,"balance":150,"can_buy_pack":true},"message":""}
 ```
 
 用完为 0（字段保留）`0/150`：
 
 ```json
-{"code":0,"data":{"is_member":true,"quota_remaining":0,"quota_total":150,"balance":0,"can_buy_pack":true},"message":""}
+{"code":0,"data":{"is_member":true,"quota_remaining":0,"quota_total":150,"quota_percent":0,"balance":0,"can_buy_pack":true},"message":""}
 ```
 
 提前续费未生效（仍当前周期，例含补充包）`150/200`：
 
 ```json
-{"code":0,"data":{"is_member":true,"quota_remaining":150,"quota_total":200,"balance":150,"can_buy_pack":true},"message":""}
+{"code":0,"data":{"is_member":true,"quota_remaining":150,"quota_total":200,"quota_percent":75,"balance":150,"can_buy_pack":true},"message":""}
 ```
 
 新周期生效不结转 `150/150`：
 
 ```json
-{"code":0,"data":{"is_member":true,"quota_remaining":150,"quota_total":150,"balance":150,"can_buy_pack":true},"message":""}
+{"code":0,"data":{"is_member":true,"quota_remaining":150,"quota_total":150,"quota_percent":100,"balance":150,"can_buy_pack":true},"message":""}
 ```
 
 到期后非会员：

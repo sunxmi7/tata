@@ -152,6 +152,9 @@ func TestAppQuotaTotalExpiredBecomesNonMember(t *testing.T) {
 	if _, ok := data["quota_total"]; ok {
 		t.Fatalf("non-member should hide quota_total: %#v", data)
 	}
+	if _, ok := data["quota_percent"]; ok {
+		t.Fatalf("non-member should hide quota_percent: %#v", data)
+	}
 	if _, ok := data["daily_free_remaining"]; !ok {
 		t.Fatalf("non-member missing daily_free_remaining: %#v", data)
 	}
@@ -179,6 +182,35 @@ func TestAppQuotaTotalLegacyBalanceNullTotal(t *testing.T) {
 	}
 	if data["quota_total"] != nil {
 		t.Fatalf("legacy total want null got %#v", data["quota_total"])
+	}
+	if data["quota_percent"] != nil {
+		t.Fatalf("legacy percent want null got %#v", data["quota_percent"])
+	}
+}
+
+func TestQuotaPercentRounding(t *testing.T) {
+	cases := []struct {
+		rem, total int
+		want       int
+	}{
+		{100, 150, 67},
+		{131, 150, 87},
+		{431, 450, 96},
+		{15, 20, 75},
+		{0, 150, 0},
+		{150, 150, 100},
+	}
+	for _, c := range cases {
+		got := quotaPercent(c.rem, c.total)
+		if got != c.want {
+			t.Fatalf("%d/%d = %#v want %d", c.rem, c.total, got, c.want)
+		}
+	}
+	if quotaPercent(100, nil) != nil {
+		t.Fatal("nil total should hide the percent")
+	}
+	if quotaPercent(100, 0) != nil {
+		t.Fatal("zero total should hide the percent")
 	}
 }
 
@@ -306,6 +338,14 @@ func assertQuotaProgressJSON(t *testing.T, raw []byte, wantRem, wantTotal int) {
 	}
 	if wantTotal > 0 && (wantRem < 0 || wantRem > wantTotal) {
 		t.Fatalf("invariant broken rem=%d total=%d", wantRem, wantTotal)
+	}
+	pct, ok := data["quota_percent"]
+	if !ok {
+		t.Fatalf("quota_percent omitted: %s", raw)
+	}
+	wantPct := (wantRem*100 + wantTotal/2) / wantTotal
+	if int(pct.(float64)) != wantPct {
+		t.Fatalf("quota_percent=%v want %d: %s", pct, wantPct, raw)
 	}
 }
 

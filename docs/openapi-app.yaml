@@ -1119,7 +1119,7 @@ paths:
         followup_limit 为每条解读可追问次数，种子默认 5，null 不限制。
 
         ## 非会员（is_member=false）
-        - **不返回** `quota_remaining` / `quota_total` / `balance`。
+        - **不返回** `quota_remaining` / `quota_total` / `quota_percent` / `balance`。
         - **必返** `daily_free_remaining`：非负整数；按当前业务日 `cycle` 与扣减记录计算
           （并账读 `daily_free_balance`；否则 `daily_free_count −` 本业务日 `quota_use` 条数）。
           用完为 `0`，字段不能省略。
@@ -1131,10 +1131,11 @@ paths:
         - 同一快照（先 `expireQuotaLots`，再读进度）返回：
           - `quota_remaining`：当前可用统一额度，非负整数；用完为 `0`（不省略）。
           - `quota_total`：当前生效会员周期用于进度条的额度总量；非负整数或 `null`。
+          - `quota_percent`：`quota_remaining / quota_total` 四舍五入后的整数百分比，0–100。
           - `balance`：与 `quota_remaining` 同值。
         - 不返回 `daily_free_remaining`。
         - 当 `quota_total > 0` 时保证 `0 ≤ quota_remaining ≤ quota_total`。
-        - `quota_total` 为 `null` 或 `0` 时：客户端只显示余额，不画进度分母。
+        - `quota_total` 为 `null` 或 `0` 时：`quota_percent` 为 `null`，客户端只显示余额，不画进度分母。
         - `can_buy_pack=true`；`priority` 为「会员统一额度」。
 
         ## quota_total 口径（与账本一致，只读）
@@ -1174,6 +1175,7 @@ paths:
                       can_buy_pack: true
                       quota_remaining: 100
                       quota_total: 150
+                      quota_percent: 67
                       balance: 100
                       membership:
                         sku_kind: month
@@ -1197,6 +1199,7 @@ paths:
                       can_buy_pack: true
                       quota_remaining: 150
                       quota_total: 200
+                      quota_percent: 75
                       balance: 150
                       membership:
                         sku_kind: month
@@ -1215,6 +1218,7 @@ paths:
                       can_buy_pack: true
                       quota_remaining: 0
                       quota_total: 150
+                      quota_percent: 0
                       balance: 0
                       membership:
                         sku_kind: month
@@ -1233,6 +1237,7 @@ paths:
                       can_buy_pack: true
                       quota_remaining: 150
                       quota_total: 200
+                      quota_percent: 75
                       balance: 150
                       membership:
                         sku_kind: month
@@ -1251,6 +1256,7 @@ paths:
                       can_buy_pack: true
                       quota_remaining: 150
                       quota_total: 150
+                      quota_percent: 100
                       balance: 150
                       membership:
                         sku_kind: month
@@ -1269,6 +1275,7 @@ paths:
                       can_buy_pack: true
                       quota_remaining: 100
                       quota_total: null
+                      quota_percent: null
                       balance: 100
                       membership:
                         sku_kind: month
@@ -5323,10 +5330,10 @@ components:
       description: |
         GET /api/app/v1/quota 的 data。按是否会员分流字段（详见该 path 的 description 与 examples）。
 
-        非会员：不返回 quota_remaining / quota_total / balance；必返 daily_free_remaining（用完为 0）；
+        非会员：不返回 quota_remaining / quota_total / quota_percent / balance；必返 daily_free_remaining（用完为 0）；
         邀请与管理员赠送用 invite_remaining / admin_grant_free_remaining。
-        会员：同一快照返回 quota_remaining（用完为 0）与 quota_total（int 或 null）；不返回 daily_free_remaining。
-        当 quota_total > 0 时 0 ≤ quota_remaining ≤ quota_total；total 为 null/0 时客户端只显示余额。
+        会员：同一快照返回 quota_remaining（用完为 0）、quota_total（int 或 null）与 quota_percent（0–100 或 null）；不返回 daily_free_remaining。
+        当 quota_total > 0 时 0 ≤ quota_remaining ≤ quota_total；total 为 null/0 时 quota_percent 为 null，客户端只显示余额。
 
         扣费顺序（非会员）：注册赠送 → 邀请奖励 → 兑换免费次数 → 开通会员。
         会员每次扣 quota_settings.quota_cost；未配置为 null。池子大于 0 但不够时只提示额度不足。
@@ -5402,6 +5409,15 @@ components:
             提前续费未生效仍返回当前周期总量。历史账本无法从 lots 重建时为 null。
             免费用户不返回。总量为 0 或 null 时客户端只显示余额（不画分母）。
             当本字段 > 0 时保证 0 ≤ quota_remaining ≤ quota_total。
+        quota_percent:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 100
+          description: |
+            会员进度百分比，整数。quota_total > 0 时为 quota_remaining / quota_total 四舍五入，
+            例如 100/150 为 67。quota_total 为 null 或 0 时为 null，客户端只显示余额。
+            与 quota_remaining、quota_total 同源快照。免费用户 / 非会员不返回。
         membership:
           allOf:
             - $ref: '#/components/schemas/MembershipSummary'

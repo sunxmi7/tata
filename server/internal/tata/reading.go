@@ -647,6 +647,7 @@ func (a *App) appQuota(w http.ResponseWriter, r *http.Request) error {
 		out["quota_remaining"] = quota
 		out["balance"] = quota
 		out["quota_total"] = total
+		out["quota_percent"] = quotaPercent(quota, total)
 		out["priority"] = T(r.Context(), "会员统一额度")
 	} else {
 		var invited int
