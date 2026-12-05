@@ -114,7 +114,7 @@ func TestQuestionSuggestionsVaryByInput(t *testing.T) {
 
 	specific := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{"question": "我应该接受这份工作吗？"})
 	specificMsgs := messageList(t, specific)
-	if len(specificMsgs) != 1 || specificMsgs[0]["style"] != "detect" {
+	if len(specificMsgs) == 0 || specificMsgs[0]["style"] != "detect" {
 		t.Fatalf("specific messages: %#v", specificMsgs)
 	}
 	if text, _ := specificMsgs[0]["text"].(string); text != "你的问题已经足够具体，可以直接进入选阵占卜。" {
@@ -142,12 +142,18 @@ func TestQuestionSuggestionsVaryByInput(t *testing.T) {
 			t.Fatalf("love recommendations crossed into career: %v", loveRec)
 		}
 	}
-	// Yes/no career asks stay specific (no recommend chips); theme still resolves to career.
+	// Yes/no career asks stay specific, and still return career-only recommendations.
 	if careerYesNoKind := detectQuestion("最近的事业会顺利吗"); careerYesNoKind.Kind != questionSpecific || len(careerYesNoKind.Scenes) == 0 || careerYesNoKind.Scenes[0] != "career" {
 		t.Fatalf("career yes/no detect: %+v", careerYesNoKind)
 	}
-	if len(recommendTexts(t, careerYesNo)) != 0 {
-		t.Fatalf("specific career yes/no should not recommend: %#v", careerYesNo)
+	yesNoRec := recommendTexts(t, careerYesNo)
+	if len(yesNoRec) == 0 {
+		t.Fatalf("specific career yes/no should still recommend: %#v", careerYesNo)
+	}
+	for _, text := range yesNoRec {
+		if strings.Contains(text, "感情") || strings.Contains(text, "关系") || strings.Contains(text, "TA") {
+			t.Fatalf("specific career recommendations crossed into relationship: %v", yesNoRec)
+		}
 	}
 
 	// Explore theme_key locks recommendations to that scene even if wording looks like love.

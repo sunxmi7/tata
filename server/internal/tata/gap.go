@@ -872,7 +872,9 @@ func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) err
 		}
 		return out
 	}
-	if det.Kind != questionBroad {
+	// Invalid input has nothing to recommend. Specific questions still get the
+	// same scene-locked preset fallback, so a clear ask is not an empty list.
+	if det.Kind == questionInvalid || (det.Kind == questionSpecific && len(det.Scenes) == 0) {
 		writeOK(w, wrap(nil))
 		return nil
 	}
