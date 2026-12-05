@@ -106,10 +106,7 @@ func questionList(raw string) string {
 }
 
 func (s *Store) seedExploreSpreads(ctx context.Context) error {
-	wanted := map[string]bool{}
 	for _, item := range prdExploreSpreads() {
-		key := item.Key + "\x00" + item.Name
-		wanted[key] = true
 		positions := namedPositions(item.Positions)
 		questions := questionList(item.Questions)
 		var n int
@@ -124,36 +121,16 @@ func (s *Store) seedExploreSpreads(ctx context.Context) error {
 			}
 			continue
 		}
-		// 快捷问题交给后台管理：仅在库里仍为空时用 PRD 默认值补齐，不覆盖运营已改内容。
-		if _, err := s.Exec(ctx, `UPDATE spreads SET description=$1, card_count=$2, positions=$3,
-			quick_questions = CASE WHEN COALESCE(NULLIF(BTRIM(quick_questions), ''), '[]') = '[]' THEN $4 ELSE quick_questions END,
-			theme_title=$5, theme_subtitle=$6, short_sentence=$7, sort_order=$8, enabled=true
-			WHERE theme_key=$9 AND name=$10`,
-			item.Desc, item.Cards, positions, questions, item.Title, item.Subtitle, item.Short, item.Sort, item.Key, item.Name); err != nil {
-			return err
-		}
-	}
-	rows, err := s.Query(ctx, `SELECT theme_key, name FROM spreads WHERE theme_key<>''`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	type pair struct{ key, name string }
-	var stale []pair
-	for rows.Next() {
-		var key, name string
-		if err := rows.Scan(&key, &name); err != nil {
-			return err
-		}
-		if !wanted[key+"\x00"+name] {
-			stale = append(stale, pair{key, name})
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, item := range stale {
-		if _, err := s.Exec(ctx, `UPDATE spreads SET enabled=false WHERE theme_key=$1 AND name=$2`, item.key, item.name); err != nil {
+		// 已有牌阵只补空白字段。说明、牌位、标题、排序和启用状态以库里的为准。
+		if _, err := s.Exec(ctx, `UPDATE spreads SET
+			description = CASE WHEN btrim(description) = '' THEN $1 ELSE description END,
+			positions = CASE WHEN positions IS NULL OR btrim(positions) IN ('', '[]') THEN $2 ELSE positions END,
+			quick_questions = CASE WHEN COALESCE(NULLIF(BTRIM(quick_questions), ''), '[]') = '[]' THEN $3 ELSE quick_questions END,
+			theme_title = CASE WHEN btrim(COALESCE(theme_title, '')) = '' THEN $4 ELSE theme_title END,
+			theme_subtitle = CASE WHEN btrim(COALESCE(theme_subtitle, '')) = '' THEN $5 ELSE theme_subtitle END,
+			short_sentence = CASE WHEN btrim(COALESCE(short_sentence, '')) = '' THEN $6 ELSE short_sentence END
+			WHERE theme_key=$7 AND name=$8`,
+			item.Desc, positions, questions, item.Title, item.Subtitle, item.Short, item.Key, item.Name); err != nil {
 			return err
 		}
 	}

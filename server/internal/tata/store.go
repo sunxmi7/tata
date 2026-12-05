@@ -1678,17 +1678,15 @@ func (s *Store) seedIAP(ctx context.Context) error {
 		price_amount_minor, price_currency, quota_grant, app_store_product_id, copy, is_recommended)
 		VALUES ($1,$2,$3,$4,$5,$6,'CNY',$7,$8,$9,$10)
 		ON CONFLICT (code) DO UPDATE SET
-			kind=EXCLUDED.kind,
-			display_name=EXCLUDED.display_name,
-			period_unit=EXCLUDED.period_unit,
+			kind=CASE WHEN btrim(iap_skus.kind)='' THEN EXCLUDED.kind ELSE iap_skus.kind END,
+			display_name=CASE WHEN btrim(iap_skus.display_name)='' THEN EXCLUDED.display_name ELSE iap_skus.display_name END,
+			period_unit=CASE WHEN btrim(COALESCE(iap_skus.period_unit,''))='' THEN EXCLUDED.period_unit ELSE iap_skus.period_unit END,
 			period_count=COALESCE(iap_skus.period_count, EXCLUDED.period_count),
 			price_amount_minor=COALESCE(iap_skus.price_amount_minor, EXCLUDED.price_amount_minor),
 			price_currency=COALESCE(NULLIF(iap_skus.price_currency, ''), 'CNY'),
 			quota_grant=COALESCE(iap_skus.quota_grant, EXCLUDED.quota_grant),
 			app_store_product_id=COALESCE(NULLIF(iap_skus.app_store_product_id, ''), EXCLUDED.app_store_product_id),
-			copy=CASE WHEN iap_skus.copy='' THEN EXCLUDED.copy ELSE iap_skus.copy END,
-			is_recommended=EXCLUDED.is_recommended,
-			updated_at=now()`
+			copy=CASE WHEN iap_skus.copy='' THEN EXCLUDED.copy ELSE iap_skus.copy END`
 	for _, slot := range slots {
 		if _, err := s.Exec(ctx, upsert, slot.code, slot.kind, slot.name, slot.period,
 			slot.periodCount, slot.price, slot.grant, slot.apple, slot.copy, slot.recommended); err != nil {
