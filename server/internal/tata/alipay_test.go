@@ -7,6 +7,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -551,6 +552,106 @@ func TestCreateThenPurchaseWithOrderUUID(t *testing.T) {
 	}
 }
 
+func TestAlipayYearDuringMonthStacksFullYear(t *testing.T) {
+	store, _ := newMergeServer(t)
+	app := testApp(store)
+	app.Alipay = &mockAlipay{
+		ready: true, appID: "app-test", seller: "seller-1", orderStr: "signed-order-str",
+	}
+	ts := httptest.NewServer(app.Handler())
+	t.Cleanup(ts.Close)
+
+	email := fmt.Sprintf("alipay-month-year-%d@tata.local", time.Now().UnixNano())
+	token := register(t, ts, email)
+	uid := userIDByEmail(t, store, email)
+	monthCode := insertPricedIAPSKU(t, store, "month_subscription", fmt.Sprintf("test.alipay.m2y.month.%d", time.Now().UnixNano()), 3900, 100)
+	yearCode := insertPricedIAPSKU(t, store, "year_subscription", fmt.Sprintf("test.alipay.m2y.year.%d", time.Now().UnixNano()), 8800, 1500)
+
+	pay := func(skuCode, amount, trade string) {
+		t.Helper()
+		prepay := create(t, ts, token, "/api/app/v1/iap/alipay/prepay", map[string]any{"sku_code": skuCode})
+		outTradeNo, _ := prepay["out_trade_no"].(string)
+		form := url.Values{}
+		form.Set("app_id", "app-test")
+		form.Set("seller_id", "seller-1")
+		form.Set("out_trade_no", outTradeNo)
+		form.Set("trade_no", trade)
+		form.Set("trade_status", "TRADE_SUCCESS")
+		form.Set("total_amount", amount)
+		form.Set("sign", "x")
+		form.Set("sign_type", "RSA2")
+		res, err := http.Post(ts.URL+"/api/app/v1/payment/alipay/notify", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 200 || string(body) != "success" {
+			t.Fatalf("notify %s status=%d body=%s", trade, res.StatusCode, body)
+		}
+	}
+	pay(monthCode, "39.00", fmt.Sprintf("trade-month-%d", time.Now().UnixNano()))
+	if quotaOf(t, store, uid) != 100 {
+		t.Fatalf("month quota %d", quotaOf(t, store, uid))
+	}
+	var monthEnd time.Time
+	if err := store.QueryRow(t.Context(), `SELECT expires_at FROM subscriptions WHERE user_id=$1`, uid).Scan(&monthEnd); err != nil {
+		t.Fatal(err)
+	}
+	pay(yearCode, "88.00", fmt.Sprintf("trade-year-%d", time.Now().UnixNano()))
+	if quotaOf(t, store, uid) != 100 {
+		t.Fatalf("quota changed before year starts: %d", quotaOf(t, store, uid))
+	}
+	var kind, pendingKind string
+	var expires, pendingExp time.Time
+	if err := store.QueryRow(t.Context(), `SELECT sku_kind, pending_sku_kind, expires_at, pending_expires_at FROM subscriptions WHERE user_id=$1`, uid).
+		Scan(&kind, &pendingKind, &expires, &pendingExp); err != nil {
+		t.Fatal(err)
+	}
+	if kind != "month" || pendingKind != "year" {
+		t.Fatalf("schedule kind=%s pending=%s", kind, pendingKind)
+	}
+	if expires.Sub(monthEnd).Abs() > time.Minute {
+		t.Fatalf("month end moved: %s", expires)
+	}
+	wantEnd := monthEnd.AddDate(1, 0, 0)
+	if pendingExp.Sub(wantEnd).Abs() > time.Minute {
+		t.Fatalf("year stacked to %s, want %s", pendingExp, wantEnd)
+	}
+	pref := listOne(t, ts, token, "/api/app/v1/deck-preference")
+	pass, _ := pref["year_pass"].(map[string]any)
+	if pass["active"] == true || pass["pending"] != true {
+		t.Fatalf("year pass before roll: %#v", pass)
+	}
+
+	if _, err := store.Exec(t.Context(), `UPDATE subscriptions SET expires_at=now() - interval '1 minute' WHERE user_id=$1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := store.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rollDueSubscription(t.Context(), tx, uid); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if quotaOf(t, store, uid) != 1500 {
+		t.Fatalf("rolled balance %d", quotaOf(t, store, uid))
+	}
+	if err := store.QueryRow(t.Context(), `SELECT sku_kind, pending_sku_kind, expires_at FROM subscriptions WHERE user_id=$1`, uid).
+		Scan(&kind, &pendingKind, &expires); err != nil {
+		t.Fatal(err)
+	}
+	if kind != "year" || pendingKind != "" {
+		t.Fatalf("after roll kind=%s pending=%s", kind, pendingKind)
+	}
+	if expires.Sub(wantEnd).Abs() > time.Minute {
+		t.Fatalf("rolled expiry %s want %s", expires, wantEnd)
+	}
+}
+
 func TestAlipayMonthDuringYearIsDeferred(t *testing.T) {
 	store, _ := newMergeServer(t)
 	app := testApp(store)
@@ -669,6 +770,295 @@ func TestAlipayMonthDuringYearIsDeferred(t *testing.T) {
 	if kind != "month" || pendingKind != "" {
 		t.Fatalf("after roll kind=%s pending=%s", kind, pendingKind)
 	}
+}
+
+func TestMembershipSixWays(t *testing.T) {
+	store, ts := newMergeServer(t)
+	monthProduct := "tarot.himoou.member.month"
+	yearProduct := "tarot.himoou.member.year"
+
+	t.Run("ios", func(t *testing.T) {
+		buy := func(token, original, product string, end time.Time) map[string]any {
+			t.Helper()
+			txn := fmt.Sprintf("%s-%d", product, time.Now().UnixNano())
+			return create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, txn, original, "r-"+txn, &end))
+		}
+		user := func(name string) (string, int64, string) {
+			t.Helper()
+			token, uid := registerUser(t, ts, store, name)
+			return token, uid, "orig-" + name + fmt.Sprint(time.Now().UnixNano())
+		}
+		close := func(got, want time.Time) {
+			t.Helper()
+			if got.Sub(want).Abs() > time.Minute {
+				t.Fatalf("got %s want %s", got, want)
+			}
+		}
+
+		t.Run("非会员买月卡", func(t *testing.T) {
+			token, uid, original := user("ios-new-month")
+			end := time.Now().Add(30 * 24 * time.Hour).UTC()
+			out := buy(token, original, monthProduct, end)
+			if out["credit_status"] != "credited" || quotaOf(t, store, uid) != 100 {
+				t.Fatalf("out=%v quota=%d", out["credit_status"], quotaOf(t, store, uid))
+			}
+			kind, pending, exp, _, ok := membershipOf(t, store, uid)
+			if kind != "month" || ok || pending != "" {
+				t.Fatalf("kind=%s pending=%s ok=%v", kind, pending, ok)
+			}
+			close(exp, end)
+		})
+		t.Run("非会员买年卡", func(t *testing.T) {
+			token, uid, original := user("ios-new-year")
+			end := time.Now().Add(370 * 24 * time.Hour).UTC()
+			out := buy(token, original, yearProduct, end)
+			if out["credit_status"] != "credited" || quotaOf(t, store, uid) != 1500 {
+				t.Fatalf("out=%v quota=%d", out["credit_status"], quotaOf(t, store, uid))
+			}
+			kind, pending, exp, _, ok := membershipOf(t, store, uid)
+			if kind != "year" || ok || pending != "" {
+				t.Fatalf("kind=%s pending=%s", kind, pending)
+			}
+			close(exp, end)
+		})
+		t.Run("月卡买月卡", func(t *testing.T) {
+			token, uid, original := user("ios-month-month")
+			first := time.Now().Add(20 * 24 * time.Hour).UTC()
+			if buy(token, original, monthProduct, first)["credit_status"] != "credited" {
+				t.Fatal("first month")
+			}
+			second := time.Now().Add(40 * 24 * time.Hour).UTC()
+			out := buy(token, original, monthProduct, second)
+			if out["credit_status"] != "deferred" || quotaOf(t, store, uid) != 100 {
+				t.Fatalf("out=%v quota=%d", out["credit_status"], quotaOf(t, store, uid))
+			}
+			kind, pending, exp, pendExp, ok := membershipOf(t, store, uid)
+			if kind != "month" || pending != "month" || !ok {
+				t.Fatalf("kind=%s pending=%s", kind, pending)
+			}
+			close(exp, first)
+			close(pendExp, second)
+		})
+		t.Run("月卡买年卡", func(t *testing.T) {
+			token, uid, original := user("ios-month-year")
+			monthEnd := time.Now().Add(20 * 24 * time.Hour).UTC()
+			buy(token, original, monthProduct, monthEnd)
+			yearEnd := time.Now().Add(400 * 24 * time.Hour).UTC()
+			out := buy(token, original, yearProduct, yearEnd)
+			if out["credit_status"] != "credited" || quotaOf(t, store, uid) != 1500 {
+				t.Fatalf("out=%v quota=%d", out["credit_status"], quotaOf(t, store, uid))
+			}
+			kind, pending, exp, _, ok := membershipOf(t, store, uid)
+			if kind != "year" || ok || pending != "" {
+				t.Fatalf("kind=%s pending=%s", kind, pending)
+			}
+			close(exp, yearEnd)
+		})
+		t.Run("年卡买月卡", func(t *testing.T) {
+			token, uid, original := user("ios-year-month")
+			yearEnd := time.Now().Add(300 * 24 * time.Hour).UTC()
+			buy(token, original, yearProduct, yearEnd)
+			monthEnd := time.Now().Add(30 * 24 * time.Hour).UTC()
+			out := buy(token, original, monthProduct, monthEnd)
+			if out["credit_status"] != "deferred" || quotaOf(t, store, uid) != 1500 {
+				t.Fatalf("out=%v quota=%d", out["credit_status"], quotaOf(t, store, uid))
+			}
+			kind, pending, exp, pendExp, ok := membershipOf(t, store, uid)
+			if kind != "year" || pending != "month" || !ok {
+				t.Fatalf("kind=%s pending=%s", kind, pending)
+			}
+			close(exp, yearEnd)
+			close(pendExp, yearEnd.AddDate(0, 1, 0))
+		})
+		t.Run("年卡买年卡", func(t *testing.T) {
+			token, uid, original := user("ios-year-year")
+			first := time.Now().Add(200 * 24 * time.Hour).UTC()
+			buy(token, original, yearProduct, first)
+			second := time.Now().Add(500 * 24 * time.Hour).UTC()
+			out := buy(token, original, yearProduct, second)
+			if out["credit_status"] != "deferred" || quotaOf(t, store, uid) != 1500 {
+				t.Fatalf("out=%v quota=%d", out["credit_status"], quotaOf(t, store, uid))
+			}
+			kind, pending, exp, pendExp, ok := membershipOf(t, store, uid)
+			if kind != "year" || pending != "year" || !ok {
+				t.Fatalf("kind=%s pending=%s", kind, pending)
+			}
+			close(exp, first)
+			close(pendExp, second)
+		})
+	})
+
+	t.Run("alipay", func(t *testing.T) {
+		app := testApp(store)
+		app.Alipay = &mockAlipay{ready: true, appID: "app-test", seller: "seller-1", orderStr: "signed-order-str"}
+		ats := httptest.NewServer(app.Handler())
+		t.Cleanup(ats.Close)
+		var tradeSeq int
+		pay := func(token, sku string, priceMinor int, amount string) {
+			t.Helper()
+			tradeSeq++
+			prepay := create(t, ats, token, "/api/app/v1/iap/alipay/prepay", map[string]any{"sku_code": sku})
+			outTradeNo, _ := prepay["out_trade_no"].(string)
+			form := url.Values{}
+			form.Set("app_id", "app-test")
+			form.Set("seller_id", "seller-1")
+			form.Set("out_trade_no", outTradeNo)
+			form.Set("trade_no", fmt.Sprintf("six-%d-%d", time.Now().UnixNano(), tradeSeq))
+			form.Set("trade_status", "TRADE_SUCCESS")
+			form.Set("total_amount", amount)
+			form.Set("sign", "x")
+			form.Set("sign_type", "RSA2")
+			res, err := http.Post(ats.URL+"/api/app/v1/payment/alipay/notify", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			if res.StatusCode != 200 || string(body) != "success" {
+				t.Fatalf("notify status=%d body=%s", res.StatusCode, body)
+			}
+			_ = priceMinor
+		}
+		user := func(name string) (string, int64, string, string) {
+			t.Helper()
+			email := fmt.Sprintf("%s-%d@tata.local", name, time.Now().UnixNano())
+			token := register(t, ats, email)
+			uid := userIDByEmail(t, store, email)
+			month := insertPricedIAPSKU(t, store, "month_subscription", "m-"+email, 3900, 100)
+			year := insertPricedIAPSKU(t, store, "year_subscription", "y-"+email, 8800, 1500)
+			return token, uid, month, year
+		}
+		credit := func(uid int64) string {
+			t.Helper()
+			var status string
+			if err := store.QueryRow(t.Context(), `SELECT credit_status FROM iap_orders WHERE user_id=$1 ORDER BY id DESC LIMIT 1`, uid).Scan(&status); err != nil {
+				t.Fatal(err)
+			}
+			return status
+		}
+
+		t.Run("非会员买月卡", func(t *testing.T) {
+			token, uid, month, _ := user("ali-new-month")
+			before := time.Now().UTC()
+			pay(token, month, 3900, "39.00")
+			if credit(uid) != "credited" || quotaOf(t, store, uid) != 100 {
+				t.Fatalf("credit=%s quota=%d", credit(uid), quotaOf(t, store, uid))
+			}
+			kind, pending, exp, _, ok := membershipOf(t, store, uid)
+			if kind != "month" || ok || pending != "" {
+				t.Fatalf("kind=%s pending=%s", kind, pending)
+			}
+			if exp.Before(before.AddDate(0, 1, 0).Add(-time.Minute)) || exp.After(time.Now().UTC().AddDate(0, 1, 0).Add(time.Minute)) {
+				t.Fatalf("month end %s", exp)
+			}
+		})
+		t.Run("非会员买年卡", func(t *testing.T) {
+			token, uid, _, year := user("ali-new-year")
+			before := time.Now().UTC()
+			pay(token, year, 8800, "88.00")
+			if credit(uid) != "credited" || quotaOf(t, store, uid) != 1500 {
+				t.Fatalf("credit=%s quota=%d", credit(uid), quotaOf(t, store, uid))
+			}
+			kind, pending, exp, _, ok := membershipOf(t, store, uid)
+			if kind != "year" || ok || pending != "" {
+				t.Fatalf("kind=%s pending=%s", kind, pending)
+			}
+			if exp.Before(before.AddDate(1, 0, 0).Add(-time.Minute)) || exp.After(time.Now().UTC().AddDate(1, 0, 0).Add(time.Minute)) {
+				t.Fatalf("year end %s", exp)
+			}
+		})
+		t.Run("月卡买月卡", func(t *testing.T) {
+			token, uid, month, _ := user("ali-month-month")
+			pay(token, month, 3900, "39.00")
+			_, _, first, _, _ := membershipOf(t, store, uid)
+			pay(token, month, 3900, "39.00")
+			if credit(uid) != "deferred" || quotaOf(t, store, uid) != 100 {
+				t.Fatalf("credit=%s quota=%d", credit(uid), quotaOf(t, store, uid))
+			}
+			kind, pending, exp, pendExp, ok := membershipOf(t, store, uid)
+			if kind != "month" || pending != "month" || !ok {
+				t.Fatalf("kind=%s pending=%s ok=%v", kind, pending, ok)
+			}
+			if exp.Sub(first).Abs() > time.Minute {
+				t.Fatalf("current moved %s -> %s", first, exp)
+			}
+			// 第二张月卡的到期日从付款时刻算，不会在当前到期日后再加一个月。
+			if pendExp.Sub(exp) > 2*time.Minute {
+				t.Fatalf("second month extended by %s (pending %s current %s)", pendExp.Sub(exp), pendExp, exp)
+			}
+		})
+		t.Run("月卡买年卡", func(t *testing.T) {
+			token, uid, month, year := user("ali-month-year")
+			pay(token, month, 3900, "39.00")
+			_, _, monthEnd, _, _ := membershipOf(t, store, uid)
+			pay(token, year, 8800, "88.00")
+			if credit(uid) != "deferred" || quotaOf(t, store, uid) != 100 {
+				t.Fatalf("credit=%s quota=%d", credit(uid), quotaOf(t, store, uid))
+			}
+			kind, pending, exp, pendExp, ok := membershipOf(t, store, uid)
+			if kind != "month" || pending != "year" || !ok {
+				t.Fatalf("kind=%s pending=%s", kind, pending)
+			}
+			if exp.Sub(monthEnd).Abs() > time.Minute || pendExp.Sub(monthEnd.AddDate(1, 0, 0)).Abs() > time.Minute {
+				t.Fatalf("exp %s pending %s monthEnd %s", exp, pendExp, monthEnd)
+			}
+		})
+		t.Run("年卡买月卡", func(t *testing.T) {
+			token, uid, month, year := user("ali-year-month")
+			pay(token, year, 8800, "88.00")
+			_, _, yearEnd, _, _ := membershipOf(t, store, uid)
+			pay(token, month, 3900, "39.00")
+			if credit(uid) != "deferred" || quotaOf(t, store, uid) != 1500 {
+				t.Fatalf("credit=%s quota=%d", credit(uid), quotaOf(t, store, uid))
+			}
+			kind, pending, exp, pendExp, ok := membershipOf(t, store, uid)
+			if kind != "year" || pending != "month" || !ok {
+				t.Fatalf("kind=%s pending=%s", kind, pending)
+			}
+			if exp.Sub(yearEnd).Abs() > time.Minute || pendExp.Sub(yearEnd.AddDate(0, 1, 0)).Abs() > time.Minute {
+				t.Fatalf("exp %s pending %s yearEnd %s", exp, pendExp, yearEnd)
+			}
+		})
+		t.Run("年卡买年卡", func(t *testing.T) {
+			token, uid, _, year := user("ali-year-year")
+			pay(token, year, 8800, "88.00")
+			_, _, first, _, _ := membershipOf(t, store, uid)
+			pay(token, year, 8800, "88.00")
+			if credit(uid) != "deferred" || quotaOf(t, store, uid) != 1500 {
+				t.Fatalf("credit=%s quota=%d", credit(uid), quotaOf(t, store, uid))
+			}
+			kind, pending, exp, pendExp, ok := membershipOf(t, store, uid)
+			if kind != "year" || pending != "year" || !ok {
+				t.Fatalf("kind=%s pending=%s", kind, pending)
+			}
+			if exp.Sub(first).Abs() > time.Minute {
+				t.Fatalf("current moved %s -> %s", first, exp)
+			}
+			if pendExp.Sub(exp) > 2*time.Minute {
+				t.Fatalf("second year extended by %s", pendExp.Sub(exp))
+			}
+		})
+	})
+}
+
+func membershipOf(t *testing.T, store *Store, uid int64) (kind, pending string, exp, pendingExp time.Time, hasPending bool) {
+	t.Helper()
+	var raw sql.NullTime
+	var n int
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM subscriptions WHERE user_id=$1 AND status='active'`, uid).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("active subscriptions %d", n)
+	}
+	if err := store.QueryRow(t.Context(), `SELECT sku_kind, COALESCE(pending_sku_kind,''), expires_at, pending_expires_at
+		FROM subscriptions WHERE user_id=$1 AND status='active'`, uid).Scan(&kind, &pending, &exp, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if raw.Valid {
+		return kind, pending, exp, raw.Time, true
+	}
+	return kind, pending, exp, time.Time{}, false
 }
 
 func fakeSignedTxn(t *testing.T, payload any) string {

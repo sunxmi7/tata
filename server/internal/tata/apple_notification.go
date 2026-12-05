@@ -204,15 +204,44 @@ func (a *App) markAppleRefund(ctx context.Context, txn *appleStoreTxn) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `UPDATE iap_orders SET status=$1, verify_message='apple_refund', updated_at=now()
-		WHERE platform=$2 AND store_transaction_id=$3`, iapStatusRefunded, iapPlatformAppStore, txn.TransactionID); err != nil {
+	var orderID int64
+	err = tx.QueryRow(ctx, `SELECT id FROM iap_orders
+		WHERE platform=$1 AND store_transaction_id=$2`, iapPlatformAppStore, txn.TransactionID).Scan(&orderID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE subscriptions SET status='revoked'
+	orderFound := err == nil
+	if orderFound {
+		if _, err = tx.Exec(ctx, `UPDATE iap_orders SET status=$1, verify_message='apple_refund', updated_at=now()
+			WHERE id=$2`, iapStatusRefunded, orderID); err != nil {
+			return err
+		}
+	}
+	now := time.Now().UTC()
+	if orderFound {
+		// Only the order that currently grants membership revokes it.
+		// Apple's prorated refund of the old month must leave the upgraded year in place.
+		var uid int64
+		err = tx.QueryRow(ctx, `SELECT user_id FROM subscriptions WHERE last_order_id=$1`, orderID).Scan(&uid)
+		if errors.Is(err, sql.ErrNoRows) {
+			return tx.Commit(ctx)
+		}
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE subscriptions SET status='revoked' WHERE last_order_id=$1`, orderID); err != nil {
+			return err
+		}
+		if err = clampYearDeckPass(ctx, tx, uid, now); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
+	if _, err = tx.Exec(ctx, `UPDATE subscriptions SET status='revoked'
 		WHERE platform=$1 AND store_original_transaction_id=$2`, iapPlatformAppStore, txn.OriginalTransactionID); err != nil {
 		return err
 	}
-	if err := clampYearDeckPassByOriginal(ctx, tx, txn.OriginalTransactionID, time.Now().UTC()); err != nil {
+	if err = clampYearDeckPassByOriginal(ctx, tx, txn.OriginalTransactionID, now); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

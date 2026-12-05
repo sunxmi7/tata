@@ -1003,7 +1003,7 @@ func (a *App) markAlipayOrderPaid(ctx context.Context, order alipayOrderRow, tra
 				write.PeriodEnd = &end
 			}
 		}
-		if sku.Kind == iapKindYear && periodEnd != nil {
+		if sku.Kind == iapKindYear && periodEnd != nil && !held {
 			if periodEnd.After(now) {
 				if err := syncYearDeckPass(ctx, tx, owner, *periodEnd); err != nil {
 					return nil, err

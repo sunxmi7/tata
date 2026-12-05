@@ -1196,7 +1196,8 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 				write.PeriodEnd = &end
 			}
 		}
-		if sku.Kind == iapKindYear {
+		// A stacked year starts with the deferred term. An immediate upgrade opens the pass now.
+		if sku.Kind == iapKindYear && !held {
 			end := *periodEnd
 			if end.After(now) {
 				if err := syncYearDeckPass(ctx, tx, uid, end); err != nil {
@@ -1462,9 +1463,17 @@ func upsertIAPSubscription(ctx context.Context, tx Tx, uid int64, sku *iapSKU, i
 		ORDER BY CASE sku_kind WHEN 'year' THEN 0 ELSE 1 END, expires_at DESC
 		LIMIT 1 FOR UPDATE`, uid, now).Scan(&liveID, &liveKind, &liveStatus, &liveExp)
 	if liveErr == nil && status == "active" && liveStatus == "active" && liveExp.After(now) && (end.After(liveExp) || skuKind != liveKind) {
+		// iOS: month → year upgrades immediately. Apple refunds the unused month.
+		if in.Platform == iapPlatformAppStore && liveKind == "month" && skuKind == "year" {
+			_, err := tx.Exec(ctx, `UPDATE subscriptions
+				SET sku_kind=$1, status=$2, expires_at=$3, sku_id=$4, last_order_id=$5,
+					pending_expires_at=NULL, pending_quota=NULL, pending_order_id=NULL, pending_sku_kind=''
+				WHERE id=$6`, skuKind, status, end, sku.ID, orderID, liveID)
+			return liveID, false, err
+		}
 		pendingEnd := end
-		if !end.After(liveExp) {
-			// A shorter plan bought during a longer one starts when the current term ends.
+		// A shorter plan, and an Alipay year bought during a month, starts when the current term ends.
+		if !end.After(liveExp) || (in.Platform == "android" && liveKind == "month" && skuKind == "year") {
 			pendingEnd = membershipPendingEnd(liveExp, sku)
 		}
 		var pending any
@@ -1524,7 +1533,9 @@ func queuedMembershipWindow(ctx context.Context, tx Tx, subID int64, purchaseEnd
 	if err != nil || !pending.Valid || !pending.Time.After(current) {
 		return time.Time{}, time.Time{}, false
 	}
-	if purchaseEnd != nil && purchaseEnd.After(current) {
+	// Store-dated renewals keep the receipt window. A term we extended past that
+	// receipt (Alipay year stacked on a month) uses the stacked window.
+	if purchaseEnd != nil && !pending.Time.After(purchaseEnd.UTC()) {
 		return time.Time{}, time.Time{}, false
 	}
 	return current, pending.Time, true
