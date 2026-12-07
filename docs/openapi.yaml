@@ -8677,7 +8677,7 @@ paths:
       tags: [占卜解读]
       operationId: appYearlyDomains
       summary: 年运抽四季牌阵
-      description: 春、夏、秋、冬。从剩余牌抽取 4 张，不与十二宫牌重复。响应 domain_cards 与 season_cards 同内容。
+      description: 春、夏、秋、冬。抽取 4 张，可以与十二宫出现同一张牌，本套内部不能重复。响应 domain_cards 与 season_cards 同内容。
       parameters:
         - $ref: "#/components/parameters/Authorization"
         - $ref: "#/components/parameters/PathId"

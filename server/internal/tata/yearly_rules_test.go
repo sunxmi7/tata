@@ -59,11 +59,17 @@ func TestValidateYearlyCards(t *testing.T) {
 	if err := validateYearlyCards(mustJSON(bad), mustJSON(seasons)); err == nil || !strings.Contains(err.Error(), "牌位") {
 		t.Fatalf("binding: %v", err)
 	}
+	shared := append([]drawnCard(nil), seasons...)
+	shared[0].CardID = houses[0].CardID
+	shared[0].Name = houses[0].Name
+	if err := validateYearlyCards(mustJSON(houses), mustJSON(shared)); err != nil {
+		t.Fatalf("same card in both spreads: %v", err)
+	}
 	dup := append([]drawnCard(nil), seasons...)
-	dup[0].CardID = houses[0].CardID
-	dup[0].Name = houses[0].Name
+	dup[1].CardID = dup[0].CardID
+	dup[1].Name = dup[0].Name
 	if err := validateYearlyCards(mustJSON(houses), mustJSON(dup)); err == nil || !strings.Contains(err.Error(), "异常") {
-		t.Fatalf("duplicate: %v", err)
+		t.Fatalf("duplicate inside seasons: %v", err)
 	}
 }
 

@@ -1264,7 +1264,7 @@ COMMENT ON COLUMN yearly_reports.unlocked IS '是否已占用当年资格。年�
 COMMENT ON COLUMN yearly_reports.birth_time IS '出生时间 HH:MM。与 birth_place 一并写入 app_users。';
 COMMENT ON COLUMN yearly_reports.birth_place IS '出生地点，最多 80 字。';
 COMMENT ON COLUMN yearly_reports.rhythm_cards IS '十二宫 12 张 JSON（自我到潜意识）。空表示未抽。接口字段 rhythm_cards / house_cards。';
-COMMENT ON COLUMN yearly_reports.domain_cards IS '四季 4 张 JSON（春夏秋冬）。空表示未抽。不与十二宫牌重复。接口字段 domain_cards / season_cards。';
+COMMENT ON COLUMN yearly_reports.domain_cards IS '四季 4 张 JSON（春夏秋冬）。空表示未抽。可以与十二宫出现同一张牌，本套内部不能重复。接口字段 domain_cards / season_cards。';
 COMMENT ON COLUMN yearly_reports.report IS '模型生成的年度报告正文。未生成前为空，不编造。';
 COMMENT ON COLUMN yearly_reports.report_status IS 'pending / generating / ready / failed。';
 

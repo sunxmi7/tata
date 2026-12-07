@@ -188,12 +188,11 @@ func (a *App) yearlyDraw(w http.ResponseWriter, r *http.Request, kind string) er
 		if row.domainJSON != "" {
 			return biz("四季牌已固定")
 		}
-		skip := cardIDSet(row.rhythmJSON)
 		positions := yearlySeasonPositions
 		if mode == "pick" {
-			cards, err = drawCardsNumerologySkipping(positions, req.Numbers, skip)
+			cards, err = drawCardsNumerology(positions, req.Numbers)
 		} else {
-			cards, err = drawCardsSkipping(positions, skip)
+			cards, err = drawCards(positions)
 		}
 	default:
 		return biz("抽牌步骤不正确")
@@ -487,21 +486,6 @@ func (a *App) yearlyCardsView(ctx context.Context, r *http.Request, raw string) 
 	return cards
 }
 
-func cardIDSet(raw string) map[int]bool {
-	out := map[int]bool{}
-	if strings.TrimSpace(raw) == "" {
-		return out
-	}
-	var cards []drawnCard
-	if json.Unmarshal([]byte(raw), &cards) != nil {
-		return out
-	}
-	for _, card := range cards {
-		out[card.CardID] = true
-	}
-	return out
-}
-
 func parseYearlyBirthDate(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -558,7 +542,8 @@ func yearlyDrawReady(row yearlyRow) error {
 }
 
 // validateYearlyCards stops generation when the saved 12 houses and 4 seasons
-// are incomplete, mis-bound, missing orientation, duplicated, or disagree on card id and name.
+// are incomplete, mis-bound, missing orientation, duplicated inside one spread,
+// or disagree on card id and name. The same card may appear in both spreads.
 func validateYearlyCards(houseJSON, seasonJSON string) error {
 	houses, err := parseYearlyDrawn(houseJSON)
 	if err != nil {
@@ -568,11 +553,10 @@ func validateYearlyCards(houseJSON, seasonJSON string) error {
 	if err != nil {
 		return err
 	}
-	seen := map[int]bool{}
-	if err := checkYearlySpread(houses, yearlyHousePositions, seen); err != nil {
+	if err := checkYearlySpread(houses, yearlyHousePositions, map[int]bool{}); err != nil {
 		return err
 	}
-	return checkYearlySpread(seasons, yearlySeasonPositions, seen)
+	return checkYearlySpread(seasons, yearlySeasonPositions, map[int]bool{})
 }
 
 func parseYearlyDrawn(raw string) ([]drawnCard, error) {

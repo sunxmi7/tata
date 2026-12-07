@@ -4216,7 +4216,7 @@ paths:
       summary: 年运抽四季牌阵
       description: |
         必须已抽完十二宫。四季顺序：春、夏、秋、冬。
-        从剩余 66 张中抽取，不与十二宫牌重复。mode=pick 时 numbers 为 4 个不重复的 1–78。抽完不可重抽。
+        四季和十二宫可以出现同一张牌。每一套内部不能重复。mode=pick 时 numbers 为 4 个不重复的 1–78。抽完不可重抽。
         响应 domain_cards 与 season_cards 同内容。
       parameters:
         - $ref: '#/components/parameters/Authorization'

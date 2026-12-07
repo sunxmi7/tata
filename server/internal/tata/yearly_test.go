@@ -86,14 +86,13 @@ func TestYearlyFlowTwelvePlusFour(t *testing.T) {
 	}
 
 	msg, _ = call(t, ts, token, http.MethodPost, "/api/app/v1/yearly-reports/2026/domains", map[string]any{
-		"mode": "pick", "numbers": []int{1, 13, 14, 15},
+		"mode": "pick", "numbers": []int{1, 1, 14, 15},
 	})
-	if !strings.Contains(msg, "已经用过") {
-		t.Fatalf("overlap: %s", msg)
+	if !strings.Contains(msg, "不能重复") {
+		t.Fatalf("duplicate inside seasons: %s", msg)
 	}
-	domainNums := []int{13, 14, 15, 16}
 	domains := create(t, ts, token, "/api/app/v1/yearly-reports/2026/domains", map[string]any{
-		"mode": "pick", "numbers": domainNums,
+		"mode": "pick", "numbers": []int{1, 13, 14, 15},
 	})
 	if domains["step"] != "generate" {
 		t.Fatalf("after domains: %#v", domains)
@@ -106,8 +105,8 @@ func TestYearlyFlowTwelvePlusFour(t *testing.T) {
 	if len(sCards) != 4 || sCards[0].PositionName != "春" {
 		t.Fatalf("season_cards alias: %#v", sCards)
 	}
-	if dCards[0].CardID == rCards[0].CardID {
-		t.Fatalf("overlap with rhythm: %#v %#v", dCards[0], rCards[0])
+	if dCards[0].CardID != rCards[0].CardID || dCards[0].Name != rCards[0].Name {
+		t.Fatalf("seasons should reuse a house card: %#v %#v", dCards[0], rCards[0])
 	}
 
 	resetDiamondCost(t, store)
