@@ -2,6 +2,7 @@ package tata
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -27,14 +28,15 @@ type jobRun struct {
 	key   string
 	jobID int64
 
-	worker  int32
-	mu      sync.Mutex
-	status  string
-	partial string
-	err     error
-	payload any
-	subs    []chan jobEvent
-	done    chan struct{}
+	worker   int32
+	mu       sync.Mutex
+	status   string
+	partial  string
+	err      error
+	payload  any
+	subs     []chan jobEvent
+	done     chan struct{}
+	detached bool
 }
 
 func (a *App) jobs() *jobHub {
@@ -201,6 +203,45 @@ func finishedRun(err error, payload any) *jobRun {
 	return r
 }
 
+func (h *jobHub) live(key string) *jobRun {
+	h.mu.Lock()
+	r := h.runs[key]
+	h.mu.Unlock()
+	if r == nil || !r.running() {
+		return nil
+	}
+	return r
+}
+
+func detachedRun() *jobRun {
+	r := finishedRun(nil, nil)
+	r.detached = true
+	return r
+}
+
+func (r *jobRun) isDetached() bool {
+	return r != nil && r.detached
+}
+
+// staleAfter is the vendor timeout plus 15 seconds. A generating row with no
+// live worker can be restarted only after this quiet period.
+func (a *App) staleAfter(ctx context.Context, task string) time.Duration {
+	wait := 30 * time.Second
+	if _, _, _, _, _, timeout, err := a.binding(ctx, task); err == nil && timeout != nil && *timeout > 0 {
+		wait = time.Duration(*timeout) * time.Second
+	}
+	return wait + 15*time.Second
+}
+
+func generationStale(updated time.Time, window time.Duration) bool {
+	if updated.IsZero() {
+		return true
+	}
+	return time.Since(updated) > window
+}
+
+var errInterpretAlreadyDone = errors.New("interpret already done")
+
 func (a *App) insertAIJob(ctx context.Context, kind string, readingID int64, userID int64, year, turn int) int64 {
 	var id int64
 	_ = a.Store.QueryRow(ctx, `INSERT INTO ai_jobs(kind, reading_id, user_id, yearly_year, followup_turn, status, started_at)
@@ -279,8 +320,9 @@ func (a *App) ensureInterpretJob(ctx context.Context, id int64, adminRetry bool)
 	var userID *int64
 	var cards, question *string
 	var quotaConsumed, first, rewardConsumed bool
-	err := a.Store.QueryRow(ctx, `SELECT status, type, user_id, cards, question, quota_consumed, first_experience, reward_consumed FROM readings WHERE id=$1 AND deleted_at IS NULL`, id).
-		Scan(&status, &kind, &userID, &cards, &question, &quotaConsumed, &first, &rewardConsumed)
+	var updated time.Time
+	err := a.Store.QueryRow(ctx, `SELECT status, type, user_id, cards, question, quota_consumed, first_experience, reward_consumed, updated_at FROM readings WHERE id=$1 AND deleted_at IS NULL`, id).
+		Scan(&status, &kind, &userID, &cards, &question, &quotaConsumed, &first, &rewardConsumed, &updated)
 	if err != nil {
 		return nil, biz("记录不存在")
 	}
@@ -295,6 +337,14 @@ func (a *App) ensureInterpretJob(ctx context.Context, id int64, adminRetry bool)
 		return nil, biz("当前状态不能生成解读")
 	}
 	key := "interpret:" + fmtID(id)
+	if live := a.jobs().live(key); live != nil {
+		return live, nil
+	}
+	// Process restart leaves INTERPRETING with no worker. GET stays read-only;
+	// another POST relaunches only after the vendor timeout plus 15 seconds.
+	if status == "INTERPRETING" && !generationStale(updated, a.staleAfter(ctx, taskFor(kind))) {
+		return detachedRun(), nil
+	}
 	run, isNew := a.jobs().liveOrNew(key)
 	if !isNew {
 		return run, nil
@@ -303,8 +353,72 @@ func (a *App) ensureInterpretJob(ctx context.Context, id int64, adminRetry bool)
 		return run, nil
 	}
 	a.jobs().forgetLater(key, run)
+	if err := a.claimInterpret(ctx, id); err != nil {
+		if errors.Is(err, errInterpretAlreadyDone) {
+			run.finish(nil, nil)
+			return finishedRun(nil, nil), nil
+		}
+		run.finish(err, nil)
+		if err.Error() == "生成进行中" {
+			if live := a.jobs().live(key); live != nil && live != run {
+				return live, nil
+			}
+			return detachedRun(), nil
+		}
+		return nil, err
+	}
 	go a.executeInterpret(id)
 	return run, nil
+}
+
+func (a *App) claimInterpret(ctx context.Context, id int64) error {
+	var status, kind string
+	var userID *int64
+	var cards *string
+	var quotaConsumed, rewardConsumed bool
+	err := a.Store.QueryRow(ctx, `SELECT status, type, user_id, cards, quota_consumed, reward_consumed FROM readings WHERE id=$1 AND deleted_at IS NULL`, id).
+		Scan(&status, &kind, &userID, &cards, &quotaConsumed, &rewardConsumed)
+	if err != nil {
+		return biz("记录不存在")
+	}
+	if status == "COMPLETED" {
+		return errInterpretAlreadyDone
+	}
+	if userID == nil {
+		return biz("获取答案前必须登录")
+	}
+	var settled bool
+	if err := a.Store.QueryRow(ctx, `SELECT quota_settled FROM readings WHERE id=$1`, id).Scan(&settled); err != nil {
+		return err
+	}
+	var onboard, trialUsed bool
+	_ = a.Store.QueryRow(ctx, `SELECT r.onboard_experience, u.reading_trial_used FROM readings r JOIN app_users u ON u.id=r.user_id WHERE r.id=$1`, id).Scan(&onboard, &trialUsed)
+	if (!onboard || trialUsed) && !quotaConsumed && !rewardConsumed && !settled {
+		return biz("额度未扣减，记录已保留，不继续生成")
+	}
+	if cards == nil || *cards == "" {
+		return biz("牌面尚未固定")
+	}
+	_, vendorName, model, _, _, _, err := a.binding(ctx, taskFor(kind))
+	if err != nil {
+		_, _ = a.Store.Exec(ctx, `UPDATE readings SET status='FAILED_RETRYABLE', fail_reason=$1, updated_at=now() WHERE id=$2 AND status IN ('CARDS_FIXED','FAILED_RETRYABLE','INTERPRETING')`, "未绑定供应商", id)
+		return err
+	}
+	_, _ = a.Store.Exec(ctx, `UPDATE ai_jobs SET status='failed', error_text=$1, finished_at=now(), updated_at=now()
+		WHERE reading_id=$2 AND kind='interpret' AND status='running'`, "生成中断，可重试", id)
+	tag, err := a.Store.Exec(ctx, `UPDATE readings SET status='INTERPRETING', vendor_name=$1, model_name=$2, fail_reason=NULL, updated_at=now() WHERE id=$3 AND status IN ('CARDS_FIXED','FAILED_RETRYABLE','INTERPRETING')`,
+		vendorName, model, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		var nowStatus string
+		if err := a.Store.QueryRow(ctx, `SELECT status FROM readings WHERE id=$1`, id).Scan(&nowStatus); err == nil && nowStatus == "COMPLETED" {
+			return errInterpretAlreadyDone
+		}
+		return biz("生成进行中")
+	}
+	return nil
 }
 
 func (a *App) executeInterpret(id int64) {
@@ -427,7 +541,23 @@ func (a *App) executeInterpret(id int64) {
 			return
 		}
 	}
-	if _, err := a.Store.Exec(bg, `UPDATE readings SET status='COMPLETED', interpretation=$1, fail_reason=NULL, updated_at=now() WHERE id=$2`, text, id); err != nil {
+	tx, err := a.Store.Begin(bg)
+	if err != nil {
+		fail(err)
+		return
+	}
+	defer tx.Rollback(bg)
+	if _, err := tx.Exec(bg, `UPDATE readings SET status='COMPLETED', interpretation=$1, fail_reason=NULL, updated_at=now() WHERE id=$2`, text, id); err != nil {
+		fail(err)
+		return
+	}
+	if run.jobID != 0 {
+		if _, err := tx.Exec(bg, `UPDATE ai_jobs SET status='succeeded', result_text=$1, error_text=NULL, finished_at=now(), updated_at=now() WHERE id=$2`, text, run.jobID); err != nil {
+			fail(err)
+			return
+		}
+	}
+	if err := tx.Commit(bg); err != nil {
 		fail(err)
 		return
 	}
@@ -440,7 +570,6 @@ func (a *App) executeInterpret(id int64) {
 		fail(err)
 		return
 	}
-	a.persistJobDone(bg, run.jobID, nil, text)
 	run.finish(nil, item)
 }
 
@@ -488,15 +617,42 @@ func (a *App) executeDetect(id int64, question string) {
 
 func (a *App) ensureFollowupJob(ctx context.Context, readingID, uid, turn int64, text string) (*jobRun, error) {
 	var existing int
-	_ = a.Store.QueryRow(ctx, `SELECT count(*) FROM reading_messages WHERE reading_id=$1 AND turn_id=$2 AND role='assistant'`, readingID, turn).Scan(&existing)
+	_ = a.Store.QueryRow(ctx, `SELECT count(*) FROM reading_messages WHERE reading_id=$1 AND turn_id=$2 AND role='assistant' AND style IS DISTINCT FROM 'redraw'`, readingID, turn).Scan(&existing)
 	if existing > 0 {
-		body, err := a.answerFollowup(ctx, readingID, uid, turn, text)
+		rows, err := a.Store.Query(ctx, `SELECT content FROM reading_messages
+			WHERE reading_id=$1 AND turn_id=$2 AND role='assistant' AND style IS DISTINCT FROM 'redraw'
+			ORDER BY seq`, readingID, turn)
 		if err != nil {
 			return nil, err
 		}
-		return finishedRun(nil, body), nil
+		defer rows.Close()
+		bubbles := []string{}
+		for rows.Next() {
+			var content string
+			if err := rows.Scan(&content); err != nil {
+				return nil, err
+			}
+			if strings.TrimSpace(content) != "" {
+				bubbles = append(bubbles, content)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		return finishedRun(nil, map[string]any{"turn_id": turn, "bubbles": bubbles, "cards_unchanged": true}), nil
 	}
 	key := fmt.Sprintf("followup:%d:%d", readingID, turn)
+	if live := a.jobs().live(key); live != nil {
+		return live, nil
+	}
+	var jobStatus string
+	var jobUpdated time.Time
+	jobErr := a.Store.QueryRow(ctx, `SELECT status, updated_at FROM ai_jobs
+		WHERE reading_id=$1 AND kind='followup' AND followup_turn=$2
+		ORDER BY id DESC LIMIT 1`, readingID, turn).Scan(&jobStatus, &jobUpdated)
+	if jobErr == nil && jobStatus == "running" && !generationStale(jobUpdated, a.staleAfter(ctx, "tarotist")) {
+		return detachedRun(), nil
+	}
 	run, isNew := a.jobs().liveOrNew(key)
 	if !isNew {
 		return run, nil
@@ -505,6 +661,10 @@ func (a *App) ensureFollowupJob(ctx context.Context, readingID, uid, turn int64,
 		return run, nil
 	}
 	a.jobs().forgetLater(key, run)
+	_, _ = a.Store.Exec(ctx, `UPDATE ai_jobs SET status='failed', error_text=$1, finished_at=now(), updated_at=now()
+		WHERE reading_id=$2 AND kind='followup' AND followup_turn=$3 AND status='running'`, "生成中断，可重试", readingID, turn)
+	run.jobID = a.insertAIJob(ctx, "followup", readingID, uid, 0, int(turn))
+	_, _ = a.Store.Exec(ctx, `UPDATE readings SET updated_at=now() WHERE id=$1`, readingID)
 	go a.executeFollowup(readingID, uid, turn, text)
 	return run, nil
 }
@@ -513,7 +673,9 @@ func (a *App) executeFollowup(readingID, uid, turn int64, text string) {
 	key := fmt.Sprintf("followup:%d:%d", readingID, turn)
 	run := a.jobs().ensure(key)
 	bg := context.Background()
-	run.jobID = a.insertAIJob(bg, "followup", readingID, uid, 0, int(turn))
+	if run.jobID == 0 {
+		run.jobID = a.insertAIJob(bg, "followup", readingID, uid, 0, int(turn))
+	}
 	bg = mergeAIBill(bg, aiBill{JobID: run.jobID})
 	lastWrite := time.Now().Add(-time.Second)
 	body, err := a.answerFollowupStreaming(bg, readingID, uid, turn, text, func(chunk string) error {
@@ -521,6 +683,7 @@ func (a *App) executeFollowup(readingID, uid, turn int64, text string) {
 		if time.Since(lastWrite) >= 200*time.Millisecond {
 			lastWrite = time.Now()
 			a.persistJobPartial(bg, run.jobID, partial)
+			_, _ = a.Store.Exec(bg, `UPDATE readings SET updated_at=now() WHERE id=$1`, readingID)
 		}
 		return nil
 	})
@@ -544,10 +707,16 @@ func (a *App) ensureYearlyJob(ctx context.Context, uid int64, year int, row year
 		return finishedRun(nil, nil), nil
 	}
 	if _, _, _, _, _, _, err := a.binding(ctx, "interpret"); err != nil {
-		_, _ = a.Store.Exec(ctx, `UPDATE yearly_reports SET report_status='failed', fail_reason=$1 WHERE user_id=$2 AND year=$3`, "未绑定供应商", uid, year)
+		_, _ = a.Store.Exec(ctx, `UPDATE yearly_reports SET report_status='failed', fail_reason=$1, updated_at=now() WHERE user_id=$2 AND year=$3`, "未绑定供应商", uid, year)
 		return nil, err
 	}
 	key := fmt.Sprintf("yearly:%d:%d", uid, year)
+	if live := a.jobs().live(key); live != nil {
+		return live, nil
+	}
+	if row.reportStatus == "generating" && !generationStale(row.updatedAt, a.staleAfter(ctx, "interpret")) {
+		return detachedRun(), nil
+	}
 	run, isNew := a.jobs().liveOrNew(key)
 	if !isNew {
 		return run, nil
@@ -556,6 +725,18 @@ func (a *App) ensureYearlyJob(ctx context.Context, uid int64, year int, row year
 		return run, nil
 	}
 	a.jobs().forgetLater(key, run)
+	_, _ = a.Store.Exec(ctx, `UPDATE ai_jobs SET status='failed', error_text=$1, finished_at=now(), updated_at=now()
+		WHERE user_id=$2 AND yearly_year=$3 AND kind='yearly' AND status='running'`, "生成中断，可重试", uid, year)
+	tag, err := a.Store.Exec(ctx, `UPDATE yearly_reports SET report_status='generating', fail_reason=NULL, updated_at=now()
+		WHERE user_id=$1 AND year=$2 AND report_status IN ('pending','failed','generating')`, uid, year)
+	if err != nil {
+		run.finish(err, nil)
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		run.finish(nil, nil)
+		return finishedRun(nil, nil), nil
+	}
 	go a.executeYearly(uid, year, row)
 	return run, nil
 }
@@ -565,11 +746,11 @@ func (a *App) executeYearly(uid int64, year int, row yearlyRow) {
 	run := a.jobs().ensure(key)
 	bg := context.Background()
 	fail := func(err error) {
-		_, _ = a.Store.Exec(bg, `UPDATE yearly_reports SET report_status='failed', fail_reason=$1 WHERE user_id=$2 AND year=$3`, err.Error(), uid, year)
+		_, _ = a.Store.Exec(bg, `UPDATE yearly_reports SET report_status='failed', fail_reason=$1, updated_at=now() WHERE user_id=$2 AND year=$3`, err.Error(), uid, year)
 		a.persistJobDone(bg, run.jobID, err, run.snapshot())
 		run.finish(biz("解读失败，可重试"), nil)
 	}
-	tag, err := a.Store.Exec(bg, `UPDATE yearly_reports SET report_status='generating', fail_reason=NULL
+	tag, err := a.Store.Exec(bg, `UPDATE yearly_reports SET report_status='generating', fail_reason=NULL, updated_at=now()
 		WHERE user_id=$1 AND year=$2 AND report_status IN ('pending','failed','generating')`, uid, year)
 	if err != nil {
 		fail(err)
@@ -596,7 +777,7 @@ func (a *App) executeYearly(uid int64, year int, row yearlyRow) {
 		if time.Since(lastWrite) >= 200*time.Millisecond {
 			lastWrite = time.Now()
 			a.persistJobPartial(bg, run.jobID, partial)
-			_, _ = a.Store.Exec(bg, `UPDATE yearly_reports SET report=$1 WHERE user_id=$2 AND year=$3 AND report_status='generating'`, partial, uid, year)
+			_, _ = a.Store.Exec(bg, `UPDATE yearly_reports SET report=$1, updated_at=now() WHERE user_id=$2 AND year=$3 AND report_status='generating'`, partial, uid, year)
 		}
 		return nil
 	})
@@ -608,12 +789,12 @@ func (a *App) executeYearly(uid int64, year int, row yearlyRow) {
 		if cleaned, ok := readingflow.StripInterpretationLeak(text); ok && readingflow.InterpretationLeakReason(cleaned) == "" {
 			text = cleaned
 		} else {
-			_, _ = a.Store.Exec(bg, `UPDATE yearly_reports SET report='', report_status='failed' WHERE user_id=$1 AND year=$2`, uid, year)
+			_, _ = a.Store.Exec(bg, `UPDATE yearly_reports SET report='', report_status='failed', updated_at=now() WHERE user_id=$1 AND year=$2`, uid, year)
 			fail(fmt.Errorf("解读输出异常:%s", reason))
 			return
 		}
 	}
-	if _, err := a.Store.Exec(bg, `UPDATE yearly_reports SET report_status='ready', report=$1, fail_reason=NULL, generated_at=now()
+	if _, err := a.Store.Exec(bg, `UPDATE yearly_reports SET report_status='ready', report=$1, fail_reason=NULL, generated_at=now(), updated_at=now()
 		WHERE user_id=$2 AND year=$3`, text, uid, year); err != nil {
 		fail(err)
 		return
@@ -628,6 +809,19 @@ func (a *App) streamInterpretJob(w http.ResponseWriter, r *http.Request, id int6
 		return err
 	}
 	send := sseStart(w)
+	if run.isDetached() {
+		item, err := a.loadReadingAbs(r.Context(), r, id)
+		if err != nil {
+			return err
+		}
+		if wrap != nil {
+			item = wrap(item)
+		}
+		if text := anyString(item["interpretation"]); text != "" {
+			send("delta", map[string]any{"text": text})
+		}
+		return nil
+	}
 	a.attachJobSSE(r.Context(), send, run, func() error {
 		item, err := a.loadReadingAbs(r.Context(), r, id)
 		if err != nil {

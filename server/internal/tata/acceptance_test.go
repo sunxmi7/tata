@@ -331,6 +331,20 @@ func get(t *testing.T, ts *httptest.Server, token, path string) []byte {
 
 func call(t *testing.T, ts *httptest.Server, token, method, path string, body any) (string, []byte) {
 	t.Helper()
+	msg, raw := doCall(t, ts, token, method, path, body)
+	if msg == "" && method == http.MethodPost {
+		raw = awaitAsyncGeneration(t, ts, token, path, raw)
+	}
+	return msg, raw
+}
+
+func doCall(t *testing.T, ts *httptest.Server, token, method, path string, body any) (string, []byte) {
+	t.Helper()
+	return doCallExtra(t, ts, token, method, path, body, nil)
+}
+
+func doCallExtra(t *testing.T, ts *httptest.Server, token, method, path string, body any, headers map[string]string) (string, []byte) {
+	t.Helper()
 	var bodyBytes []byte
 	if body != nil {
 		bodyBytes, _ = json.Marshal(body)
@@ -365,6 +379,9 @@ func call(t *testing.T, ts *httptest.Server, token, method, path string, body an
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
+	for key, value := range headers {
+		req.Header.Set(key, value)
+	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -383,4 +400,106 @@ func call(t *testing.T, ts *httptest.Server, token, method, path string, body an
 		return env.Message, raw
 	}
 	return "", raw
+}
+
+// awaitAsyncGeneration lets existing tests keep asserting the finished body.
+// The JSON handlers themselves return as soon as generation is accepted.
+func awaitAsyncGeneration(t *testing.T, ts *httptest.Server, token, path string, raw []byte) []byte {
+	t.Helper()
+	var env struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil || env.Data == nil {
+		return raw
+	}
+	kind, pollPath := asyncPollTarget(path, env.Data)
+	if kind == "" {
+		return raw
+	}
+	if kind == "followup" && env.Data["new_reading"] == true {
+		return raw
+	}
+	deadline := time.Now().Add(50 * time.Second)
+	for {
+		if generationSettled(kind, env.Data) {
+			out, err := json.Marshal(map[string]any{"code": 0, "data": env.Data, "message": ""})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("generation did not finish: %s %s", path, raw)
+		}
+		time.Sleep(20 * time.Millisecond)
+		msg, next := doCall(t, ts, token, http.MethodGet, pollPath, nil)
+		if msg != "" {
+			t.Fatalf("poll %s: %s", pollPath, msg)
+		}
+		var got struct {
+			Data map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal(next, &got); err != nil || got.Data == nil {
+			t.Fatalf("poll %s: %s", pollPath, next)
+		}
+		overlayGeneration(env.Data, got.Data)
+		raw = next
+	}
+}
+
+func asyncPollTarget(path string, data map[string]any) (kind, poll string) {
+	switch {
+	case strings.Contains(path, "/stream"):
+		return "", ""
+	case strings.HasSuffix(path, "/interpret"):
+		return "reading", strings.TrimSuffix(path, "/interpret")
+	case path == "/api/app/v1/daily":
+		id := asID(data["id"])
+		if id == 0 {
+			return "", ""
+		}
+		return "reading", fmt.Sprintf("/api/app/v1/readings/%d", id)
+	case strings.Contains(path, "/followups") && !strings.Contains(path, "/redraw"):
+		return "followup", strings.TrimSuffix(path, "/followups")
+	case strings.Contains(path, "/yearly-reports/") && strings.HasSuffix(path, "/generate"):
+		return "yearly", strings.TrimSuffix(path, "/generate")
+	case strings.Contains(path, "/api/admin/v1/readings/") && strings.HasSuffix(path, "/retry"):
+		return "reading", strings.TrimSuffix(path, "/retry")
+	default:
+		return "", ""
+	}
+}
+
+func generationSettled(kind string, data map[string]any) bool {
+	switch kind {
+	case "reading":
+		status, _ := data["status"].(string)
+		return status == "COMPLETED" || status == "FAILED_RETRYABLE"
+	case "yearly":
+		status, _ := data["report_status"].(string)
+		return status == "ready" || status == "failed"
+	case "followup":
+		msgs, _ := data["messages"].([]any)
+		for _, raw := range msgs {
+			msg, _ := raw.(map[string]any)
+			if msg["pending"] == true && msg["style"] == "body" {
+				return false
+			}
+		}
+		return true
+	default:
+		return true
+	}
+}
+
+func overlayGeneration(dst, src map[string]any) {
+	for _, key := range []string{
+		"status", "interpretation", "messages", "stage", "stage_label", "continue", "progress",
+		"fail_reason", "has_more", "report", "report_status", "generated_at", "updated_at",
+		"usage_status", "vendor_name", "model_name", "step", "redraw", "redraw_pending",
+	} {
+		if v, ok := src[key]; ok {
+			dst[key] = v
+		}
+	}
 }

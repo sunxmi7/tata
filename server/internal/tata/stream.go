@@ -166,6 +166,16 @@ func (a *App) appFollowupStream(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	send := sseStart(w)
+	if run.isDetached() {
+		var partial string
+		_ = a.Store.QueryRow(r.Context(), `SELECT COALESCE(partial_text,'') FROM ai_jobs
+			WHERE reading_id=$1 AND kind='followup' AND followup_turn=$2
+			ORDER BY id DESC LIMIT 1`, id, turn).Scan(&partial)
+		if partial != "" {
+			send("delta", map[string]any{"text": partial})
+		}
+		return nil
+	}
 	a.attachJobSSE(r.Context(), send, run, func() error {
 		body, _ := run.result().(map[string]any)
 		if body == nil {
@@ -281,6 +291,12 @@ func (a *App) appYearlyGenerateStream(w http.ResponseWriter, r *http.Request) er
 		return err
 	}
 	send := sseStart(w)
+	if run.isDetached() {
+		if text := strings.TrimSpace(row.report); text != "" {
+			send("delta", map[string]any{"text": text})
+		}
+		return nil
+	}
 	a.attachJobSSE(r.Context(), send, run, func() error {
 		view, err := a.buildYearlyReport(r.Context(), uid, year, r)
 		if err != nil {

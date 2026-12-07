@@ -14,11 +14,7 @@ import (
 )
 
 func (a *App) generate(ctx context.Context, id int64, adminRetry bool) (map[string]any, error) {
-	run, err := a.ensureInterpretJob(ctx, id, adminRetry)
-	if err != nil {
-		return nil, err
-	}
-	if err := run.wait(ctx); err != nil {
+	if _, err := a.ensureInterpretJob(ctx, id, adminRetry); err != nil {
 		return nil, err
 	}
 	item, err := a.loadReading(ctx, id)
@@ -248,6 +244,17 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+func anyString(v any) string {
+	switch t := v.(type) {
+	case string:
+		return t
+	case *string:
+		return deref(t)
+	default:
+		return ""
+	}
 }
 
 func scanReadings(rows interface {

@@ -15,7 +15,8 @@
 2026-11-06 重启推送（Q-B1 作废）：新增 `POST /api/app/v1/push/register`（上报个推 CID）、`GET /api/app/v1/messages`（消息中心/站内信）、`POST /api/app/v1/messages/{id}/read`，以及管理端 `POST /api/admin/v1/push/broadcast`（群发）。今日/明日抽牌仍走 App 本地通知；优惠/活动走个推（GeTui）服务端下发，只推给 `messages_enabled=true` 的设备。个推凭证在 `server/manifest/config/config.yaml` 的 `getui`（`enabled=false` 时只落站内信、不真连）。
 
 2026-11-06 接口完善（进行中）：
-- **解读/追问 SSE 流式**：`POST /api/app/v1/readings/{id}/interpret/stream` 与 `.../followups/stream`。另有 `POST /daily/stream`、`POST /yearly-reports/{id}/generate/stream`。非流式 JSON 仍等完整结果；同一条 URL 也可带 `Accept: text/event-stream` 或 `?stream=1` 切到 SSE。事件为 `delta` / `done` / `error`。生成先落 `ai_jobs` 后台任务，SSE 断开不取消；App 再进用 `GET /readings/{id}` 取 INTERPRETING 片段或 COMPLETED 全文。
+- **解读/追问异步受理**：`POST /readings/{id}/interpret`、`POST /daily`、`POST /yearly-reports/{id}/generate`、延续追问的 `POST /followups` 在门槛通过后立刻返回生成中，不再等到全文。App 轮询已有的 `GET /readings/{id}` 或 `GET /yearly-reports/{id}`。给 App 的改法见 [app-async-howto.md](./app-async-howto.md)。详细约定见 [app-async-generation.md](./app-async-generation.md)。设计见 [design/prd-async-generation-2026-12-01.md](./design/prd-async-generation-2026-12-01.md)。
+- **SSE 流式仍在**：`POST .../interpret/stream`、`.../followups/stream`、`POST /daily/stream`、`POST .../generate/stream`。同一条 JSON URL 带 `Accept: text/event-stream` 或 `?stream=1` 仍切到 SSE。事件为 `delta` / `done` / `error`。生成落 `ai_jobs`，SSE 断开不取消。
 - **占卜列表分页**：`GET /api/app/v1/readings` 改为游标分页，支持 `limit`（默认 20、上限 100）、`before_id`（游标）、`type` 过滤，按 id 降序，返回 `ReadingPage`（`items/has_more/next_cursor/limit`）。
 - **错误码（有界）**：错误包络 `error_code` 供客户端按码分支，不随语言变化。`message` 按 `Accept-Language` / `X-Language` 读 `server/internal/tata/i18n/*.json`，缺省简体中文。已归类 `unauthorized`、`invalid_request_body`、`invalid_path_id`、`reading_not_found`、`reading_deleted`、`reading_forbidden`、`internal`；其余业务错误暂为空字符串，后续增量归类。
 

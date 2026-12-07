@@ -498,6 +498,9 @@ func (a *App) appFollowup(w http.ResponseWriter, r *http.Request) error {
 	scope := "followup:" + fmtID(id)
 	idemKey := r.Header.Get("Idempotency-Key")
 	if replay, ok, err := a.beginIdem(r, scope, idemKey); err != nil {
+		if err.Error() == "重复请求处理中" {
+			return a.replyFollowupProgress(w, r, id, uid, scope, idemKey)
+		}
 		return err
 	} else if ok {
 		writeJSON(w, http.StatusOK, json.RawMessage(replay))
@@ -611,32 +614,66 @@ func (a *App) appFollowup(w http.ResponseWriter, r *http.Request) error {
 		a.clearPendingIdem(r, scope, idemKey)
 		return err
 	}
-	if err := run.wait(r.Context()); err != nil {
-		a.clearPendingIdem(r, scope, idemKey)
-		return err
-	}
 	body, _ := run.result().(map[string]any)
 	if body == nil {
-		body, err = a.answerFollowup(r.Context(), id, uid, turn, strings.TrimSpace(req.Text))
-		if err != nil {
-			a.clearPendingIdem(r, scope, idemKey)
-			return err
-		}
+		body = map[string]any{"turn_id": turn, "cards_unchanged": true}
 	}
 	body["quota_outcome"] = decision.Status
 	body["entitlement"] = decision.Entitlement
 	body["charged"] = decision.Status == quotaCharged && decision.Entitlement != entTrial
-	if err := a.attachRedrawOffer(r.Context(), id, turn, followupPurpose(body), body); err != nil {
-		a.clearPendingIdem(r, scope, idemKey)
-		return err
+	if a.followupAnswered(r.Context(), id, turn) {
+		if err := a.attachRedrawOffer(r.Context(), id, turn, followupPurpose(body), body); err != nil {
+			a.clearPendingIdem(r, scope, idemKey)
+			return err
+		}
 	}
 	if err := a.attachConversation(r, id, body); err != nil {
 		a.clearPendingIdem(r, scope, idemKey)
 		return err
 	}
-	a.finishIdem(r, scope, idemKey, body)
+	if !followupBusy(body) {
+		a.finishIdem(r, scope, idemKey, body)
+	}
 	writeOK(w, body)
 	return nil
+}
+
+func (a *App) replyFollowupProgress(w http.ResponseWriter, r *http.Request, id, uid int64, scope, idemKey string) error {
+	var turn int64
+	_ = a.Store.QueryRow(r.Context(), `SELECT COALESCE(max(turn_id),0) FROM reading_messages WHERE reading_id=$1 AND role='user'`, id).Scan(&turn)
+	body := map[string]any{"turn_id": turn, "cards_unchanged": true}
+	if turn > 0 && a.followupAnswered(r.Context(), id, turn) {
+		if err := a.attachRedrawOffer(r.Context(), id, turn, followupPurpose(body), body); err != nil {
+			return err
+		}
+	}
+	if err := a.attachConversation(r, id, body); err != nil {
+		return err
+	}
+	if !followupBusy(body) {
+		a.finishIdem(r, scope, idemKey, body)
+	}
+	writeOK(w, body)
+	return nil
+}
+
+func (a *App) followupAnswered(ctx context.Context, readingID, turn int64) bool {
+	var n int
+	if err := a.Store.QueryRow(ctx, `SELECT count(*) FROM reading_messages
+		WHERE reading_id=$1 AND turn_id=$2 AND role='assistant' AND style IS DISTINCT FROM 'redraw'`, readingID, turn).Scan(&n); err != nil {
+		return false
+	}
+	return n > 0
+}
+
+func followupBusy(body map[string]any) bool {
+	msgs, _ := body["messages"].([]map[string]any)
+	for _, msg := range msgs {
+		if msg["pending"] == true && msg["style"] == "body" {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) clearPendingIdem(r *http.Request, scope, key string) {
@@ -780,6 +817,9 @@ func (a *App) storeFollowupAnswer(ctx context.Context, readingID, turn int64, us
 	body := map[string]any{"turn_id": turn, "bubbles": bubbles, "cards_unchanged": true}
 	if purpose != "" {
 		body["redraw_purpose"] = purpose
+		if _, err := a.ensureRedrawOffer(ctx, readingID, turn, purpose); err != nil {
+			return nil, err
+		}
 	}
 	return body, nil
 }
@@ -1405,12 +1445,68 @@ func (a *App) loadConversation(r *http.Request, id int64) ([]map[string]any, err
 	if text := strings.TrimSpace(interpretation); text != "" {
 		messages = append(messages, interpretationBody(text))
 	}
+	answered := map[int64]bool{}
+	asked := map[int64]bool{}
 	for _, item := range stored {
-		if msg := a.storedConversationMessage(r, item.turn, item.seq, item.role, item.kind, item.style, item.content); msg != nil {
-			messages = append(messages, msg)
+		if item.role == "user" {
+			asked[item.turn] = true
+		}
+		if item.role == "assistant" && item.style != "redraw" {
+			answered[item.turn] = true
 		}
 	}
+	var batch []map[string]any
+	cur := int64(-1)
+	flush := func(turn int64) {
+		messages = append(messages, batch...)
+		batch = nil
+		if turn < 0 || !asked[turn] || answered[turn] {
+			return
+		}
+		if extra := a.followupProgressMessage(r.Context(), id, turn); extra != nil {
+			messages = append(messages, extra)
+		}
+	}
+	for _, item := range stored {
+		if cur >= 0 && item.turn != cur {
+			flush(cur)
+		}
+		cur = item.turn
+		if msg := a.storedConversationMessage(r, item.turn, item.seq, item.role, item.kind, item.style, item.content); msg != nil {
+			batch = append(batch, msg)
+		}
+	}
+	if cur >= 0 {
+		flush(cur)
+	}
 	return messages, nil
+}
+
+func (a *App) followupProgressMessage(ctx context.Context, readingID, turn int64) map[string]any {
+	var status, partial string
+	err := a.Store.QueryRow(ctx, `SELECT status, COALESCE(partial_text,'') FROM ai_jobs
+		WHERE reading_id=$1 AND kind='followup' AND followup_turn=$2
+		ORDER BY id DESC LIMIT 1`, readingID, turn).Scan(&status, &partial)
+	if err != nil {
+		return map[string]any{
+			"kind": "interpretation", "from": "server", "style": "body",
+			"text": "", "pending": true, "turn_id": turn,
+		}
+	}
+	switch status {
+	case "running":
+		return map[string]any{
+			"kind": "interpretation", "from": "server", "style": "body",
+			"text": partial, "pending": true, "turn_id": turn,
+		}
+	case "failed":
+		return map[string]any{
+			"kind": "interpretation", "from": "server", "style": "error",
+			"text": "生成失败，可重试，未重新扣额度", "pending": false, "turn_id": turn,
+		}
+	default:
+		return nil
+	}
 }
 
 func labeledQuestion(text string) map[string]any {
