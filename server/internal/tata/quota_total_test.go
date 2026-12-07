@@ -2,6 +2,7 @@ package tata
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -191,19 +192,19 @@ func TestAppQuotaTotalLegacyBalanceNullTotal(t *testing.T) {
 func TestQuotaPercentRounding(t *testing.T) {
 	cases := []struct {
 		rem, total int
-		want       int
+		want       string
 	}{
-		{100, 150, 67},
-		{131, 150, 87},
-		{431, 450, 96},
-		{15, 20, 75},
-		{0, 150, 0},
-		{150, 150, 100},
+		{100, 150, "67%"},
+		{131, 150, "87%"},
+		{431, 450, "96%"},
+		{15, 20, "75%"},
+		{0, 150, "0%"},
+		{150, 150, "100%"},
 	}
 	for _, c := range cases {
 		got := quotaPercent(c.rem, c.total)
 		if got != c.want {
-			t.Fatalf("%d/%d = %#v want %d", c.rem, c.total, got, c.want)
+			t.Fatalf("%d/%d = %#v want %s", c.rem, c.total, got, c.want)
 		}
 	}
 	if quotaPercent(100, nil) != nil {
@@ -343,9 +344,9 @@ func assertQuotaProgressJSON(t *testing.T, raw []byte, wantRem, wantTotal int) {
 	if !ok {
 		t.Fatalf("quota_percent omitted: %s", raw)
 	}
-	wantPct := (wantRem*100 + wantTotal/2) / wantTotal
-	if int(pct.(float64)) != wantPct {
-		t.Fatalf("quota_percent=%v want %d: %s", pct, wantPct, raw)
+	wantPct := fmt.Sprintf("%d%%", (wantRem*100+wantTotal/2)/wantTotal)
+	if pct != wantPct {
+		t.Fatalf("quota_percent=%v want %s: %s", pct, wantPct, raw)
 	}
 }
 
