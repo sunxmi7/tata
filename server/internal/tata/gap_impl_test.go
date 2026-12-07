@@ -622,8 +622,14 @@ func TestAdminSpreadQuickQuestions(t *testing.T) {
 			break
 		}
 	}
-	if yesID == 0 || len(seeded) == 0 {
-		t.Fatalf("seeded yes_or_no questions missing")
+	if yesID == 0 || len(seeded) != 10 || seeded[4] != "我最近等待的机会会有进展吗？" {
+		t.Fatalf("seeded yes_or_no questions: %#v", seeded)
+	}
+	shown := listOne(t, ts, token, "/api/app/v1/explore/topics?theme_key=yes_or_no")
+	shownSpreads, _ := shown["spreads"].([]any)
+	shownQ, _ := shownSpreads[0].(map[string]any)["quick_questions"].([]any)
+	if len(shownQ) != 4 {
+		t.Fatalf("explore entry should show four questions: %#v", shownQ)
 	}
 
 	custom := []any{"运营改过的第一问？", "运营改过的第二问？"}

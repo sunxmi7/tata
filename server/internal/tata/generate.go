@@ -94,6 +94,11 @@ func buildInterpretPrompt(kind, question, themeTitle, spreadName, cards string, 
 	if spreadName != "" && !wroteSpread {
 		fmt.Fprintf(&b, "牌阵：%s\n", spreadName)
 	}
+	if kind == "explore" {
+		if note := exploreInterpretNote(themeTitle, spreadName); note != "" {
+			b.WriteString(note)
+		}
+	}
 	if block := formatPositionsBlock(kind, cards, positions); block != "" {
 		b.WriteString(block)
 	}
@@ -102,6 +107,31 @@ func buildInterpretPrompt(kind, question, themeTitle, spreadName, cards string, 
 		b.WriteString(block)
 	}
 	return b.String()
+}
+
+func exploreInterpretNote(themeTitle, spreadName string) string {
+	note := "每张牌按自己的牌位含义解读，不要只写通用牌义。结果写成倾向和建议，不要写成确定事实。涉及医疗、财务或法律时标明这不是专业意见。"
+	switch strings.TrimSpace(themeTitle) {
+	case "二选一":
+		note += "两条路径要公平比较，不要只夸其中一边。"
+	case "关系走向":
+		note += "合看双方状态和互动，不要收成猜对方心里怎么想。"
+	case "职业方向":
+		note += "把优势、阻碍和下一步行动连起来。"
+	case "穿搭灵感":
+		note += "把牌义转成具体的风格、色彩或搭配建议，不做预测。"
+	case "购物抉择":
+		note += "只帮助分辨需求和取舍，不替代真实商品比较或比价。"
+	case "身心关照":
+		note += "不做医学判断。"
+	case "内心需求":
+		if strings.Contains(spreadName, "阴影") {
+			note += "这是在看反复出现的内在模式，不能写成心理诊断。"
+		}
+	case "人际相处":
+		note += "用于朋友、同事或家庭互动，不要写成亲密关系主线。"
+	}
+	return note + "\n"
 }
 
 func parseDrawnCards(cardsJSON string) []drawnCard {

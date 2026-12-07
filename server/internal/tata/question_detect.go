@@ -229,6 +229,20 @@ func sceneTitle(scene string) string {
 	return scene
 }
 
+// acceptExploreQuestion keeps only gibberish and incomprehensible input.
+// A readable explore question is not judged as too broad.
+func acceptExploreQuestion(det questionDetectResult) questionDetectResult {
+	if det.Kind == questionInvalid {
+		return det
+	}
+	det.Kind = questionSpecific
+	det.Scenes = nil
+	det.TimeScope = ""
+	det.Locked = true
+	det.DetectText = "这个问题可以用来解读。"
+	return det
+}
+
 // exploreThemeToScene maps explore theme_key onto preset_questions.scene.
 // Moment themes (yes_or_no / either_or) have no 六类 scene lock.
 func exploreThemeToScene(themeKey string) string {

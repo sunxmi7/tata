@@ -81,6 +81,9 @@ func TestBuildInterpretPromptExploreUsesTheme(t *testing.T) {
 	if !strings.Contains(out, "牌阵：单张是非牌阵") {
 		t.Fatalf("missing spread: %s", out)
 	}
+	if !strings.Contains(out, "不要写成确定事实") {
+		t.Fatalf("missing explore boundary: %s", out)
+	}
 	if !strings.Contains(out, "牌面：") {
 		t.Fatalf("missing cards: %s", out)
 	}

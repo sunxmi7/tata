@@ -880,7 +880,10 @@ func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) err
 			return err
 		}
 	}
-	det := applyExploreThemeLock(detectQuestion(question), themeKey)
+	det := detectQuestion(question)
+	if themeKey != "" {
+		det = acceptExploreQuestion(det)
+	}
 	reasonTitle := "为什么建议修改？"
 	switch det.Kind {
 	case questionSpecific:

@@ -156,21 +156,27 @@ func TestQuestionSuggestionsVaryByInput(t *testing.T) {
 		}
 	}
 
-	// Explore theme_key locks recommendations to that scene even if wording looks like love.
+	// Explore only blocks gibberish. A readable question is accepted and not rewritten for being broad.
 	locked := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{
 		"question": "我和他最近怎么样？", "theme_key": "career",
 	})
-	lockedRec := recommendTexts(t, locked)
-	if len(lockedRec) == 0 {
-		t.Fatalf("theme-locked recommendations empty")
+	if len(recommendTexts(t, locked)) != 0 {
+		t.Fatalf("explore should not rewrite a readable question: %#v", locked)
 	}
-	if sameStringSlice(lockedRec, loveRec) {
-		t.Fatalf("theme_key=career should override love lexicon: %v", lockedRec)
+	if status := detectStatus(t, locked); status != string(questionSpecific) {
+		t.Fatalf("explore detect status: %s", status)
 	}
-	for _, text := range lockedRec {
-		if strings.Contains(text, "感情") || strings.Contains(text, "关系") || strings.Contains(text, "TA") {
-			t.Fatalf("theme_key=career must not recommend relationship lines: %v", lockedRec)
-		}
+	wide := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{
+		"question": "最近怎么样", "theme_key": "yes_or_no",
+	})
+	if status := detectStatus(t, wide); status != string(questionSpecific) {
+		t.Fatalf("explore should not mark a readable question broad: %s", status)
+	}
+	gibberish := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{
+		"question": "！！！", "theme_key": "yes_or_no",
+	})
+	if status := detectStatus(t, gibberish); status != string(questionInvalid) {
+		t.Fatalf("explore gibberish status: %s", status)
 	}
 	if msg, _ := call(t, ts, "", http.MethodPost, "/api/app/v1/question-suggestions", map[string]any{
 		"question": "最近怎么样", "theme_key": "nope",
@@ -202,6 +208,18 @@ func TestParseRewriteSuggestions(t *testing.T) {
 	if len(got) != 3 || got[0].body != "最近工作还顺利吗？" || got[2].body != "这份工作还要坚持吗？" {
 		t.Fatalf("%#v", got)
 	}
+}
+
+func detectStatus(t *testing.T, payload map[string]any) string {
+	t.Helper()
+	for _, item := range messageList(t, payload) {
+		if item["style"] == "detect" {
+			status, _ := item["detection_status"].(string)
+			return status
+		}
+	}
+	t.Fatalf("detect message missing: %#v", payload)
+	return ""
 }
 
 func recommendTexts(t *testing.T, payload map[string]any) []string {

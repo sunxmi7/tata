@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"math/rand"
 	"net/http"
 	"strings"
 )
@@ -191,11 +192,34 @@ func (a *App) appPresetQuestions(w http.ResponseWriter, r *http.Request) error {
 	for _, d := range presetSceneDefs {
 		scenes = append(scenes, map[string]any{"scene": d.scene, "title": T(r.Context(), d.title)})
 	}
+	bank := make([]map[string]any, 0, len(featured)+len(backup))
+	bank = append(bank, featured...)
+	bank = append(bank, backup...)
 	writeOK(w, map[string]any{
 		"featured":      featured,
 		"backup":        backup,
+		"display":       samplePresetDisplay(bank, 4),
 		"scenes":        scenes,
 		"more_per_page": more,
 	})
 	return nil
+}
+
+// samplePresetDisplay picks four questions for the homepage and explore entry.
+// Each request reshuffles. Banks shorter than four are returned whole.
+func samplePresetDisplay(items []map[string]any, n int) []map[string]any {
+	if n <= 0 || len(items) == 0 {
+		return []map[string]any{}
+	}
+	if len(items) <= n {
+		out := make([]map[string]any, len(items))
+		copy(out, items)
+		return out
+	}
+	order := rand.Perm(len(items))
+	out := make([]map[string]any, n)
+	for i := 0; i < n; i++ {
+		out[i] = items[order[i]]
+	}
+	return out
 }

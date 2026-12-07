@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	mrand "math/rand"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -69,7 +70,7 @@ func (a *App) appExploreTopics(w http.ResponseWriter, r *http.Request) error {
 		item.Spreads = append(item.Spreads, map[string]any{
 			"id": id, "name": T(r.Context(), name), "card_count": count,
 			"short_sentence": T(r.Context(), short), "description": T(r.Context(), desc),
-			"positions": json.RawMessage(positions), "quick_questions": json.RawMessage(questions),
+			"positions": json.RawMessage(positions), "quick_questions": sampleQuickQuestions(questions, 4),
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -95,6 +96,24 @@ func (a *App) appExploreTopics(w http.ResponseWriter, r *http.Request) error {
 	}
 	writeOK(w, map[string]any{"themes": out})
 	return nil
+}
+
+// sampleQuickQuestions shows four questions from the spread bank on each request.
+// Shorter banks are returned whole, in their stored order.
+func sampleQuickQuestions(raw string, n int) json.RawMessage {
+	var items []json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &items); err != nil || n <= 0 || len(items) <= n {
+		if json.Valid([]byte(raw)) {
+			return json.RawMessage(raw)
+		}
+		return json.RawMessage(`[]`)
+	}
+	mrand.Shuffle(len(items), func(i, j int) { items[i], items[j] = items[j], items[i] })
+	b, err := json.Marshal(items[:n])
+	if err != nil {
+		return json.RawMessage(raw)
+	}
+	return b
 }
 
 func (a *App) appRedeem(w http.ResponseWriter, r *http.Request) error {
