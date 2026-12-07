@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 type questionKind string
@@ -151,6 +152,32 @@ func isSpecificQuestion(q string) bool {
 		if containsAny(q, "会", "能", "该", "要", "适合", "应该", "可以", "愿意", "想", "敢", "值得", "联系", "表白", "分手", "复合", "接受", "去", "留", "买", "换", "表白") {
 			return true
 		}
+	}
+	return isDirectedAsk(q)
+}
+
+// isDirectedAsk treats a question as specific when it already names the ask,
+// matching the preset bank and the explore quick-question bank.
+// A bare topic or a short fortune phrase stays broad: "工作", "最近事业运势", "最近运势如何".
+func isDirectedAsk(q string) bool {
+	n := utf8.RuneCountInString(q)
+	if n >= 6 && containsAny(q,
+		"什么", "哪些", "哪个", "哪种", "哪里", "哪儿", "哪一", "哪方面",
+		"为什么", "为何", "是否", "是不是", "有没有",
+	) {
+		return true
+	}
+	// 怎么/怎样/如何 also cover 怎么样. Length keeps "最近运势如何" broad.
+	// 无论如何 is not an interrogative.
+	if n >= 8 && containsAny(strings.ReplaceAll(q, "无论如何", ""), "怎么", "怎样", "如何") {
+		return true
+	}
+	if n >= 8 && strings.Contains(q, "还是") && !strings.Contains(q, "还是不是") {
+		return true
+	}
+	trimmed := strings.TrimRight(q, "？?！!。．.、 ")
+	if utf8.RuneCountInString(trimmed) >= 8 && (strings.HasSuffix(trimmed, "吗") || strings.HasSuffix(trimmed, "麼") || strings.HasSuffix(trimmed, "么")) {
+		return true
 	}
 	return false
 }

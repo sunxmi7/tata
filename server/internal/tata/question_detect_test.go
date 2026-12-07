@@ -19,9 +19,12 @@ func TestDetectQuestionKinds(t *testing.T) {
 		{"他现在对我是什么感觉？", questionSpecific},
 		{"这次考试能顺利通过吗？", questionSpecific},
 		{"我接下来三个月会有新的工作机会吗？", questionSpecific},
+		{"接下来三个月，我的财务状况会有什么变化？", questionSpecific},
+		{"我最近的学习状态怎么样？", questionSpecific},
+		{"我最近的工作怎么样？", questionSpecific},
 		{"工作", questionBroad},
-		{"我最近的工作怎么样？", questionBroad},
 		{"我想问11月份的运势", questionBroad},
+		{"最近运势如何", questionBroad},
 		{"我和男朋友最近总吵架，还要不要继续", questionSpecific},
 	}
 	for _, tc := range cases {
@@ -51,6 +54,34 @@ func TestDetectQuestionKinds(t *testing.T) {
 	}
 	if exploreThemeToScene("career") != "career" || exploreThemeToScene("yes_or_no") != "" {
 		t.Fatalf("explore theme mapping")
+	}
+	intent, structure, dual := inferIntentStructure("接下来三个月，我的财务状况会有什么变化？")
+	if intent != "I04A" || structure != "S02" || dual {
+		t.Fatalf("finance trend intent: %s %s dual=%v", intent, structure, dual)
+	}
+	step, stepStructure, _ := inferIntentStructure("如果我主动迈出一步，事情会有什么变化？")
+	if step != "I04A" || stepStructure != "S02" {
+		t.Fatalf("change without 接下来: %s %s", step, stepStructure)
+	}
+}
+
+func TestQuestionBanksAreSpecific(t *testing.T) {
+	for _, item := range loadSeedContent().Questions {
+		if !isSpecificQuestion(item.Body) {
+			t.Errorf("preset %s should be specific: %s", item.QuestionID, item.Body)
+		}
+	}
+	for _, spread := range prdExploreSpreads() {
+		for _, q := range splitQuestions(spread.Questions) {
+			if !isSpecificQuestion(q) {
+				t.Errorf("%s/%s should be specific: %s", spread.Key, spread.Name, q)
+			}
+		}
+	}
+	for _, q := range []string{"工作", "我想问11月份的运势", "最近事业运势", "最近运势如何", "最近怎么样"} {
+		if isSpecificQuestion(q) {
+			t.Errorf("%s should stay broad", q)
+		}
 	}
 }
 

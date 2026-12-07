@@ -155,6 +155,20 @@ func TestRecommendLocalMatchAPI(t *testing.T) {
 		t.Fatalf("reason: %#v", payload["reason"])
 	}
 
+	trend := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "接下来三个月，我的财务状况会有什么变化？", "type": "normal"})
+	trendRec := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/recommend", asID(trend["id"])), map[string]any{})
+	trendItems, _ := trendRec["recommended_spreads"].([]any)
+	if trendRec["match_status"] != matchStatusMatched || trendRec["main_intent"] != "I04A" || len(trendItems) != 2 {
+		t.Fatalf("finance trend recommend: %#v", trendRec)
+	}
+	trendBadge, trendOther := trendItems[0].(map[string]any), trendItems[1].(map[string]any)
+	if trendBadge["recommended"] != true || trendOther["recommended"] != false {
+		t.Fatalf("trend should badge one spread: %#v %#v", trendBadge, trendOther)
+	}
+	if trendBadge["category"] == trendOther["category"] {
+		t.Fatalf("trend zones should differ: %#v %#v", trendBadge, trendOther)
+	}
+
 	broad := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "最近运势如何", "type": "normal"})
 	broadRec := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/recommend", asID(broad["id"])), map[string]any{})
 	if broadRec["match_status"] != matchStatusInputNotMatchable {
