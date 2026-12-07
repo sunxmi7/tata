@@ -306,15 +306,19 @@ func TestAsyncDailyAndYearlyAcceptBeforeModel(t *testing.T) {
 	yearToken, yearUID := registerUser(t, ts, store, "asyncyear")
 	setMember(t, store, yearUID, "month")
 	setQuota(t, store, yearUID, 8)
-	msg, _ = doCall(t, ts, yearToken, http.MethodPost, "/api/app/v1/yearly-reports/2026/generate", map[string]any{})
-	if !strings.Contains(msg, "基本信息") {
-		t.Fatalf("yearly before profile: %s", msg)
-	}
-	if _, err := store.Exec(t.Context(), `UPDATE yearly_reports
-		SET birth_date='1991-05-20', birth_time='08:30', birth_place='上海', gender='女性', profile_at=now(),
-			rhythm_cards='[{"name":"愚者"}]', domain_cards='[{"name":"太阳"}]', report='', report_status='pending', updated_at=now()
-		WHERE user_id=$1 AND year=2026`, yearUID); err != nil {
+	if _, err := store.Exec(t.Context(), `INSERT INTO yearly_reports(user_id, year, unlocked, unlock_source, unlocked_at)
+		VALUES ($1, 2026, true, 'purchase', now())`, yearUID); err != nil {
 		t.Fatal(err)
+	}
+	msg, _ = doCall(t, ts, yearToken, http.MethodPost, "/api/app/v1/yearly-reports/2026/generate", map[string]any{})
+	if !strings.Contains(msg, "十二宫") {
+		t.Fatalf("yearly before cards: %s", msg)
+	}
+	if rhythm := create(t, ts, yearToken, "/api/app/v1/yearly-reports/2026/rhythm", map[string]any{}); rhythm["step"] != "domains" {
+		t.Fatalf("yearly rhythm: %#v", rhythm["step"])
+	}
+	if seasons := create(t, ts, yearToken, "/api/app/v1/yearly-reports/2026/domains", map[string]any{}); seasons["step"] != "generate" {
+		t.Fatalf("yearly seasons: %#v", seasons["step"])
 	}
 	setDiamondCost(t, store, 1)
 	DemoHold.Store(int64(800 * time.Millisecond))

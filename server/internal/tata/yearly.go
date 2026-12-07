@@ -158,9 +158,6 @@ func (a *App) yearlyDraw(w http.ResponseWriter, r *http.Request, kind string) er
 	if err != nil {
 		return err
 	}
-	if !row.profileAt.Valid {
-		return biz("请先填写基本信息")
-	}
 	mode := strings.TrimSpace(req.Mode)
 	if mode == "" {
 		if len(req.Numbers) > 0 {
@@ -418,7 +415,7 @@ func (a *App) attachYearlyFlow(ctx context.Context, r *http.Request, uid int64, 
 		// Member virtual unlock must still have been persisted by buildYearlyReport.
 		row.unlocked = true
 	}
-	step := yearlyStep(unlocked, profileDone, len(houses), len(seasons), row.reportStatus)
+	step := yearlyStep(unlocked, len(houses), len(seasons), row.reportStatus)
 	view["step"] = step
 	view["usage_status"] = yearlyUsageStatus(unlocked, row.reportStatus)
 	view["unlocked_at"] = nullTime(row.unlockedAt)
@@ -441,7 +438,7 @@ func (a *App) attachYearlyFlow(ctx context.Context, r *http.Request, uid int64, 
 	}
 	view["fail_reason"] = localizeString(ctx, nullString(row.failReason))
 	view["steps"] = []map[string]any{
-		{"key": "profile", "title": T(ctx, "填写基本信息"), "done": profileDone},
+		{"key": "profile", "title": T(ctx, "填写基本信息"), "done": true},
 		{"key": "rhythm", "title": T(ctx, "抽取十二宫牌阵"), "done": len(houses) == 12, "required": 12, "drawn": len(houses)},
 		{"key": "domains", "title": T(ctx, "抽取四季牌阵"), "done": len(seasons) == 4, "required": 4, "drawn": len(seasons)},
 		{"key": "generate", "title": T(ctx, "生成年度报告"), "done": row.reportStatus == "ready"},
@@ -449,12 +446,9 @@ func (a *App) attachYearlyFlow(ctx context.Context, r *http.Request, uid int64, 
 	return nil
 }
 
-func yearlyStep(unlocked, profile bool, houseN, seasonN int, reportStatus string) string {
+func yearlyStep(unlocked bool, houseN, seasonN int, reportStatus string) string {
 	if !unlocked {
 		return "locked"
-	}
-	if !profile {
-		return "profile"
 	}
 	if houseN < 12 {
 		return "rhythm"
@@ -554,9 +548,6 @@ func parseYearlyBirthPlace(raw string) (string, error) {
 }
 
 func yearlyDrawReady(row yearlyRow) error {
-	if !row.profileAt.Valid {
-		return biz("请先填写基本信息")
-	}
 	if strings.TrimSpace(row.rhythmJSON) == "" {
 		return biz("请先抽完十二宫牌阵")
 	}

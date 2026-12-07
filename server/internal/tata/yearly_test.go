@@ -28,14 +28,10 @@ func TestYearlyFlowTwelvePlusFour(t *testing.T) {
 		t.Fatal(err)
 	}
 	open := listOne(t, ts, token, "/api/app/v1/yearly-reports/2026")
-	if open["step"] != "profile" || open["unlocked"] != true {
+	if open["step"] != "rhythm" || open["unlocked"] != true {
 		t.Fatalf("after year card: %#v", open)
 	}
 
-	msg, _ = call(t, ts, token, http.MethodPost, "/api/app/v1/yearly-reports/2026/rhythm", map[string]any{})
-	if !strings.Contains(msg, "基本信息") {
-		t.Fatalf("rhythm before profile: %s", msg)
-	}
 	msg, _ = call(t, ts, token, http.MethodPut, "/api/app/v1/yearly-reports/2026/profile", map[string]any{
 		"birth_date": "2099-01-01",
 	})
