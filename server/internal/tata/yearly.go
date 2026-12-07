@@ -52,6 +52,7 @@ type yearlyRow struct {
 	reportStatus string
 	failReason   sql.NullString
 	generatedAt  sql.NullTime
+	updatedAt    time.Time
 }
 
 // yearlyUsageStatus is the App/Admin unified usage field for the yearly entitlement record.
@@ -254,11 +255,7 @@ func (a *App) appYearlyGenerate(w http.ResponseWriter, r *http.Request) error {
 	if err := a.chargeYearlyGenerate(r.Context(), uid, year); err != nil {
 		return err
 	}
-	run, err := a.ensureYearlyJob(r.Context(), uid, year, row)
-	if err != nil {
-		return err
-	}
-	if err := run.wait(r.Context()); err != nil {
+	if _, err := a.ensureYearlyJob(r.Context(), uid, year, row); err != nil {
 		return err
 	}
 	view, err := a.buildYearlyReport(r.Context(), uid, year, r)
@@ -380,10 +377,10 @@ func (a *App) ensureYearlyRow(ctx context.Context, uid int64, year int, source s
 func (a *App) loadYearlyRow(ctx context.Context, uid int64, year int) (yearlyRow, error) {
 	var row yearlyRow
 	err := a.Store.QueryRow(ctx, `SELECT unlocked, unlock_source, unlocked_at, COALESCE(birth_date,''), COALESCE(birth_time,''), COALESCE(birth_place,''), COALESCE(gender,''), profile_at,
-		COALESCE(rhythm_cards,''), COALESCE(domain_cards,''), COALESCE(report,''), COALESCE(report_status,'pending'), fail_reason, generated_at
+		COALESCE(rhythm_cards,''), COALESCE(domain_cards,''), COALESCE(report,''), COALESCE(report_status,'pending'), fail_reason, generated_at, updated_at
 		FROM yearly_reports WHERE user_id=$1 AND year=$2`, uid, year).Scan(
 		&row.unlocked, &row.source, &row.unlockedAt, &row.birthDate, &row.birthTime, &row.birthPlace, &row.gender, &row.profileAt,
-		&row.rhythmJSON, &row.domainJSON, &row.report, &row.reportStatus, &row.failReason, &row.generatedAt)
+		&row.rhythmJSON, &row.domainJSON, &row.report, &row.reportStatus, &row.failReason, &row.generatedAt, &row.updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return yearlyRow{reportStatus: "pending"}, nil
 	}
@@ -439,6 +436,9 @@ func (a *App) attachYearlyFlow(ctx context.Context, r *http.Request, uid int64, 
 	view["report"] = nullableConfig(row.report)
 	view["report_status"] = row.reportStatus
 	view["generated_at"] = nullTime(row.generatedAt)
+	if !row.updatedAt.IsZero() {
+		view["updated_at"] = row.updatedAt
+	}
 	view["fail_reason"] = localizeString(ctx, nullString(row.failReason))
 	view["steps"] = []map[string]any{
 		{"key": "profile", "title": T(ctx, "填写基本信息"), "done": profileDone},

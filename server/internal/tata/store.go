@@ -704,6 +704,7 @@ ALTER TABLE yearly_reports ADD COLUMN IF NOT EXISTS report TEXT NOT NULL DEFAULT
 ALTER TABLE yearly_reports ADD COLUMN IF NOT EXISTS report_status TEXT NOT NULL DEFAULT 'pending';
 ALTER TABLE yearly_reports ADD COLUMN IF NOT EXISTS fail_reason TEXT;
 ALTER TABLE yearly_reports ADD COLUMN IF NOT EXISTS generated_at TIMESTAMPTZ;
+ALTER TABLE yearly_reports ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
 ALTER TABLE yearly_reports DROP CONSTRAINT IF EXISTS yearly_reports_report_status_chk;
 ALTER TABLE yearly_reports ADD CONSTRAINT yearly_reports_report_status_chk
   CHECK (report_status IN ('pending','generating','ready','failed'));

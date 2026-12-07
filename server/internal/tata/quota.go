@@ -1917,7 +1917,7 @@ func (a *App) resumeOne(ctx context.Context, uid, readingID int64, key, action, 
 	case resumeFollowup:
 		turn, err := followupTurn(key)
 		if err == nil && strings.TrimSpace(payload) != "" {
-			if _, err := a.answerFollowup(ctx, readingID, uid, turn, payload); err == nil {
+			if _, err := a.ensureFollowupJob(ctx, readingID, uid, turn, payload); err == nil {
 				generated = true
 			}
 		}
