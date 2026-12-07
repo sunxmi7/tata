@@ -1344,7 +1344,7 @@ COMMENT ON TABLE help_categories IS '帮助中心分类。对应 GET /help/categ
 COMMENT ON TABLE help_articles IS '帮助文章。使用与占卜、账号与设置按 Pixso 1034:621 写入。管理端运营文案可改分类名、增删问题和排序。';
 COMMENT ON COLUMN iap_skus.copy IS '价位附带运营文案。年卡用于专属活动权益；空则 benefits.campaign_perk.copy_status=pending。';
 COMMENT ON COLUMN iap_skus.is_recommended IS 'App 推荐角标。true 展示推荐；false/缺省不展示。种子年卡 true。';
-COMMENT ON TABLE app_config IS '无独立表的运营配置。key 如 yearly.2026.theme、card.thumbnail_template（{id}/{name}）、card.thumbnail_default。单牌名/宜/图在 cards 表。缩略图都未配时 App 返回内置 /uploads/card-default.png。对应 GET/PUT /copy/{kind}。';
+COMMENT ON TABLE app_config IS '无独立表的运营配置。key 如 yearly.2026.theme、card.thumbnail_template（{id}/{name}）、card.thumbnail_default、contact.wechat_qr。单牌名/宜/图在 cards 表。缩略图都未配时 App 返回内置 /uploads/card-default.png。联系我们二维码空则 GET /contact 的 wechat_qr_url 为 null。对应 GET/PUT /copy/{kind}。';
 COMMENT ON TABLE cards IS '单牌目录。种子 78 张 Rider-Waite（id 0-77，愚者=0）。管理端 GET/POST /cards、PUT /cards/{id}；App 读缩略图/宜/多语言名。抽牌仍按 deck() 0-77。';
 COMMENT ON COLUMN cards.name IS '简体中文牌名，抽牌 JSON 与 i18n msgid 的稳定键。创建后不可改。';
 COMMENT ON COLUMN cards.yi IS '今日一牌正位「宜」的运营覆盖。空则用 upright_yi。';

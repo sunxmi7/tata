@@ -248,6 +248,8 @@ func (a *App) adminGetCopy(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	case "legal":
 		return a.copyLegal(w, r)
+	case "contact":
+		return a.copyContact(w, r)
 	default:
 		return biz("文案类型不正确")
 	}
@@ -540,6 +542,10 @@ func (a *App) adminPutCopy(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		a.Store.audit(r.Context(), act.id, "update", "copy", kind, code)
+	case "contact":
+		if err := a.putCopyContact(r, act.id); err != nil {
+			return err
+		}
 	default:
 		return biz("文案类型不正确")
 	}

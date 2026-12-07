@@ -5300,6 +5300,14 @@ components:
         code:
           type: string
           description: 邀请人 6 位 public_id。纯数字账号 id 无效。自己的码、不存在、或已经绑定过会失败。
+    ContactInfo:
+      type: object
+      additionalProperties: false
+      properties:
+        wechat_qr_url:
+          type: string
+          nullable: true
+          description: 客服微信二维码图片地址。未配置为 null。/uploads 路径返回当前主机的绝对地址。
     LegalDocs:
       type: object
       properties:
@@ -6033,6 +6041,29 @@ paths:
                           data:
                             $ref: "#/components/schemas/LegalDocs"
                   - $ref: "#/components/schemas/ErrorEnvelope"
+  /api/app/v1/contact:
+    get:
+      tags: [登录绑定]
+      operationId: appContact
+      summary: 联系我们
+      description: |
+        公开，不需要登录。返回客服微信二维码图片地址。
+        地址存在 app_config 的 contact.wechat_qr，由管理端 PUT /api/admin/v1/copy/contact 写入。
+        未配置时 data.wechat_qr_url 为 null。/uploads/... 会拼成当前请求的完整地址。
+      responses:
+        "200":
+          description: data 为 ContactInfo。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/SuccessMeta"
+                      - type: object
+                        properties:
+                          data:
+                            $ref: "#/components/schemas/ContactInfo"
+                  - $ref: "#/components/schemas/ErrorEnvelope"
   /api/app/v1/invites:
     get:
       tags: [活动]
@@ -6195,6 +6226,7 @@ paths:
         `{question:<body>, type:normal, source:preset}`（可选 draw_mode）→
         `skip_detect=true`、`continue=spread`，不要只填入输入框、也不要再走 `/question-suggestions`。
         手输问题才走检测流程。详见 `docs/app-conversation.md` 流程 A。
+        `display` 每次从当前题库随机取 4 条，供首页和探索入口展示。featured、backup 仍是完整题库。
 
         **featured（首屏默认 15 条，单独数组，混合排列，UI 可不展示分类标签）：**
         1. featured_01 growth 最近的我，最需要关注什么？
@@ -7832,7 +7864,9 @@ paths:
         公开，不需要登录。普通占卜牌阵走 GET /spreads，不在这里。
         不传 theme_key：返回 11 个主题摘要（themes，不含 spreads）。
         传 theme_key：返回该主题详情（含 spreads[].quick_questions / positions）。未知键返回「探索主题不存在」。
+        每套牌阵题库 10 条。本接口每次从该题库随机返回最多 4 条；管理端仍返回全量。
         Yes or No / 二选一等入口的快捷问题取自对应主题 spreads[].quick_questions，不走 GET /preset-questions。
+        带 theme_key 调用问题检测时，只拦截乱码和无法理解的输入，不因为问题偏宽而要求改写。
         点选快捷问题后应立刻 POST /readings（type/source=explore + theme_key + question），直接建单，不要只填入输入框。
         列表契约与 examples 以 openapi-app.yaml 同 path 为准（仅 themes，无 groups）。
       parameters:
@@ -9699,7 +9733,7 @@ paths:
       operationId: adminGetCopy
       summary: 读取运营文案
       description: |
-        kind 为 yearly、cards、help、campaigns、decks、legal。
+        kind 为 yearly、cards、help、campaigns、decks、legal、contact。
         年运存在 app_config（yearly.{year}.{section}）。单牌目录在 cards 表；GET/PUT copy/cards 仍可用，写 yi/thumbnail 进 cards，模板/默认图仍在 app_config。
         牌组风格在 decks 表（含 description / tags）；帮助、活动改已有表。会员专属活动文案在 iap_skus.copy，不走本接口。
         legal 只读：正文来自仓库 legal/*.md，可选 query lang（zh-Hans / zh-Hant / en / ja / ko），缺省按 Accept-Language。
@@ -9711,7 +9745,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [yearly, cards, help, campaigns, decks, legal]
+            enum: [yearly, cards, help, campaigns, decks, legal, contact]
         - name: year
           in: query
           required: false
@@ -9743,7 +9777,7 @@ paths:
       tags: [管理端内容]
       operationId: adminPutCopy
       summary: 保存运营文案
-      description: 需要 role=admin。yearly 写 app_config；cards 写 cards 表（yi/thumbnail）与模板/默认图；decks 写牌组风格（name/back_url/description/tags；cover_url|thumbnail 为可选残留，管理端 UI 不再上传封面）与可选 faces[{card_id,image_url}]（写入 deck_faces，至少保留一套启用）；help 可改分类名和排序，或改已有问题的标题、正文、排序；campaigns 更新已有表。legal 不可写（改仓库 md）。新建帮助问题用 POST /copy/help，删除用 DELETE /copy/help/{article_id}。
+      description: 需要 role=admin。yearly 写 app_config；cards 写 cards 表（yi/thumbnail）与模板/默认图；decks 写牌组风格（name/back_url/description/tags；cover_url|thumbnail 为可选残留，管理端 UI 不再上传封面）与可选 faces[{card_id,image_url}]（写入 deck_faces，至少保留一套启用）；help 可改分类名和排序，或改已有问题的标题、正文、排序；campaigns 更新已有表。contact 写 app_config 的 contact.wechat_qr，请求体 wechat_qr_url 为 /uploads/... 或 http(s) 图片地址，空字符串清空。legal 不可写（改仓库 md）。新建帮助问题用 POST /copy/help，删除用 DELETE /copy/help/{article_id}。
       parameters:
         - $ref: "#/components/parameters/Authorization"
         - name: kind
@@ -9751,7 +9785,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [yearly, cards, help, campaigns, decks]
+            enum: [yearly, cards, help, campaigns, decks, contact]
       requestBody:
         required: true
         content:

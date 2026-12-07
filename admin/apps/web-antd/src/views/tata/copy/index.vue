@@ -1,10 +1,13 @@
 <script lang="ts" setup>
+import type { UploadFile } from 'ant-design-vue';
+
 import { onMounted, ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
 
-import { Button, Form, Input, InputNumber, Popconfirm, Table, Tabs, message } from 'ant-design-vue';
+import { Button, Form, Input, InputNumber, Popconfirm, Table, Tabs, Upload, message } from 'ant-design-vue';
 
+import { fileListFromURL, fileListToURL, imageUploadProps } from '#/api/core/upload';
 import { createCopy, deleteCopy, getCopy, updateCopy } from '#/api/tata';
 
 import { hasTataWrite } from '../access';
@@ -15,6 +18,7 @@ const yearly = ref<Record<string, unknown>>({});
 const cards = ref<Record<string, unknown>[]>([]);
 const helpCategories = ref<Record<string, any>[]>([]);
 const campaigns = ref<Record<string, unknown>[]>([]);
+const contactFiles = ref<UploadFile[]>([]);
 const saving = ref(false);
 
 async function loadYearly() {
@@ -38,6 +42,40 @@ function setHelp(data: Record<string, unknown>) {
 async function loadCampaigns() {
   const data = await getCopy('campaigns');
   campaigns.value = (data.items as Record<string, unknown>[]) || [];
+}
+
+function contactURL(data: Record<string, unknown>) {
+  return typeof data.wechat_qr_url === 'string' ? data.wechat_qr_url : '';
+}
+
+async function loadContact() {
+  const data = await getCopy('contact');
+  contactFiles.value = fileListFromURL(contactURL(data));
+}
+
+function setContactFiles(list: UploadFile[]) {
+  contactFiles.value = list.slice(-1);
+}
+
+async function saveContact() {
+  if (contactFiles.value.some((file) => file.status === 'uploading')) {
+    message.warning('图片还在上传');
+    return;
+  }
+  if (contactFiles.value.some((file) => file.status === 'error')) {
+    message.error('图片上传失败，请重新上传');
+    return;
+  }
+  saving.value = true;
+  try {
+    const data = await updateCopy('contact', {
+      wechat_qr_url: fileListToURL(contactFiles.value),
+    });
+    contactFiles.value = fileListFromURL(contactURL(data));
+    message.success('已保存微信二维码');
+  } finally {
+    saving.value = false;
+  }
 }
 
 async function saveYearly() {
@@ -133,13 +171,13 @@ async function addCampaign() {
 }
 
 onMounted(async () => {
-  await Promise.all([loadYearly(), loadCards(), loadHelp(), loadCampaigns()]);
+  await Promise.all([loadYearly(), loadCards(), loadHelp(), loadCampaigns(), loadContact()]);
 });
 </script>
 
 <template>
   <Page
-    description="年运、今日一牌「宜」、帮助、活动。单牌文案在「牌目录」，风格套图在「牌组」，售价在「价位」。"
+    description="年运、今日一牌「宜」、帮助、活动、联系我们。单牌文案在「牌目录」，风格套图在「牌组」，售价在「价位」。"
     title="配置文案"
   >
     <Tabs>
@@ -247,6 +285,21 @@ onMounted(async () => {
             </template>
           </template>
         </Table>
+      </Tabs.TabPane>
+      <Tabs.TabPane key="contact" tab="联系我们">
+        <Form layout="vertical" class="max-w-xl">
+          <Form.Item label="微信二维码" extra="上传后点保存。删掉图片再保存，App 不再展示。">
+            <Upload
+              v-bind="imageUploadProps('misc')"
+              :disabled="!canWrite"
+              :file-list="contactFiles"
+              @update:file-list="(list) => setContactFiles(list as UploadFile[])"
+            >
+              上传
+            </Upload>
+          </Form.Item>
+          <Button v-if="canWrite" type="primary" :loading="saving" @click="saveContact">保存</Button>
+        </Form>
       </Tabs.TabPane>
     </Tabs>
   </Page>

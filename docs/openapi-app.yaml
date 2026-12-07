@@ -4,7 +4,7 @@
 # 服务地址默认 http://127.0.0.1:8080。需要登录的接口在 Headers 加 Authorization: Bearer <accessToken>。
 # 分组口径（2026-11-06）：tag 已按 Pixso 定稿「手机界面」总览（节点 619:7）的 UI 模块划分，
 #   导入 Apifox 后文件夹=UI 模块。共用接口（如 /quota、/uploads）挂到多个模块下。
-#   月度报告/年度运势已补只读接口；语言/关于塔塔 仍无专用 path。
+#   月度报告/年度运势已补只读接口；语言仍无专用 path。关于塔塔的联系我们见 GET /contact。
 # 说明同时见 docs/README.md。
 openapi: 3.0.3
 info:
@@ -128,7 +128,7 @@ tags:
   - name: 语言
     description: 语言偏好不上云（Q-B2）。无 profile.locale，客户端本地保存，请求携带 Accept-Language / X-Language。
   - name: 关于塔塔
-    description: 版本、协议、分享、检查更新等由客户端与静态资源承载，无专用 App 接口。
+    description: 联系我们返回客服微信二维码（GET /contact，公开）。版本、分享、检查更新仍由客户端与静态资源承载。用户协议与隐私政策见 GET /legal。
   - name: 我的小组件
     description: 桌面/锁屏小组件。首版纯客户端渲染（Q-B14），内容复用今日一牌 POST /daily，不单开同步 path。
 paths:
@@ -541,6 +541,30 @@ paths:
                           data:
                             $ref: '#/components/schemas/LegalDocs'
                   - $ref: '#/components/schemas/ErrorEnvelope'
+  /api/app/v1/contact:
+    get:
+      tags: [关于塔塔]
+      operationId: appContact
+      summary: 联系我们
+      description: |
+        公开，不需要登录。返回客服微信二维码图片地址。
+        地址存在 app_config 的 contact.wechat_qr，由管理端 PUT /api/admin/v1/copy/contact 写入。
+        未配置时 data.wechat_qr_url 为 null，客户端不展示二维码。
+        /uploads/... 会拼成当前请求的完整地址；已经是 http(s) 的地址原样返回。
+      responses:
+        '200':
+          description: data 为 ContactInfo。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: '#/components/schemas/SuccessMeta'
+                      - type: object
+                        properties:
+                          data:
+                            $ref: '#/components/schemas/ContactInfo'
+                  - $ref: '#/components/schemas/ErrorEnvelope'
   /api/app/v1/invites:
     get:
       tags: [兑换码, 参与活动]
@@ -720,7 +744,9 @@ paths:
         公开，不需要登录。普通占卜牌阵走 GET /spreads，不在这里。
         不传 theme_key：返回 11 个主题摘要（themes，不含 spreads）。
         传 theme_key：返回该主题详情（含 spreads[].quick_questions / positions）。未知键返回「探索主题不存在」。
+        每套牌阵题库 10 条，存在 spreads.quick_questions。本接口每次从该题库随机返回最多 4 条，供首页进入该主题后展示；管理端仍返回全量。
         Yes or No / 二选一等入口的快捷问题取自对应主题 spreads[].quick_questions，不走 GET /preset-questions。
+        探索问题页允许自填。带 theme_key 调用 POST /question-suggestions 时，只拦截乱码和无法理解的输入，不因为问题偏宽而要求改写。
         点选快捷问题后应立刻 POST /readings（type/source=explore + theme_key + question），直接建单，不要只填入输入框。
       parameters:
         - name: theme_key
@@ -800,6 +826,7 @@ paths:
         `{question:<body>, type:normal, source:preset}`（可选 draw_mode）→
         `skip_detect=true`、`continue=spread`，不要只填入输入框、也不要再走 `/question-suggestions`。
         手输问题才走检测流程。详见 `docs/app-conversation.md` 流程 A。
+        `display` 每次从当前题库（featured + backup，有 scene 时即该场景题库）随机取 4 条，供首页和探索入口展示。featured、backup 仍是完整题库。
 
         **featured（首屏默认 15 条，单独数组，混合排列，UI 可不展示分类标签）：**
         1. featured_01 growth 最近的我，最需要关注什么？
@@ -8235,6 +8262,14 @@ components:
         code:
           type: string
           description: 邀请人 6 位 public_id。纯数字账号 id 无效。
+    ContactInfo:
+      type: object
+      additionalProperties: false
+      properties:
+        wechat_qr_url:
+          type: string
+          nullable: true
+          description: 客服微信二维码图片地址。未配置为 null。/uploads 路径返回当前主机的绝对地址。
     LegalDocs:
       type: object
       properties:

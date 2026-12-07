@@ -519,8 +519,9 @@ JSON 示例（1×1 png）：
 
 ## 22. 关于塔塔
 
-无 App 接口。版本、协议、分享、检查更新走客户端和静态资源。本模块打勾表示「确认没有漏接口」，不用发 HTTP。
+版本、分享、检查更新走客户端和静态资源。协议走 `GET /legal`。联系我们走公开接口，不用登录。
 
+- [ ] `GET /api/app/v1/contact` 返回 `data.wechat_qr_url`；未配置时为 null
 - [ ] 契约里没有 /about、/version、/share
 
 ---
