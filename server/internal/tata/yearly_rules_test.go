@@ -1,6 +1,7 @@
 package tata
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -91,6 +92,35 @@ func TestParseYearlyModelMatchesDraw(t *testing.T) {
 	}
 	if _, err := parseYearlyModel(raw, houses[:11], seasons); err == nil {
 		t.Fatal("short houses should fail")
+	}
+}
+
+func TestParseYearlyAcceptsStringLetterAndTrimsLongLine(t *testing.T) {
+	houses, seasons := yearlyFixture()
+	raw, ok := demoYearlyReply(buildYearlyPrompt(2026, mustJSON(houses), mustJSON(seasons)))
+	if !ok {
+		t.Fatal("demo reply")
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["letter"] = "这一年不必急着推倒重来，更值得留意已经不再有益的僵持。\n信任感不是一次建立的，从一件可验证的小事开始。"
+	rows := doc["houses"].([]any)
+	rows[1].(map[string]any)["summary"] = "对金钱与资源的管理易受情绪牵动，物质安全感可能波动，需把观念与投入分开审视。"
+	body, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail, err := parseYearlyModel(string(body), houses, seasons)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Letter) != 2 || strings.Contains(detail.Letter[0], "\n") {
+		t.Fatalf("letter: %#v", detail.Letter)
+	}
+	if got := detail.Houses[1].Summary; runeLen(got) > 36 || !strings.Contains(got, "物质安全感可能波动") || strings.Contains(got, "分开审视") {
+		t.Fatalf("summary: %q (%d)", got, runeLen(got))
 	}
 }
 

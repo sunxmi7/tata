@@ -41,15 +41,15 @@ func parseYearlyModel(raw string, houses, seasons []drawnCard) (yearlyDetail, er
 		return yearlyDetail{}, fmt.Errorf("不是 JSON")
 	}
 	var in struct {
-		ThemeTitle    string       `json:"theme_title"`
-		ThemeBody     string       `json:"theme_body"`
-		Keywords      []string     `json:"keywords"`
-		Houses        []yearlyLine `json:"houses"`
-		Seasons       []yearlyLine `json:"seasons"`
-		Advice        []string     `json:"advice"`
-		Letter        []string     `json:"letter"`
-		ShareSummary  string       `json:"share_summary"`
-		ShareBlessing string       `json:"share_blessing"`
+		ThemeTitle    string          `json:"theme_title"`
+		ThemeBody     string          `json:"theme_body"`
+		Keywords      []string        `json:"keywords"`
+		Houses        []yearlyLine    `json:"houses"`
+		Seasons       []yearlyLine    `json:"seasons"`
+		Advice        []string        `json:"advice"`
+		Letter        json.RawMessage `json:"letter"`
+		ShareSummary  string          `json:"share_summary"`
+		ShareBlessing string          `json:"share_blessing"`
 		Energy        struct {
 			CardID   int      `json:"card_id"`
 			Keywords []string `json:"keywords"`
@@ -58,6 +58,10 @@ func parseYearlyModel(raw string, houses, seasons []drawnCard) (yearlyDetail, er
 	if err := json.Unmarshal([]byte(body), &in); err != nil {
 		return yearlyDetail{}, fmt.Errorf("JSON 无法解析")
 	}
+	letter, err := decodeYearlyLetter(in.Letter)
+	if err != nil {
+		return yearlyDetail{}, err
+	}
 	detail := yearlyDetail{
 		ThemeTitle:    strings.TrimSpace(in.ThemeTitle),
 		ThemeBody:     strings.TrimSpace(in.ThemeBody),
@@ -65,7 +69,7 @@ func parseYearlyModel(raw string, houses, seasons []drawnCard) (yearlyDetail, er
 		Houses:        in.Houses,
 		Seasons:       in.Seasons,
 		Advice:        trimWords(in.Advice),
-		Letter:        trimWords(in.Letter),
+		Letter:        letter,
 		ShareSummary:  strings.TrimSpace(in.ShareSummary),
 		ShareBlessing: strings.TrimSpace(in.ShareBlessing),
 	}
@@ -150,15 +154,16 @@ func checkLines(lines []yearlyLine, cards []drawnCard) error {
 	seen := map[int]bool{}
 	for i, card := range cards {
 		line := lines[i]
-		line.Summary = strings.TrimSpace(line.Summary)
+		summary, err := fitYearlyLine(line.Summary, 6, 36)
+		if err != nil {
+			return err
+		}
+		line.Summary = summary
 		lines[i] = line
 		if line.Position != card.Position || seen[line.Position] {
 			return fmt.Errorf("牌位")
 		}
 		seen[line.Position] = true
-		if runeLen(line.Summary) < 6 || runeLen(line.Summary) > 36 || strings.Contains(line.Summary, "\n") {
-			return fmt.Errorf("释义")
-		}
 	}
 	return nil
 }
@@ -188,6 +193,111 @@ func energyFromCards(cardID int, keywords []string, houses, seasons []drawnCard)
 		}
 	}
 	return yearlyEnergy{}, false
+}
+
+// decodeYearlyLetter accepts the schema's string array, and also the one-string
+// form models keep returning (two paragraphs joined by a newline).
+func decodeYearlyLetter(raw json.RawMessage) ([]string, error) {
+	raw = []byte(strings.TrimSpace(string(raw)))
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, fmt.Errorf("信件")
+	}
+	switch raw[0] {
+	case '[':
+		var parts []string
+		if json.Unmarshal(raw, &parts) != nil {
+			return nil, fmt.Errorf("信件")
+		}
+		parts = trimWords(parts)
+		if len(parts) == 1 {
+			parts = splitLetterParagraphs(parts[0])
+		}
+		return parts, nil
+	case '"':
+		var text string
+		if json.Unmarshal(raw, &text) != nil {
+			return nil, fmt.Errorf("信件")
+		}
+		return splitLetterParagraphs(text), nil
+	default:
+		return nil, fmt.Errorf("信件")
+	}
+}
+
+func splitLetterParagraphs(text string) []string {
+	var parts []string
+	for _, item := range strings.Split(text, "\n") {
+		item = strings.TrimSpace(item)
+		if item != "" {
+			parts = append(parts, item)
+		}
+	}
+	if len(parts) == 1 {
+		sentences := splitYearlySentences(parts[0])
+		if len(sentences) >= 2 {
+			mid := len(sentences) / 2
+			return []string{
+				strings.TrimSpace(strings.Join(sentences[:mid], "")),
+				strings.TrimSpace(strings.Join(sentences[mid:], "")),
+			}
+		}
+	}
+	return parts
+}
+
+func splitYearlySentences(text string) []string {
+	var sentences []string
+	var b strings.Builder
+	for _, r := range text {
+		b.WriteRune(r)
+		if strings.ContainsRune("。！？", r) {
+			item := strings.TrimSpace(b.String())
+			if item != "" {
+				sentences = append(sentences, item)
+			}
+			b.Reset()
+		}
+	}
+	if tail := strings.TrimSpace(b.String()); tail != "" {
+		sentences = append(sentences, tail)
+	}
+	return sentences
+}
+
+// fitYearlyLine keeps a one-line summary inside the card limit.
+// A sentence that runs a little long is cut at the last punctuation that still fits,
+// so one extra clause does not discard the whole report.
+func fitYearlyLine(summary string, minR, maxR int) (string, error) {
+	summary = strings.TrimSpace(summary)
+	if strings.Contains(summary, "\n") || runeLen(summary) < minR {
+		return "", fmt.Errorf("释义")
+	}
+	if runeLen(summary) <= maxR {
+		return summary, nil
+	}
+	cut := shortenAtPunct(summary, maxR)
+	if runeLen(cut) < minR || runeLen(cut) > maxR {
+		return "", fmt.Errorf("释义")
+	}
+	return cut, nil
+}
+
+func shortenAtPunct(summary string, maxR int) string {
+	rs := []rune(summary)
+	best := -1
+	for i, r := range rs {
+		if i+1 > maxR {
+			break
+		}
+		if strings.ContainsRune("，。；、！？", r) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return ""
+	}
+	out := strings.TrimSpace(string(rs[:best+1]))
+	return strings.TrimRight(out, "，、；")
 }
 
 func trimWords(in []string) []string {
