@@ -4627,6 +4627,16 @@ components:
           format: int64
           nullable: true
           description: 占卜师 id。非占卜师为 null。
+        tarotist_name:
+          type: string
+          nullable: true
+          description: 仅 type=tarotist 时返回所选读者姓名。非占卜师省略。
+        tarotist_slug:
+          type: string
+          description: 仅 type=tarotist 时返回。四位读者为 zhiwan、mingxu、yinchuan、zhaoye；其他读者为空字符串。
+        tarotist_display_copy:
+          type: string
+          description: 仅 type=tarotist 时返回所选读者的一句话气质。非占卜师省略。
         status:
           type: string
           enum: [QUESTION_CREATED, SPREAD_SELECTED, SHUFFLING, CUTTING, CARDS_FIXED, INTERPRETING, COMPLETED,

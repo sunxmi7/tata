@@ -76,6 +76,41 @@ func BySlug(slug string) (Reader, bool) {
 	return reader, ok
 }
 
+// Opening is the one-line method the reading materials carry for a named reader.
+// The full skill stays in the system prompt. This line is what a reading can show.
+func Opening(name string) string {
+	reader, ok := ByName(name)
+	if !ok {
+		return ""
+	}
+	return "读者：" + reader.Name + "。" + reader.SeedPersona + "追问时" + reader.AskStyle + "。"
+}
+
+// VisibleCue is the reader line plus any runtime tone switch already decided in the persona block.
+func VisibleCue(block string) string {
+	name := nameFromBlock(block)
+	line := Opening(name)
+	if line == "" {
+		return ""
+	}
+	if strings.Contains(block, "用户已要求停止调侃") {
+		line += "用户已要求停止调侃，本次只认真回答。"
+	}
+	if strings.Contains(block, "当前是悲伤或危机场景") {
+		line += "当前是悲伤或危机场景，收起调侃，改成认真、平和。"
+	}
+	return line
+}
+
+func nameFromBlock(block string) string {
+	_, rest, ok := strings.Cut(block, "人设：")
+	if !ok {
+		return ""
+	}
+	name, _, _ := strings.Cut(rest, "。")
+	return strings.TrimSpace(name)
+}
+
 // SlugByName returns the skill slug, or an empty string for any other reader.
 func SlugByName(name string) string {
 	reader, ok := ByName(name)

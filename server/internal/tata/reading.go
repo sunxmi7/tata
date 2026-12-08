@@ -1038,6 +1038,50 @@ func nullID(id int64) any {
 	}
 	return id
 }
+func (a *App) attachTarotistIdentity(ctx context.Context, items ...map[string]any) {
+	type pub struct{ name, copy string }
+	cache := map[int64]pub{}
+	for _, item := range items {
+		if item == nil || item["type"] != "tarotist" {
+			continue
+		}
+		id := tarotistIDOf(item)
+		if id == 0 {
+			item["tarotist_name"] = nil
+			item["tarotist_slug"] = ""
+			item["tarotist_display_copy"] = ""
+			continue
+		}
+		info, ok := cache[id]
+		if !ok {
+			var name, copy string
+			if err := a.Store.QueryRow(ctx, `SELECT name, display_copy FROM tarotists WHERE id=$1`, id).Scan(&name, &copy); err != nil {
+				item["tarotist_slug"] = ""
+				continue
+			}
+			info = pub{name: name, copy: copy}
+			cache[id] = info
+		}
+		item["tarotist_name"] = info.name
+		item["tarotist_slug"] = tarotreaders.SlugByName(info.name)
+		item["tarotist_display_copy"] = info.copy
+	}
+}
+
+func tarotistIDOf(item map[string]any) int64 {
+	switch v := item["tarotist_id"].(type) {
+	case *int64:
+		if v != nil {
+			return *v
+		}
+	case int64:
+		return v
+	case float64:
+		return int64(v)
+	}
+	return 0
+}
+
 func nullStr(s string) any {
 	if s == "" {
 		return nil
@@ -1457,6 +1501,7 @@ func (a *App) appListReadings(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer rows.Close()
 	items := scanReadings(rows)
+	a.attachTarotistIdentity(r.Context(), items...)
 	if err := a.markPendingRedraws(r.Context(), items); err != nil {
 		return err
 	}

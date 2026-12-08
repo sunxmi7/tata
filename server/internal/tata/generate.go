@@ -358,6 +358,7 @@ func (a *App) loadReadingAbs(ctx context.Context, r *http.Request, id int64) (ma
 	attachConversationMeta(item, today)
 	a.applyCardThumbnails(ctx, r, item)
 	a.localizeReading(ctx, item)
+	a.attachTarotistIdentity(ctx, item)
 	return item, nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"tata/server/internal/readingflow"
+	"tata/server/internal/tarotreaders"
 )
 
 type jobEvent struct {
@@ -499,7 +500,11 @@ func (a *App) executeInterpret(id int64) {
 		if userID != nil {
 			uid = *userID
 		}
-		system = readingflow.TarotistSystem(a.personaPrompt(bg, tid, uid, deref(question)))
+		block := a.personaPrompt(bg, tid, uid, deref(question))
+		system = readingflow.TarotistSystem(block)
+		if cue := tarotreaders.VisibleCue(block); cue != "" {
+			prompt = cue + "\n" + prompt
+		}
 	}
 
 	spec, specErr := a.modelSpec(bg, taskFor(kind))
