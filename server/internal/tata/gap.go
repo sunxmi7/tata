@@ -1049,7 +1049,9 @@ func (a *App) appSpreadChoices(w http.ResponseWriter, r *http.Request) error {
 		}
 		q += ` ORDER BY sort_order, id`
 	default:
-		q += ` AND theme_key='' ORDER BY recommended DESC, id`
+		// 与 GET /spreads 同一目录。depth_group 为空的旧别名（时间流）不进选阵，
+		// 否则选完离开再从历史续做时，客户端按 spread_id 对不上牌阵。
+		q += ` AND theme_key='' AND depth_group<>'' ORDER BY recommended DESC, id`
 	}
 	rows, err := a.Store.Query(r.Context(), q, args...)
 	if err != nil {

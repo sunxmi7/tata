@@ -1444,6 +1444,9 @@ func (a *App) appListReadings(w http.ResponseWriter, r *http.Request) error {
 	if err := a.fillThemeKeyFromSpread(r.Context(), items...); err != nil {
 		return err
 	}
+	if err := a.retargetHiddenSpreads(r.Context(), items...); err != nil {
+		return err
+	}
 	today := ""
 	if uid > 0 {
 		today = a.userCycle(r, uid)
@@ -1490,6 +1493,11 @@ func (a *App) appGetReading(w http.ResponseWriter, r *http.Request) error {
 	}
 	item, err := a.loadReadingAbs(r.Context(), r, id)
 	if err != nil {
+		return err
+	}
+	// History reopen only. Select and interpret keep the spread just submitted,
+	// so a custom quota on that spread is not replaced before billing.
+	if err := a.retargetHiddenSpreads(r.Context(), item); err != nil {
 		return err
 	}
 	if err := a.attachPendingRedraw(r.Context(), id, item); err != nil {

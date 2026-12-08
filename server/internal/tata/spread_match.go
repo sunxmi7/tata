@@ -283,6 +283,13 @@ func candidateLess(a, b matchCandidate) bool {
 	if a.priorityRank != b.priorityRank {
 		return a.priorityRank < b.priorityRank
 	}
+	// 「时间流」这类 depth_group 为空的别名不在 GET /spreads 里。
+	// 同名目录牌阵（过去·现在·未来）在册时优先用它，历史续做才能按 spread_id 找到牌阵。
+	aListed := strings.TrimSpace(a.row.Depth) != ""
+	bListed := strings.TrimSpace(b.row.Depth) != ""
+	if aListed != bListed {
+		return aListed
+	}
 	return a.row.ID < b.row.ID
 }
 

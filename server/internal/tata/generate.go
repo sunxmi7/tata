@@ -411,3 +411,103 @@ func (a *App) fillThemeKeyFromSpread(ctx context.Context, items ...map[string]an
 	}
 	return nil
 }
+
+// retargetHiddenSpreads points an undrawn reading off a legacy alias spread
+// (depth_group empty, e.g. 时间流) onto the same-layout spread that GET /spreads
+// actually lists (e.g. 过去·现在·未来). History resume looks the spread up by
+// spread_id in that catalog; the alias is not in it, so the cut screen reports
+// that the spread was never loaded.
+func (a *App) retargetHiddenSpreads(ctx context.Context, items ...map[string]any) error {
+	cache := map[int64]int64{}
+	for _, item := range items {
+		if item == nil || readingHasLockedCards(item["cards"]) {
+			continue
+		}
+		switch fmtString(item["status"]) {
+		case "SPREAD_SELECTED", "SHUFFLING", "CUTTING":
+		default:
+			continue
+		}
+		sid := readingSpreadID(item)
+		if sid <= 0 {
+			continue
+		}
+		canon, seen := cache[sid]
+		if !seen {
+			var err error
+			canon, err = a.catalogTwinSpreadID(ctx, sid)
+			if err != nil {
+				return err
+			}
+			cache[sid] = canon
+		}
+		if canon == 0 || canon == sid {
+			continue
+		}
+		if readingID, ok := item["id"].(int64); ok && readingID > 0 {
+			if _, err := a.Store.Exec(ctx, `UPDATE readings SET spread_id=$1,
+				spread_name=(SELECT name FROM spreads WHERE id=$1), updated_at=now()
+				WHERE id=$2 AND spread_id=$3
+				AND status IN ('SPREAD_SELECTED','SHUFFLING','CUTTING')
+				AND deleted_at IS NULL
+				AND COALESCE(cards, '') IN ('', '[]', 'null')`, canon, readingID, sid); err != nil {
+				return err
+			}
+		}
+		item["spread_id"] = canon
+	}
+	return nil
+}
+
+// catalogTwinSpreadID returns the GET /spreads row that shares this spread's
+// match-config entry and card count. 0 means the spread is already listed,
+// or there is no catalog twin to switch to.
+func (a *App) catalogTwinSpreadID(ctx context.Context, id int64) (int64, error) {
+	var name, depth, theme string
+	var count int
+	var enabled bool
+	err := a.Store.QueryRow(ctx, `SELECT name, COALESCE(depth_group,''), COALESCE(theme_key,''), card_count, enabled FROM spreads WHERE id=$1`, id).
+		Scan(&name, &depth, &theme, &count, &enabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if !enabled || strings.TrimSpace(depth) != "" || strings.TrimSpace(theme) != "" {
+		return 0, nil
+	}
+	entry := embeddedSpreadMatchConfig.lookupByName(name)
+	if entry == nil {
+		return 0, nil
+	}
+	primary := ""
+	if len(entry.Names) > 0 {
+		primary = normalizeSpreadName(entry.Names[0])
+	}
+	rows, err := a.Store.Query(ctx, `SELECT id, name, card_count FROM spreads
+		WHERE enabled=true AND theme_key='' AND depth_group<>'' ORDER BY sort_order, id`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var fallback int64
+	for rows.Next() {
+		var rowID int64
+		var rowName string
+		var rowCount int
+		if err := rows.Scan(&rowID, &rowName, &rowCount); err != nil {
+			return 0, err
+		}
+		if rowCount != count || embeddedSpreadMatchConfig.lookupByName(rowName) != entry {
+			continue
+		}
+		if primary != "" && normalizeSpreadName(rowName) == primary {
+			return rowID, nil
+		}
+		if fallback == 0 {
+			fallback = rowID
+		}
+	}
+	return fallback, rows.Err()
+}

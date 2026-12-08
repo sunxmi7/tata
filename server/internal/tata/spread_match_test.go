@@ -78,6 +78,93 @@ func TestSpreadMatchPicksByIntent(t *testing.T) {
 	}
 }
 
+func TestSpreadMatchPrefersListedSpreadOverAlias(t *testing.T) {
+	cfg := embeddedSpreadMatchConfig
+	snap := buildQuestionMatchSnapshot("接下来一个月，我的生活重心应该放在哪里？")
+	if snap.MainIntent != "I04A" || snap.MainStructure != "S02" {
+		t.Fatalf("snapshot: %#v", snap)
+	}
+	rows := []dbSpreadRow{
+		{ID: 1, Name: "时间流", Count: 3},
+		{ID: 9, Name: "过去·现在·未来", Count: 3, Depth: "quick"},
+		{ID: 8, Name: "简单十字牌阵", Count: 4, Depth: "advanced"},
+	}
+	best, status := cfg.match(snap, rows)
+	if status != matchStatusMatched || best.row.Name != "过去·现在·未来" {
+		t.Fatalf("alias won over catalog: status=%s name=%s", status, best.row.Name)
+	}
+	onlyAlias := []dbSpreadRow{{ID: 1, Name: "时间流", Count: 3}}
+	best, status = cfg.match(snap, onlyAlias)
+	if status != matchStatusMatched || best.row.Name != "时间流" {
+		t.Fatalf("sole alias: status=%s name=%s", status, best.row.Name)
+	}
+}
+
+func TestHistoryResumeRetargetsHiddenTimeFlow(t *testing.T) {
+	store, ts := newMergeServer(t)
+	token, _ := registerUser(t, ts, store, "hiddenspread")
+	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{
+		"question": "接下来一个月，我的生活重心应该放在哪里？", "type": "normal", "source": "preset",
+	})
+	rid := asID(reading["id"])
+	hidden := ensureTimeFlow(t, store)
+	var canon int64
+	if err := store.QueryRow(t.Context(), `SELECT id FROM spreads WHERE name='过去·现在·未来' AND theme_key='' AND depth_group<>'' AND enabled=true ORDER BY id LIMIT 1`).Scan(&canon); err != nil {
+		t.Fatal(err)
+	}
+	if hidden == canon {
+		t.Fatal("time flow and catalog spread collapsed")
+	}
+	selected := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/spread", rid), map[string]any{
+		"spread_id": hidden, "draw_mode": "normal",
+	})
+	if asID(selected["spread_id"]) != hidden {
+		t.Fatalf("select keeps the submitted spread, got %v", selected["spread_id"])
+	}
+	detail := listOne(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d", rid))
+	if asID(detail["spread_id"]) != canon {
+		t.Fatalf("detail spread_id=%v want %d", detail["spread_id"], canon)
+	}
+	var stored int64
+	if err := store.QueryRow(t.Context(), `SELECT spread_id FROM readings WHERE id=$1`, rid).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != canon {
+		t.Fatalf("stored spread_id=%d want %d", stored, canon)
+	}
+	found := false
+	for _, item := range appSpreadItems(t, ts, token) {
+		if asID(item["id"]) == canon {
+			found = true
+		}
+		if asID(item["id"]) == hidden {
+			t.Fatalf("alias leaked into GET /spreads: %#v", item)
+		}
+	}
+	if !found {
+		t.Fatal("catalog twin missing from GET /spreads")
+	}
+	if _, err := store.Exec(t.Context(), `UPDATE readings SET spread_id=$1, spread_name='时间流' WHERE id=$2`, hidden, rid); err != nil {
+		t.Fatal(err)
+	}
+	list := listOne(t, ts, token, "/api/app/v1/readings?limit=20")
+	items, _ := list["items"].([]any)
+	seen := false
+	for _, raw := range items {
+		row := raw.(map[string]any)
+		if asID(row["id"]) != rid {
+			continue
+		}
+		seen = true
+		if asID(row["spread_id"]) != canon {
+			t.Fatalf("list spread_id=%v", row["spread_id"])
+		}
+	}
+	if !seen {
+		t.Fatal("reading missing from history")
+	}
+}
+
 func TestMatchBothZonesRequiresBasicAndMulti(t *testing.T) {
 	cfg := embeddedSpreadMatchConfig
 	rows := []dbSpreadRow{
