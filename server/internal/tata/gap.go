@@ -574,7 +574,7 @@ func (a *App) appFollowup(w http.ResponseWriter, r *http.Request) error {
 		a.clearPendingIdem(r, scope, idemKey)
 		return err
 	}
-	turn, err := nextFollowupTurn(r.Context(), tx, id)
+	turn, err := nextFollowupTurn(r.Context(), tx, id, strings.TrimSpace(req.Text))
 	if err != nil {
 		a.clearPendingIdem(r, scope, idemKey)
 		return err
@@ -691,7 +691,8 @@ func (a *App) finishIdem(r *http.Request, scope, key string, data any) {
 	_, _ = a.Store.Exec(r.Context(), `UPDATE idempotency SET status='done', response=$1 WHERE scope=$2 AND key=$3`, string(raw), scope, key)
 }
 
-func nextFollowupTurn(ctx context.Context, ex execer, readingID int64) (int64, error) {
+func nextFollowupTurn(ctx context.Context, ex execer, readingID int64, text string) (int64, error) {
+	text = strings.TrimSpace(text)
 	var open sql.NullInt64
 	err := ex.QueryRow(ctx, `SELECT turn_id FROM reading_messages
 		WHERE reading_id=$1 AND role='user'
@@ -700,11 +701,23 @@ func nextFollowupTurn(ctx context.Context, ex execer, readingID int64) (int64, e
 			WHERE a.reading_id=$1 AND a.turn_id=reading_messages.turn_id AND a.role='assistant'
 		)
 		ORDER BY turn_id DESC LIMIT 1`, readingID).Scan(&open)
-	if err == nil && open.Valid {
-		return open.Int64, nil
-	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
+	}
+	if err == nil && open.Valid {
+		var existing string
+		qerr := ex.QueryRow(ctx, `SELECT content FROM reading_messages WHERE reading_id=$1 AND turn_id=$2 AND role='user' ORDER BY seq ASC LIMIT 1`, readingID, open.Int64).Scan(&existing)
+		if qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
+			return 0, qerr
+		}
+		if qerr == nil && strings.TrimSpace(existing) == text {
+			return open.Int64, nil
+		}
+		if qerr == nil {
+			if _, ierr := ex.Exec(ctx, `INSERT INTO reading_messages(reading_id, turn_id, seq, role, content) VALUES ($1,$2,1,'assistant',$3)`, readingID, open.Int64, "生成失败，可重试，未重新扣额度"); ierr != nil {
+				return 0, ierr
+			}
+		}
 	}
 	var turn int64
 	if err := ex.QueryRow(ctx, `SELECT COALESCE(max(turn_id),0)+1 FROM reading_messages WHERE reading_id=$1`, readingID).Scan(&turn); err != nil {
@@ -741,7 +754,7 @@ func (a *App) answerFollowup(ctx context.Context, readingID, uid, turn int64, te
 		return nil, err
 	}
 	ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "followup", ChargeKey: "followup:" + fmtID(turn)})
-	_, _, output, err := a.runEinoVars(ctx, "tarotist", map[string]any{"question": prompt, "system": system})
+	output, err := a.generateFollowupText(ctx, readingID, system, prompt, text)
 	if err != nil {
 		return map[string]any{"turn_id": turn, "error": "生成失败，可重试，未重新扣额度", "cards_unchanged": true, "bubbles": []string{}}, nil
 	}
@@ -749,7 +762,7 @@ func (a *App) answerFollowup(ctx context.Context, readingID, uid, turn int64, te
 }
 
 // answerFollowupStreaming 与 answerFollowup 相同的生成与落库，但流式回调 onChunk 下发原始增量。
-// 全部收完后按空行切成不超过四个气泡落库，返回与非流式一致的 body。
+// 全部收完后落库。普通占卜、今日、明日、探索的追问整段写成一个气泡；塔罗师仍按空行分成不超过四个气泡。
 func (a *App) answerFollowupStreaming(ctx context.Context, readingID, uid, turn int64, text string, onChunk func(string) error) (map[string]any, error) {
 	var cards *string
 	if err := a.Store.QueryRow(ctx, `SELECT cards FROM readings WHERE id=$1`, readingID).Scan(&cards); err != nil {
@@ -763,38 +776,50 @@ func (a *App) answerFollowupStreaming(ctx context.Context, readingID, uid, turn 
 		return nil, err
 	}
 	ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "followup", ChargeKey: "followup:" + fmtID(turn)})
-	pending := ""
-	_, _, output, err := a.runEinoStreamVars(ctx, "tarotist", map[string]any{"question": prompt, "system": system}, func(chunk string) error {
-		if onChunk == nil {
-			return nil
-		}
-		emit, next := consumeFollowupStream(pending, chunk)
-		pending = next
-		if emit == "" {
-			return nil
-		}
-		return onChunk(emit)
-	})
+	output, err := a.generateFollowupText(ctx, readingID, system, prompt, text)
 	if err != nil {
 		return map[string]any{"turn_id": turn, "error": "生成失败，可重试，未重新扣额度", "cards_unchanged": true, "bubbles": []string{}}, nil
 	}
-	if onChunk != nil && pending != "" {
-		if _, ok := parseRedrawMark(pending); !ok {
-			_ = onChunk(pending)
+	if onChunk != nil && output != "" {
+		emit, pending := consumeFollowupStream("", output)
+		if emit != "" {
+			if err := onChunk(emit); err != nil {
+				return nil, err
+			}
+		}
+		if pending != "" {
+			if _, ok := parseRedrawMark(pending); !ok {
+				if err := onChunk(pending); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 	return a.storeFollowupAnswer(ctx, readingID, turn, text, output)
+}
+
+// generateFollowupText asks once and returns the formal reply. Rule kinds are stored as one bubble by the caller.
+func (a *App) generateFollowupText(ctx context.Context, readingID int64, system, prompt, _ string) (string, error) {
+	var kind string
+	_ = a.Store.QueryRow(ctx, `SELECT type FROM readings WHERE id=$1`, readingID).Scan(&kind)
+	_, _, text, err := a.runEinoVars(ctx, "tarotist", map[string]any{"question": prompt, "system": system})
+	if err != nil {
+		return "", err
+	}
+	if !followupKindUsesRules(kind) {
+		return text, nil
+	}
+	return stripFollowupMarkup(text), nil
 }
 
 func (a *App) storeFollowupAnswer(ctx context.Context, readingID, turn int64, userText, output string) (map[string]any, error) {
 	var kind string
 	_ = a.Store.QueryRow(ctx, `SELECT type FROM readings WHERE id=$1`, readingID).Scan(&kind)
 	visible := output
-	purpose := ""
-	limit := 4
+	var bubbles []string
 	if followupKindUsesRules(kind) {
-		visible, purpose = splitFollowupRedraw(output, userText)
-		limit = 8
+		visible, _ = splitFollowupRedraw(output, userText)
+		visible = stripFollowupMarkup(visible)
 		if reason := readingflow.InterpretationLeakReason(visible); reason != "" {
 			if cleaned, ok := readingflow.StripInterpretationLeak(visible); ok && readingflow.InterpretationLeakReason(cleaned) == "" {
 				visible = cleaned
@@ -802,8 +827,12 @@ func (a *App) storeFollowupAnswer(ctx context.Context, readingID, turn int64, us
 				return map[string]any{"turn_id": turn, "error": "生成失败，可重试，未重新扣额度", "cards_unchanged": true, "bubbles": []string{}}, nil
 			}
 		}
+		if text := strings.TrimSpace(visible); text != "" {
+			bubbles = []string{text}
+		}
+	} else {
+		bubbles = splitFollowupBubbles(visible, 4)
 	}
-	bubbles := splitFollowupBubbles(visible, limit)
 	var existing int
 	_ = a.Store.QueryRow(ctx, `SELECT count(*) FROM reading_messages WHERE reading_id=$1 AND turn_id=$2 AND role='assistant' AND style<>'redraw'`, readingID, turn).Scan(&existing)
 	if existing == 0 {
@@ -815,12 +844,6 @@ func (a *App) storeFollowupAnswer(ctx context.Context, readingID, turn int64, us
 	}
 	_, _ = a.Store.Exec(ctx, `UPDATE readings SET updated_at=now() WHERE id=$1`, readingID)
 	body := map[string]any{"turn_id": turn, "bubbles": bubbles, "cards_unchanged": true}
-	if purpose != "" {
-		body["redraw_purpose"] = purpose
-		if _, err := a.ensureRedrawOffer(ctx, readingID, turn, purpose); err != nil {
-			return nil, err
-		}
-	}
 	return body, nil
 }
 

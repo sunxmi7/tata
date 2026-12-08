@@ -143,7 +143,7 @@ func (a *App) buildFollowupPrompt(ctx context.Context, readingID int64, text str
 	var positions []position
 	_ = json.Unmarshal([]byte(positionsRaw), &positions)
 	drawn := parseDrawnCards(cardsRaw)
-	redraws, history, err := a.followupHistory(ctx, readingID)
+	_, history, err := a.followupHistory(ctx, readingID)
 	if err != nil {
 		return "", err
 	}
@@ -169,13 +169,8 @@ func (a *App) buildFollowupPrompt(ctx context.Context, readingID int64, text str
 	fmt.Fprintf(&b, "抽牌方式：%s\n", followupDrawModeLabel(drawMode))
 	writeFollowupCards(&b, drawn, positions)
 	if strings.TrimSpace(interpretation) != "" {
-		fmt.Fprintf(&b, "首次解读：\n%s\n", strings.TrimSpace(interpretation))
-	}
-	if len(redraws) > 0 {
-		b.WriteString("已有补抽：\n")
-		for _, item := range redraws {
-			fmt.Fprintf(&b, "- %s\n", item)
-		}
+		b.WriteString("已展示解读：\n")
+		fmt.Fprintf(&b, "%s\n", strings.TrimSpace(interpretation))
 	}
 	if n := len(history); n > 0 && history[n-1] == "用户："+strings.TrimSpace(text) {
 		history = history[:n-1]
@@ -186,15 +181,36 @@ func (a *App) buildFollowupPrompt(ctx context.Context, readingID int64, text str
 			fmt.Fprintf(&b, "%s\n", item)
 		}
 	}
-	n, err := a.followupRedrawCount(ctx, readingID)
-	if err != nil {
-		return "", err
-	}
-	if n >= followupRedrawLimit {
-		b.WriteString("补抽上限：已达 3 张，本轮不得再建议补抽。\n")
-	}
 	fmt.Fprintf(&b, "本轮追问：%s\n", strings.TrimSpace(text))
+	writeFollowupFocus(&b)
 	return b.String(), nil
+}
+
+func writeFollowupFocus(b *strings.Builder) {
+	b.WriteString("直接回答本轮追问，只写一条完整答复。不要把已展示解读再讲一遍，不要重新抽牌，不要输出补抽标记。现有牌面能够回答的就回答；不能回答的写明边界。如果这是另一个独立问题，说明不沿用本次牌面，并建议重新占卜。\n")
+}
+
+// stripFollowupMarkup removes emphasis marks the model sometimes wraps around a sentence.
+func stripFollowupMarkup(s string) string {
+	for {
+		start := strings.Index(s, "**")
+		if start < 0 {
+			break
+		}
+		rest := s[start+2:]
+		end := strings.Index(rest, "**")
+		if end < 0 {
+			s = strings.ReplaceAll(s, "**", "")
+			break
+		}
+		s = s[:start] + rest[:end] + rest[end+2:]
+	}
+	s = strings.ReplaceAll(s, "**", "")
+	var lines []string
+	for _, line := range strings.Split(s, "\n") {
+		lines = append(lines, strings.TrimLeft(line, "# "))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func followupKindLabel(kind string) string {
@@ -210,9 +226,9 @@ func followupKindLabel(kind string) string {
 
 func followupDrawModeLabel(mode string) string {
 	if mode == "numerology" {
-		return "灵数抽牌。若建议补抽，必须继续用灵数，不能改成普通抽牌。"
+		return "灵数抽牌"
 	}
-	return "普通抽牌。若建议补抽，必须继续用普通抽牌，不能改成灵数。"
+	return "常规抽牌"
 }
 
 func writeFollowupCards(b *strings.Builder, drawn []drawnCard, positions []position) {

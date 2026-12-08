@@ -45,14 +45,22 @@ func TestConsumeFollowupStreamDropsMarker(t *testing.T) {
 
 func TestFollowupPromptOmitsBirthAndMarker(t *testing.T) {
 	system := readingflow.FollowupSystem()
-	if !strings.Contains(system, "不是补抽理由") || !strings.Contains(system, followupRedrawLimitText()) {
-		t.Fatalf("system missing redraw gate")
+	for _, want := range []string{"一条完整答复", "聊天气泡", "不重新抽牌", "重新占卜", "不沿用原牌面"} {
+		if !strings.Contains(system, want) {
+			t.Fatalf("followup system missing %q", want)
+		}
 	}
-	if strings.Contains(system, "出生日期") {
-		t.Fatal("followup system mentions birth data")
+	if strings.Contains(system, followupRedrawMark) || strings.Contains(system, "出生日期") {
+		t.Fatal("followup system still requests redraw or birth data")
 	}
-}
-
-func followupRedrawLimitText() string {
-	return "一次只建议一张"
+	for _, extra := range []string{"每张只出现一次", "不能把这件事说成", "这句话就是结尾", "不要按牌序各写一段完整牌义"} {
+		if strings.Contains(system, extra) {
+			t.Fatalf("followup system still has an extra rule %q", extra)
+		}
+	}
+	var focus strings.Builder
+	writeFollowupFocus(&focus)
+	if !strings.Contains(focus.String(), "一条完整答复") || !strings.Contains(focus.String(), "建议重新占卜") {
+		t.Fatalf("followup focus line missing: %s", focus.String())
+	}
 }

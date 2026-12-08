@@ -9,14 +9,14 @@ import (
 )
 
 // InterpretRulesVersion pins the product rules pack used to build system prompts.
-// Source of truth for product review: docs/design/interpret-rules-v1.md
-const InterpretRulesVersion = "interpret-rules-v1-2026-11-25"
+// Source: 《塔塔解读规则》1.0.2。第一至十一章与 1.0.1 相同，并加上第十三章。追问使用第十二章与第十四章。
+const InterpretRulesVersion = "interpret-rules-1.0.2"
 
 // YearlyRulesVersion pins the yearly-report rules. They are not part of the short-reading pack.
 const YearlyRulesVersion = "yearly-rules-1.0.1"
 
 // FollowupRulesVersion pins follow-up rules for normal, daily and explore. Tarotist stays on its persona prompt.
-const FollowupRulesVersion = "followup-rules-1.0.1"
+const FollowupRulesVersion = "followup-rules-1.0.2"
 
 // MonthlyQuoteRulesVersion pins the one-sentence monthly note. Stats and focus stay deterministic.
 const MonthlyQuoteRulesVersion = "monthly-quote-1.0.2"

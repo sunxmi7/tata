@@ -131,7 +131,7 @@ func (a *App) appFollowupStream(w http.ResponseWriter, r *http.Request) error {
 	if err := tx.QueryRow(r.Context(), `SELECT id FROM readings WHERE id=$1 FOR UPDATE`, id).Scan(&locked); err != nil {
 		return err
 	}
-	turn, err := nextFollowupTurn(r.Context(), tx, id)
+	turn, err := nextFollowupTurn(r.Context(), tx, id, text)
 	if err != nil {
 		return err
 	}

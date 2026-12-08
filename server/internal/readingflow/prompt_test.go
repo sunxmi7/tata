@@ -18,11 +18,14 @@ func TestInterpretSystemModes(t *testing.T) {
 			t.Fatalf("old per-card summary instruction still present")
 		}
 	}
-	if !strings.Contains(normal, "普通占卜") || !strings.Contains(normal, "整体叙事") {
+	if !strings.Contains(normal, "普通占卜") || !strings.Contains(normal, "整体叙事") || !strings.Contains(normal, "整体判断") {
 		t.Fatalf("normal mode: %s", normal[len(normal)-200:])
 	}
 	if !strings.Contains(today, "今日运势") || !strings.Contains(tomorrow, "明日运势") {
 		t.Fatalf("daily modes missing")
+	}
+	if !strings.Contains(today, "时间就是今天") || !strings.Contains(today, "不得编造用户没有提供的具体事件、人物、地点或时间") {
+		t.Fatalf("today mode missing the document time boundary: %s", today[len(today)-400:])
 	}
 	if !strings.Contains(tomorrow, "前瞻") && !strings.Contains(tomorrow, "不得把明日运势写成今日") {
 		t.Fatalf("tomorrow mode weak: %s", tomorrow[len(tomorrow)-240:])
@@ -52,10 +55,13 @@ func TestYearlySystemIndependent(t *testing.T) {
 
 func TestFollowupSystemIndependent(t *testing.T) {
 	text := FollowupSystem()
-	for _, want := range []string{"追问", "补抽", "[[补抽]]", FollowupRulesVersion} {
+	for _, want := range []string{"追问", "聊天气泡", "不重新抽牌", "重新占卜", "不沿用原牌面", "一条完整答复", FollowupRulesVersion} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("followup system missing %q", want)
 		}
+	}
+	if strings.Contains(text, "[[补抽]]") {
+		t.Fatalf("followup system still suggests redraw")
 	}
 	if strings.Contains(text, InterpretRulesVersion) || strings.Contains(text, "年度整体概览") {
 		t.Fatalf("followup system reused another pack")
