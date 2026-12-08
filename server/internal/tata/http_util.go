@@ -87,6 +87,7 @@ type App struct {
 	Apple      appleVerifier
 	AppleStore appleStoreClient
 	Alipay     alipayClient
+	PayPal     paypalAPI
 	Upload     *Uploader
 	Push       *Pusher
 

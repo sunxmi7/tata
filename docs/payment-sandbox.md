@@ -43,6 +43,27 @@
 | `cyclePayPersonalProductCode` | 默认 `CYCLE_PAY_AUTH_P` |
 | `cyclePaySignScene` | 默认 `INDUSTRY\|DIGITAL_MEDIA` |
 
+### PayPal（国际，`paypal.*`）
+
+不是 paypal.cn。走 PayPal Orders v2（`https://api-m.sandbox.paypal.com` / `https://api-m.paypal.com`）。
+
+| 字段 / 环境变量 | 说明 |
+|------|------|
+| `enabled` / `PAYPAL_ENABLED` | 是否启用 |
+| `clientId` / `PAYPAL_CLIENT_ID` | REST client id。可返回给客户端加载 JS SDK，不是密钥 |
+| `clientSecret` / `PAYPAL_CLIENT_SECRET` | REST secret。只在服务端使用 |
+| `webhookId` / `PAYPAL_WEBHOOK_ID` | Webhook ID。空则公开 webhook 拒绝入账 |
+| `returnUrl` / `PAYPAL_RETURN_URL` | 买家同意后的回跳，例 `https://<your-host>/api/app/v1/payment/paypal/return` |
+| `cancelUrl` / `PAYPAL_CANCEL_URL` | 取消回跳 |
+| `live` / `PAYPAL_LIVE` | `true` 才打生产主机。默认沙箱 |
+| `PAYPAL_SANDBOX` | `false` 等同生产；与 `PAYPAL_LIVE` 同时设置时以 `PAYPAL_LIVE` 为准 |
+| `brandName` / `PAYPAL_BRAND_NAME` | 结账页品牌，默认「塔塔」 |
+| `baseUrl` / `PAYPAL_BASE_URL` | 可选，覆盖官方主机 |
+
+环境变量非空时覆盖配置文件。仓库内保持空，勿提交真实值。
+
+SKU 的 `price_currency` 必须是 PayPal 结算币种（如 USD）。现有价目若是 CNY，不能直接走 PayPal，服务端不做汇率换算。`price_amount_minor` 是该币种最小单位（USD 为分，JPY 为日元）。
+
 ### `jwt.purchase`（一期未启用，勿填）
 
 | 字段 | 说明 |
@@ -53,11 +74,13 @@
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/api/app/v1/iap/orders` | 建 pending 单；`channel=apple_iap\|alipay`；返回 `order_uuid` + `product_id` |
+| POST | `/api/app/v1/iap/orders` | 建 pending 单；`channel=apple_iap\|alipay\|paypal`；返回 `order_uuid` + `product_id` |
 | POST | `/api/app/v1/iap/verify` 或 `/iap/apple/purchase` | 验单；body：`transaction_id`、可选 `order_uuid`、`environment`（Sandbox/Production） |
 | POST | `/api/app/v1/iap/restore` | 恢复购买（受 `restore_hook_enabled`） |
 | POST | `/api/app/v1/iap/alipay/prepay` | 建支付宝单 + `order_str`（SDK 调起） |
 | POST | `/api/app/v1/iap/alipay/query` | 主动查单补履约 |
+| POST | `/api/app/v1/iap/paypal/checkout` | 建国际 PayPal 单，返回 `approve_url`、`paypal_order_id`、`client_id`、`sdk_url` |
+| POST | `/api/app/v1/iap/paypal/capture` | 买家返回后 capture 并补履约 |
 
 强制推荐：先 create / prepay，再支付；短期仍兼容无 `order_uuid` 的 IAP verify。
 
@@ -67,6 +90,9 @@
 |------|------|------|
 | POST | `/api/app/v1/apple/notifications` | ASN V2 `signedPayload` |
 | POST | `/api/app/v1/payment/alipay/notify` | 表单通知；成功回纯文本 `success` |
+| GET | `/api/app/v1/payment/paypal/return` | PayPal 回跳（`token` 为 order id），capture 后返回中文结果页 |
+| GET | `/api/app/v1/payment/paypal/cancel` | 取消支付的中文结果页，订单保持 pending |
+| POST | `/api/app/v1/payment/paypal/webhook` | `PAYMENT.CAPTURE.COMPLETED` / `CHECKOUT.ORDER.APPROVED`；先验签再入账 |
 
 ## Sandbox 验收建议
 
@@ -84,6 +110,14 @@
 2. `POST /iap/alipay/prepay` 得 `order_str` → Android SDK。预下单不会在支付宝创建交易。`gateway` 指向沙箱时，必须用支付宝沙箱版和沙箱买家账号付款；正式版支付宝不会在沙箱落交易，接着查单会看到交易不存在。  
 3. 以 notify 和/或 `POST /iap/alipay/query` 开通权益；伪造签名或改金额不得入账。  
 4. 管理端订单列表按 `channel=alipay` 可见；兑换记录仍在独立入口。
+
+### PayPal
+
+1. 在 developer.paypal.com 创建 REST app，沙箱先用 Sandbox client id / secret。`paypal.live` 保持 false。  
+2. `POST /iap/paypal/checkout`（`sku_code`，币种须为 USD 等 PayPal 币种）得 `approve_url`。  
+3. 打开 `approve_url`，或用返回的 `sdk_url` 渲染按钮并把已创建的 `paypal_order_id` 交给 JS SDK。  
+4. 同意支付后浏览器回到 `/payment/paypal/return`；App 也可再调 `POST /iap/paypal/capture`。金额或币种不一致不入账。  
+5. Webhook 指向 `/payment/paypal/webhook`，并配置 `PAYPAL_WEBHOOK_ID`。未配置时 webhook 不入账，回跳仍可 capture。
 
 ## 权威源
 

@@ -28,6 +28,7 @@ const (
 
 	iapChannelApple  = "apple_iap"
 	iapChannelAlipay = "alipay"
+	iapChannelPayPal = "paypal"
 	iapChannelPlay   = "play"
 
 	iapStatusPending  = "pending"
@@ -374,6 +375,8 @@ func platformForChannel(channel string) string {
 		return iapPlatformPlay
 	case iapChannelAlipay:
 		return "android"
+	case iapChannelPayPal:
+		return iapPlatformWeb
 	default:
 		return iapPlatformAppStore
 	}

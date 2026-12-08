@@ -45,6 +45,7 @@ info:
     - 注册奖励已下线。免费用户扣费顺序：今日免费（全局 1 次）→ 邀请奖励 → 人工补发 → 开通会员。会员只扣统一额度。
     - `POST /api/app/v1/iap/verify`：生产路径在 `apple.iap.realVerify=true` 且密钥齐全时调用 **App Store Server API**；否则为本地映射（`verify_authority=local_legacy`，仅联调）。Play 仍为本地映射。发放量为 null 时 `credit_status=amount_unconfigured`，不写入账。
     - Android 支付宝为一次性 APP 支付（`alipay.trade.app.pay`）。步骤、字段与示例见下方「Android 支付宝」以及 `POST /iap/alipay/prepay`、`POST /iap/alipay/query`、`POST /payment/alipay/notify`。联调注意见 docs/payment-sandbox.md。
+    - 国际 PayPal（paypal.com Orders v2，不是 paypal.cn）：`POST /iap/paypal/checkout` 返回 `approve_url` 与 `paypal_order_id`；买家回到 `GET /payment/paypal/return`，或 App 再调 `POST /iap/paypal/capture`。Webhook 为 `POST /payment/paypal/webhook`。商品币种须为 USD 等 PayPal 结算币种，CNY 不能直接下单。开关看 `paypal_enabled`。详见 docs/payment-sandbox.md。
 
     ## Android 支付宝
     App 按下面顺序接，不必读服务端代码。`order_str` 只交给支付宝 Android SDK。
@@ -2963,6 +2964,93 @@ paths:
                 message: 未登录或令牌无效
                 error_code: unauthorized
                 data: null
+  /api/app/v1/iap/paypal/checkout:
+    post:
+      tags: [购买, 会员中心]
+      operationId: appPayPalCheckout
+      summary: 发起国际 PayPal 支付
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      description: |
+        必须登录。调用 PayPal Orders v2 创建 CAPTURE 订单，返回 approve_url。不是 paypal.cn。
+        请求 sku_code、product_id 或已有 pending 单的 order_uuid；单牌可传 deck_code，年运可传 report_year。客户端不能传金额。
+        商品 price_currency 必须是 PayPal 结算币种（如 USD）。CNY 返回「PayPal 不支持该币种，请使用 USD 等 PayPal 结算币种」。
+        paypal_enabled=false 时返回「PayPal 未配置」。
+        打开 data.approve_url，或用 data.sdk_url 加载 JS SDK，createOrder 返回 data.paypal_order_id。
+        买家同意后进入 GET /payment/paypal/return。App 可再调 POST /iap/paypal/capture。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sku_code: { type: string }
+                product_id: { type: string }
+                order_uuid: { type: string }
+                deck_code: { type: string }
+                report_year: { type: integer }
+      responses:
+        '200':
+          description: |
+            code=0 时 data 含 order_uuid、paypal_order_id、approve_url、client_id、sdk_url、amount、currency、amount_minor、status=pending。
+            业务失败仍是 HTTP 200、code=1。client_id 可公开，secret 不会返回。
+  /api/app/v1/iap/paypal/capture:
+    post:
+      tags: [购买, 会员中心]
+      operationId: appPayPalCapture
+      summary: 确认国际 PayPal 支付并入账
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      description: |
+        必须登录。向 PayPal capture 已同意的订单，金额和币种与本地订单一致才入账。重复调用不重复发放。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                order_uuid: { type: string }
+                paypal_order_id: { type: string }
+      responses:
+        '200':
+          description: code=0 时 data.fulfilled 表示是否已入账，data.idempotent 表示这次没有新发放。
+  /api/app/v1/payment/paypal/return:
+    get:
+      tags: [购买, 会员中心]
+      operationId: appPayPalReturn
+      summary: PayPal 支付回跳
+      description: |
+        公开。PayPal 把买家重定向到此页，query token 为 PayPal order id。服务端 capture 后返回中文 HTML。
+        金额或币种不一致时不入账。
+      parameters:
+        - name: token
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: text/html，标题为支付成功、支付未完成或已取消之外的结果说明。
+  /api/app/v1/payment/paypal/cancel:
+    get:
+      tags: [购买, 会员中心]
+      operationId: appPayPalCancel
+      summary: PayPal 取消回跳
+      description: 公开。中文页面说明已取消。订单保持 pending，可以重新发起。
+      responses:
+        '200':
+          description: text/html
+  /api/app/v1/payment/paypal/webhook:
+    post:
+      tags: [购买, 会员中心]
+      operationId: appPayPalWebhook
+      summary: PayPal Webhook
+      description: |
+        公开。先验 PayPal webhook 签名，再处理 PAYMENT.CAPTURE.COMPLETED 与 CHECKOUT.ORDER.APPROVED。
+        未配置 PAYPAL_WEBHOOK_ID 时返回 503，不入账。验签失败返回 400，不入账。
+      responses:
+        '200':
+          description: 纯文本 ok
   /api/app/v1/iap/alipay/prepay:
     post:
       tags: [购买, 会员中心]
@@ -7346,12 +7434,17 @@ components:
           description: |
             支付宝 APP 支付能否下单。true 需要服务端 alipay.enabled，且 appId、应用私钥、支付宝公钥、notifyUrl 都已填写。
             false 时 POST /iap/alipay/prepay 与 /iap/alipay/query 返回「支付宝未配置」。
+        paypal_enabled:
+          type: boolean
+          description: |
+            国际 PayPal（Orders v2，不是 paypal.cn）能否下单。true 需要 client id、secret、returnUrl、cancelUrl。
+            false 时 POST /iap/paypal/checkout 与 /iap/paypal/capture 返回「PayPal 未配置」。
         channels:
           type: array
-          description: 服务端认识的渠道。含 alipay 不表示已打开，以 alipay_enabled 为准。
+          description: 服务端认识的渠道。含 alipay 或 paypal 不表示已打开，以 alipay_enabled / paypal_enabled 为准。
           items:
             type: string
-            enum: [apple_iap, alipay, play]
+            enum: [apple_iap, alipay, paypal, play]
         note:
           type: string
           description: 服务端固定文案。

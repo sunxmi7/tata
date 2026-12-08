@@ -83,6 +83,23 @@ alipay:
   cyclePayPersonalProductCode: "CYCLE_PAY_AUTH_P"
   cyclePaySignScene: "INDUSTRY|DIGITAL_MEDIA"
 
+# 国际 PayPal Checkout（Orders v2，paypal.com）。不是 paypal.cn。
+# 勿提交真实 client id / secret / webhook id。环境变量优先于下面的空值：
+#   PAYPAL_ENABLED PAYPAL_CLIENT_ID PAYPAL_CLIENT_SECRET PAYPAL_WEBHOOK_ID
+#   PAYPAL_RETURN_URL PAYPAL_CANCEL_URL PAYPAL_LIVE PAYPAL_SANDBOX PAYPAL_BRAND_NAME PAYPAL_BASE_URL
+# PAYPAL_LIVE=true 才请求 https://api-m.paypal.com；默认沙箱 https://api-m.sandbox.paypal.com。
+# 商品 price_currency 必须是 PayPal 结算币种（如 USD）。CNY 不能直接下单，这里不做汇率换算。
+paypal:
+  enabled: false
+  live: false
+  clientId: ""            # PAYPAL_CLIENT_ID
+  clientSecret: ""        # PAYPAL_CLIENT_SECRET
+  webhookId: ""           # PAYPAL_WEBHOOK_ID；空则 webhook 不入账
+  returnUrl: ""           # PAYPAL_RETURN_URL，例 https://<your-host>/api/app/v1/payment/paypal/return
+  cancelUrl: ""           # PAYPAL_CANCEL_URL，例 https://<your-host>/api/app/v1/payment/paypal/cancel
+  brandName: "塔塔"        # PAYPAL_BRAND_NAME
+  baseUrl: ""             # PAYPAL_BASE_URL，可选，覆盖官方主机
+
 # jwt.purchase：购买结果自签 JWT（键名对齐 lumi）。
 # 【一期未启用】请保持 keyId / privateKey 为空，不要填写。
 # 会员与权益以 GET /api/app/v1/iap/entitlements 为准，不以本 JWT 为准。

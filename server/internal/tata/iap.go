@@ -21,6 +21,7 @@ import (
 const (
 	iapPlatformAppStore = "app_store"
 	iapPlatformPlay     = "play"
+	iapPlatformWeb      = "web"
 	iapBucketSub        = "subscription"
 	iapBucketPack       = "consumable"
 	iapBucketQuota      = "quota"
@@ -298,6 +299,8 @@ func (a *App) appIAPCreateOrder(w http.ResponseWriter, r *http.Request) error {
 	case iapChannelApple:
 	case iapChannelAlipay:
 		// 一次性 APP 支付；代扣不在本期
+	case iapChannelPayPal:
+		// 国际 PayPal 一次性支付（Orders API），不是 paypal.cn
 	case iapChannelPlay:
 		return biz("请使用 App Store 渠道建单，或直接验单 play")
 	default:
@@ -331,6 +334,9 @@ func (a *App) appIAPCreateOrder(w http.ResponseWriter, r *http.Request) error {
 	source := iapSourceCreate
 	if channel == iapChannelAlipay {
 		source = "alipay"
+	}
+	if channel == iapChannelPayPal {
+		source = "paypal"
 	}
 	var reportYear any
 	if plan.ReportYear != nil {
@@ -480,6 +486,18 @@ func (a *App) resolveCreateSKU(ctx context.Context, req iapCreateOrderRequest, c
 	}
 	if channel == iapChannelAlipay && !picked.price.Valid {
 		return nil, biz("商品未配置价格，无法支付宝下单")
+	}
+	if channel == iapChannelPayPal {
+		if !picked.price.Valid || picked.price.Int64 <= 0 {
+			return nil, biz("商品未配置价格，无法 PayPal 下单")
+		}
+		cur := ""
+		if picked.currency.Valid {
+			cur = picked.currency.String
+		}
+		if !paypalCurrencyOK(cur) {
+			return nil, biz("PayPal 不支持该币种，请使用 USD 等 PayPal 结算币种")
+		}
 	}
 	plan := &createPlan{SKU: &sku, ProductID: pid, DeckCodes: codes}
 	if picked.price.Valid {
@@ -1836,14 +1854,16 @@ func iapConfigView(ctx context.Context, q rowQuery, a *App) (map[string]any, err
 	realVerify := a != nil && a.AppleStore != nil && a.AppleStore.RealVerifyEnabled()
 	preferSandbox := a != nil && a.AppleStore != nil && a.AppleStore.PreferSandbox()
 	alipayReady := a != nil && a.Alipay != nil && a.Alipay.Ready()
+	paypalReady := a != nil && a.PayPal != nil && a.PayPal.Ready()
 	return map[string]any{
 		"restore_hook_enabled":        hook,
 		"restore_required_first_pack": required,
 		"real_verify_enabled":         realVerify,
 		"prefer_sandbox":              preferSandbox,
 		"alipay_enabled":              alipayReady,
-		"channels":                    []string{iapChannelApple, iapChannelAlipay, iapChannelPlay},
-		"note":                        "苹果渠道是 App Store 内购。支付宝是 Android 一次性 APP 支付。",
+		"paypal_enabled":              paypalReady,
+		"channels":                    []string{iapChannelApple, iapChannelAlipay, iapChannelPayPal, iapChannelPlay},
+		"note":                        "苹果渠道是 App Store 内购。支付宝是 Android 一次性 APP 支付。PayPal 是国际一次性支付（Orders API），商品币种须为 PayPal 支持的结算币种。",
 	}, nil
 }
 
@@ -1884,7 +1904,7 @@ func buildIAPOrderFilter(r *http.Request) (iapOrderListFilter, error) {
 		return iapOrderListFilter{}, biz("验单状态不正确")
 	}
 	if platform := strings.TrimSpace(r.URL.Query().Get("platform")); platform != "" {
-		if platform != iapPlatformAppStore && platform != iapPlatformPlay {
+		if platform != iapPlatformAppStore && platform != iapPlatformPlay && platform != iapPlatformWeb {
 			return iapOrderListFilter{}, biz("平台不正确")
 		}
 		add("o.platform =", platform)
@@ -1894,7 +1914,7 @@ func buildIAPOrderFilter(r *http.Request) (iapOrderListFilter, error) {
 	}
 	if channel := strings.TrimSpace(r.URL.Query().Get("channel")); channel != "" {
 		switch channel {
-		case iapChannelApple, iapChannelAlipay, iapChannelPlay:
+		case iapChannelApple, iapChannelAlipay, iapChannelPayPal, iapChannelPlay:
 			add("o.channel =", channel)
 		default:
 			return iapOrderListFilter{}, biz("支付渠道不正确")

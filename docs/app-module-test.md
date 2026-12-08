@@ -42,7 +42,7 @@
 - 解读失败「未绑定供应商」：管理端没绑 interpret 供应商，流程仍应停在可重试。
 - 额度单价 `quota_cost=null`：扣到额度步会停，文案走付费墙 / 未配置，不要当成接口挂了。
 - `POST /iap/verify`：配置 `apple.iap.realVerify` 且密钥齐全时走 App Store Server API；否则本地映射（仅非生产/联调）。商店商品号对不上就是「商品未映射」。
-- 推荐先 `POST /iap/orders` 建单，再购买验单；支付宝 Android 走 `/iap/alipay/prepay` + notify/query。详见 `docs/payment-sandbox.md`。
+- 推荐先 `POST /iap/orders` 建单，再购买验单；支付宝 Android 走 `/iap/alipay/prepay` + notify/query。国际 PayPal 走 `/iap/paypal/checkout`，回跳 `/payment/paypal/return` 或 `/iap/paypal/capture`。详见 `docs/payment-sandbox.md`。
 - 活动详情、帮助正文、兑换记录行字段仍是占位。
 - 发码同一邮箱同一 scene 60 秒内只能发一次。
 
@@ -336,6 +336,9 @@
 - [ ] `POST /api/app/v1/iap/verify`：用未映射商品号，应「商品未映射」
 - [ ] `POST /api/app/v1/iap/alipay/prepay`：返回 `order_str`（需配置支付宝）
 - [ ] `POST /api/app/v1/payment/alipay/notify`：合法通知回 `success`
+- [ ] `POST /api/app/v1/iap/paypal/checkout`：返回 `approve_url`（需配置 PayPal，且 SKU 币种为 USD 等）
+- [ ] `GET /api/app/v1/payment/paypal/return?token=`：capture 后页面含「支付成功」
+- [ ] `POST /api/app/v1/payment/paypal/webhook`：验签失败不得入账
 
 ```json
 {

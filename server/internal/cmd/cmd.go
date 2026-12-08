@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"os"
 
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/os/gcmd"
@@ -115,6 +116,26 @@ var Main = gcmd.Command{
 			g.Log().Info(ctx, "alipay app pay enabled")
 		} else {
 			g.Log().Info(ctx, "alipay disabled (unconfigured)")
+		}
+		app.PayPal = tata.NewPayPalClient(tata.ApplyPayPalEnv(tata.PayPalConfig{
+			Enabled:      g.Cfg().MustGet(ctx, "paypal.enabled").Bool(),
+			Live:         g.Cfg().MustGet(ctx, "paypal.live").Bool(),
+			ClientID:     g.Cfg().MustGet(ctx, "paypal.clientId").String(),
+			ClientSecret: g.Cfg().MustGet(ctx, "paypal.clientSecret").String(),
+			WebhookID:    g.Cfg().MustGet(ctx, "paypal.webhookId").String(),
+			ReturnURL:    g.Cfg().MustGet(ctx, "paypal.returnUrl").String(),
+			CancelURL:    g.Cfg().MustGet(ctx, "paypal.cancelUrl").String(),
+			BrandName:    g.Cfg().MustGet(ctx, "paypal.brandName").String(),
+			BaseURL:      g.Cfg().MustGet(ctx, "paypal.baseUrl").String(),
+		}, os.Getenv))
+		if app.PayPal.Ready() {
+			if app.PayPal.Sandbox() {
+				g.Log().Info(ctx, "paypal checkout sandbox")
+			} else {
+				g.Log().Info(ctx, "paypal checkout live")
+			}
+		} else {
+			g.Log().Info(ctx, "paypal disabled (unconfigured)")
 		}
 		app.Push = tata.NewPusher(tata.PushConfig{
 			AppID:        g.Cfg().MustGet(ctx, "getui.appId").String(),

@@ -80,7 +80,7 @@ onMounted(async () => {
 
 <template>
   <Page
-    description="按用户/验单/平台/SKU 筛选分页导出。渠道含 apple_iap / alipay / play；兑换码不在此列表。金额优先订单快照，否则按当前 SKU 价估算。"
+    description="按用户/验单/平台/SKU 筛选分页导出。渠道含 apple_iap / alipay / paypal / play；兑换码不在此列表。金额优先订单快照，否则按当前 SKU 价估算。"
     title="支付订单"
   >
     <div class="mb-4 flex flex-wrap gap-2">
@@ -104,6 +104,7 @@ onMounted(async () => {
         :options="[
           { value: 'app_store', label: 'App Store' },
           { value: 'play', label: 'Play' },
+          { value: 'web', label: 'PayPal' },
         ]"
       />
       <Input v-model:value="skuCode" placeholder="SKU code" style="max-width: 160px" />

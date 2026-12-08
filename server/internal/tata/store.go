@@ -735,16 +735,16 @@ UPDATE iap_orders SET verify_authority = 'local_legacy'
   WHERE verify_authority = '' AND verify_status = 'verified';
 ALTER TABLE iap_orders DROP CONSTRAINT IF EXISTS iap_orders_source_chk;
 ALTER TABLE iap_orders ADD CONSTRAINT iap_orders_source_chk
-  CHECK (source IN ('verify','restore','create','alipay'));
+  CHECK (source IN ('verify','restore','create','alipay','paypal'));
 ALTER TABLE iap_orders DROP CONSTRAINT IF EXISTS iap_orders_channel_chk;
 ALTER TABLE iap_orders ADD CONSTRAINT iap_orders_channel_chk
-  CHECK (channel IN ('','apple_iap','alipay','play'));
+  CHECK (channel IN ('','apple_iap','alipay','paypal','play'));
 ALTER TABLE iap_orders DROP CONSTRAINT IF EXISTS iap_orders_status_chk;
 ALTER TABLE iap_orders ADD CONSTRAINT iap_orders_status_chk
   CHECK (status IN ('','pending','paid','failed','refunded'));
 ALTER TABLE iap_orders DROP CONSTRAINT IF EXISTS iap_orders_platform_chk;
 ALTER TABLE iap_orders ADD CONSTRAINT iap_orders_platform_chk
-  CHECK (platform IN ('app_store','play','android','ios','unknown'));
+  CHECK (platform IN ('app_store','play','android','ios','web','unknown'));
 DROP INDEX IF EXISTS iap_orders_platform_txn;
 CREATE UNIQUE INDEX IF NOT EXISTS iap_orders_platform_txn
   ON iap_orders(platform, store_transaction_id) WHERE store_transaction_id <> '';
@@ -1291,7 +1291,7 @@ COMMENT ON COLUMN iap_orders.report_year IS '年运建单时写入的报告年�
 COMMENT ON COLUMN iap_orders.price_amount_minor IS '验单成功时快照 SKU 价，单位分。';
 COMMENT ON COLUMN iap_orders.price_currency IS '金额币种，默认 CNY。';
 COMMENT ON COLUMN iap_orders.uuid IS '客户端 create→purchase 关联键。';
-COMMENT ON COLUMN iap_orders.channel IS '付款通道 apple_iap / alipay / play。不含 redeem。';
+COMMENT ON COLUMN iap_orders.channel IS '付款通道 apple_iap / alipay / paypal / play。不含 redeem。paypal 为国际 PayPal，不是 paypal.cn。';
 COMMENT ON COLUMN iap_orders.status IS '业务态 pending/paid/failed/refunded。';
 COMMENT ON COLUMN iap_orders.environment IS 'Sandbox 或 Production（苹果侧）。';
 COMMENT ON COLUMN iap_orders.verify_authority IS 'app_store_api / local_legacy。';
