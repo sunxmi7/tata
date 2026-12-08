@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"tata/server/internal/readingflow"
+	"tata/server/internal/tarotreaders"
 )
 
 func progressOf(status string) (label, next string) {
@@ -866,26 +867,19 @@ func splitFollowupBubbles(output string, limit int) []string {
 	return bubbles
 }
 
-func (a *App) personaPrompt(ctx context.Context, tarotistID *int64, uid int64) string {
+func (a *App) personaPrompt(ctx context.Context, tarotistID *int64, uid int64, scene string) string {
 	persona, voice, banned, ask, name := "", "", "", "", ""
-	if tarotistID != nil {
+	if tarotistID != nil && *tarotistID > 0 {
 		_ = a.Store.QueryRow(ctx, `SELECT name, persona, voice, banned, ask_style FROM tarotists WHERE id=$1`, *tarotistID).Scan(&name, &persona, &voice, &banned, &ask)
+	}
+	if name == "" {
+		return ""
 	}
 	tease := false
 	if uid > 0 {
 		_ = a.Store.QueryRow(ctx, `SELECT tease_off FROM app_users WHERE id=$1`, uid).Scan(&tease)
 	}
-	b := strings.Builder{}
-	b.WriteString("共用解牌：先按牌面、牌位、正逆位解释，再按人设说话。不得改牌。\n")
-	b.WriteString("人设：" + name + "。" + persona + "\n语音：" + voice + "。禁止：" + banned + "。追问：" + ask + "\n")
-	if name == "照野" {
-		b.WriteString("照野只轻度调侃，一次最多两句。")
-		if tease {
-			b.WriteString("用户已要求停止调侃，本次只认真回答。")
-		}
-		b.WriteString("\n")
-	}
-	return b.String()
+	return tarotreaders.Compose(name, persona, voice, banned, ask, scene, tease)
 }
 
 func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) error {

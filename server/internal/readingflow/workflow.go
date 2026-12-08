@@ -2,6 +2,7 @@ package readingflow
 
 import (
 	"context"
+	"strings"
 
 	"github.com/cloudwego/eino/compose"
 )
@@ -15,26 +16,26 @@ type Input struct {
 
 // Output is one model result per step. Field names are flat because Eino maps fields, not nested structs.
 type Output struct {
-	DetectText       string
-	DetectVendor     string
-	DetectModel      string
-	DetectError      string
-	RewriteText      string
-	RewriteVendor    string
-	RewriteModel     string
-	RewriteError     string
-	RecommendText    string
-	RecommendVendor  string
-	RecommendModel   string
-	RecommendError   string
-	InterpretText    string
-	InterpretVendor  string
-	InterpretModel   string
-	InterpretError   string
-	TarotistText     string
-	TarotistVendor   string
-	TarotistModel    string
-	TarotistError    string
+	DetectText      string
+	DetectVendor    string
+	DetectModel     string
+	DetectError     string
+	RewriteText     string
+	RewriteVendor   string
+	RewriteModel    string
+	RewriteError    string
+	RecommendText   string
+	RecommendVendor string
+	RecommendModel  string
+	RecommendError  string
+	InterpretText   string
+	InterpretVendor string
+	InterpretModel  string
+	InterpretError  string
+	TarotistText    string
+	TarotistVendor  string
+	TarotistModel   string
+	TarotistError   string
 }
 
 type nodeOut struct {
@@ -75,11 +76,15 @@ func addTask(wf *compose.Workflow[Input, Output], task string, specs map[string]
 		if task == "tarotist" && in.Persona == "" {
 			return nodeOut{}, nil
 		}
-		text, err := RunTask(ctx, spec, task, map[string]any{
+		vars := map[string]any{
 			"question": in.Question,
 			"cards":    in.Cards,
 			"persona":  in.Persona,
-		})
+		}
+		if task == "tarotist" && strings.TrimSpace(in.Persona) != "" {
+			vars["system"] = TarotistSystem(in.Persona)
+		}
+		text, err := RunTask(ctx, spec, task, vars)
 		if err != nil {
 			return nodeOut{Vendor: spec.Vendor, Model: spec.Model, Error: err.Error()}, nil
 		}

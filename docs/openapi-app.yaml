@@ -1117,7 +1117,7 @@ paths:
       tags: [首页, 抽牌]
       operationId: appListTarotists
       summary: 可用塔罗师
-      description: 公开，不需要登录。只返回启用中的塔罗师。首页卡字段：name、title/tags、blurb、avatar_url（可空）。不返回人设/禁止项正文。
+      description: 公开，不需要登录。只返回启用中的塔罗师。首页卡字段：name、slug、title/tags、blurb、avatar_url（可空）。slug 对应 skills/tarot/<slug>，只对知晚、明序、隐川、照野有值，其他读者为空字符串。不返回人设/禁止项正文。
       responses:
         '200':
           description: data 为塔罗师数组。
@@ -5333,6 +5333,9 @@ components:
         name:
           type: string
           description: 占卜师姓名。
+        slug:
+          type: string
+          description: 四位读者的技能短名。知晚 zhiwan、明序 mingxu、隐川 yinchuan、照野 zhaoye。其他读者为空字符串。创建占卜可传 tarotist_slug。
         display_copy:
           type: string
           description: 对外展示文案，首页标签与简介缺省时回退这里。
@@ -6595,7 +6598,10 @@ components:
           type: integer
           format: int64
           nullable: true
-          description: type=tarotist 时必填，且塔罗师必须启用。
+          description: type=tarotist 时与 tarotist_slug 至少填一个，且塔罗师必须启用。两个都填时必须指向同一人。type=tarotist 会跳过问题检测，下一步选牌阵。
+        tarotist_slug:
+          type: string
+          description: 四位读者的技能短名：zhiwan、mingxu、yinchuan、zhaoye。与 tarotist_id 二选一。未知短名返回「请选择塔罗师」。
         draw_mode:
           type: string
           enum: ['', normal, numerology]

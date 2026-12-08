@@ -114,8 +114,9 @@ func (a *App) followupPrompt(ctx context.Context, readingID, uid int64, text str
 		if cards != nil {
 			cardText = *cards
 		}
-		prompt = a.personaPrompt(ctx, tarotistID, uid) + "\n问题：" + question + "\n牌面：" + cardText + "\n追问：" + text + "\n不要改牌。把回答拆成不超过四个短气泡，气泡之间用空行分隔。"
-		return readingflow.DefaultSystem("tarotist"), prompt, nil
+		block := a.personaPrompt(ctx, tarotistID, uid, question+"\n"+text)
+		prompt = "问题：" + question + "\n牌面：" + cardText + "\n追问：" + text + "\n不要改牌。把回答拆成不超过四个短气泡，气泡之间用空行分隔。"
+		return readingflow.TarotistSystem(block), prompt, nil
 	}
 	prompt, err = a.buildFollowupPrompt(ctx, readingID, text)
 	if err != nil {

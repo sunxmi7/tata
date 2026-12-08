@@ -1,7 +1,7 @@
 # 塔罗师人设撰写说明
 
-> 对象：运营自填 / 本地种子。人设落在 `tarotists` 表，**不是** Grok Bot Skill。  
-> 解牌时后端会拼：共用解牌规则 + `name` + `persona` + `voice` + `banned` + `ask_style`。
+> 对象：运营自填 / 本地种子，以及四位具名读者的技能。展示字段仍在 `tarotists` 表。  
+> 知晚、明序、隐川、照野的解读方法以 `skills/tarot/<slug>/SKILL.md` 为准。服务端按名字加载技能，再拼共用解牌规则。管理端改过且与技能底稿不同的句子，作为补充附在后面。其他塔罗师仍只用表里的 `persona`、`voice`、`banned`、`ask_style`。
 
 ## 字段怎么用
 

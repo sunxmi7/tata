@@ -65,7 +65,8 @@ func (a *App) adminSimulate(w http.ResponseWriter, r *http.Request) error {
 	}
 	persona := ""
 	if req.TarotistID > 0 {
-		_ = a.Store.QueryRow(r.Context(), `SELECT persona FROM tarotists WHERE id=$1`, req.TarotistID).Scan(&persona)
+		id := req.TarotistID
+		persona = a.personaPrompt(r.Context(), &id, 0, req.Question)
 	}
 	if req.Step != "" {
 		return a.simulateOne(w, r, req.Step, req.Question, cards, persona)
@@ -143,10 +144,16 @@ func (a *App) simulateOne(w http.ResponseWriter, r *http.Request, step, question
 			return biz("先抽牌，再解读")
 		}
 		kind := "normal"
+		input := ""
 		if step == "tarotist" {
 			kind = "tarotist"
+			input = persona
+			if input != "" {
+				input += "\n"
+			}
 		}
-		got := a.runStep(r, step, buildPrompt(kind, question, cards))
+		input += buildPrompt(kind, question, cards)
+		got := a.runStep(r, step, input)
 		text, vendor, model, errText = got.Output, got.Vendor, got.Model, got.Error
 	}
 	var after int

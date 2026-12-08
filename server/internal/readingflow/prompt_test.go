@@ -36,6 +36,13 @@ func TestInterpretSystemModes(t *testing.T) {
 	if InterpretSystem(ModeTarotist) != tarotistSystem {
 		t.Fatalf("tarotist should stay persona system")
 	}
+	withPersona := TarotistSystem("人设：知晚。")
+	if !strings.Contains(withPersona, tarotistSystem) || !strings.Contains(withPersona, "人设：知晚。") {
+		t.Fatal("tarotist persona was not appended")
+	}
+	if TarotistSystem("  ") != tarotistSystem {
+		t.Fatal("blank persona should stay on the baseline")
+	}
 }
 
 func TestYearlySystemIndependent(t *testing.T) {

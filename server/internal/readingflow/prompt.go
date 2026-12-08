@@ -71,6 +71,15 @@ func DefaultSystem(task string) string {
 	}
 }
 
+// TarotistSystem keeps the short tarotist baseline and appends one reader's persona block.
+func TarotistSystem(persona string) string {
+	persona = strings.TrimSpace(persona)
+	if persona == "" {
+		return tarotistSystem
+	}
+	return tarotistSystem + "\n\n" + persona
+}
+
 // InterpretSystem composes the shared rules pack with a reading-mode module.
 // mode: normal | daily_today | daily_tomorrow | explore | tarotist
 func InterpretSystem(mode string) string {

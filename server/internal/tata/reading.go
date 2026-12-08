@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"tata/server/internal/tarotreaders"
 )
 
 func taskFor(kind string) string {
@@ -560,7 +562,7 @@ func (a *App) appTarotists(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		list = append(list, map[string]any{
-			"id": id, "name": name, "display_copy": copy,
+			"id": id, "name": name, "slug": tarotreaders.SlugByName(name), "display_copy": copy,
 			"title": copy, "tags": tarotistTags(tagsJSON, copy),
 			"blurb": publicBlurb(blurb, copy), "avatar_url": emptyAsNil(absoluteAssetURL(r, avatar)),
 		})
@@ -677,14 +679,15 @@ func (a *App) appCreateReading(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var req struct {
-		Question   string `json:"question"`
-		Type       string `json:"type"`
-		Source     string `json:"source"`
-		SkipDetect bool   `json:"skip_detect"`
-		TarotistID *int64 `json:"tarotist_id"`
-		DeviceID   string `json:"device_id"`
-		DrawMode   string `json:"draw_mode"`
-		ThemeKey   string `json:"theme_key"`
+		Question     string `json:"question"`
+		Type         string `json:"type"`
+		Source       string `json:"source"`
+		SkipDetect   bool   `json:"skip_detect"`
+		TarotistID   *int64 `json:"tarotist_id"`
+		TarotistSlug string `json:"tarotist_slug"`
+		DeviceID     string `json:"device_id"`
+		DrawMode     string `json:"draw_mode"`
+		ThemeKey     string `json:"theme_key"`
 	}
 	if err := decode(r, &req); err != nil {
 		return err
@@ -723,6 +726,22 @@ func (a *App) appCreateReading(w http.ResponseWriter, r *http.Request) error {
 	if req.Type == "tarotist" {
 		if uid == 0 {
 			return biz("登录后才能体验塔罗师")
+		}
+		if slug := strings.TrimSpace(req.TarotistSlug); slug != "" {
+			name, ok := tarotreaders.NameBySlug(slug)
+			if !ok {
+				return biz("请选择塔罗师")
+			}
+			var id int64
+			var enabled bool
+			err := a.Store.QueryRow(r.Context(), `SELECT id, enabled FROM tarotists WHERE name=$1`, name).Scan(&id, &enabled)
+			if err != nil || !enabled {
+				return biz("塔罗师不可用")
+			}
+			if req.TarotistID != nil && *req.TarotistID != id {
+				return biz("请选择塔罗师")
+			}
+			req.TarotistID = &id
 		}
 		if req.TarotistID == nil {
 			return biz("请选择塔罗师")
@@ -839,7 +858,7 @@ func (a *App) createNormal(ctx context.Context, uid int64, question, kind string
 	if uid > 0 {
 		cycle = cycleFor(time.Now(), userTimezone(ctx, tx, uid))
 	}
-	if kind == "explore" {
+	if kind == "explore" || kind == "tarotist" {
 		skip = true
 	}
 	var id int64
