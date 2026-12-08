@@ -1,6 +1,7 @@
 package tata
 
 import (
+	"context"
 	"regexp"
 	"strings"
 	"unicode"
@@ -213,6 +214,10 @@ func detectScenes(q string) []string {
 func detectTimeScope(q string) string {
 	m := reTimeScope.FindString(q)
 	return strings.TrimSpace(m)
+}
+
+func localizedDetectText(ctx context.Context, det questionDetectResult) string {
+	return localizeServerText(ctx, det.DetectText)
 }
 
 func detectQuestion(raw string) questionDetectResult {

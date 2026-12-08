@@ -343,7 +343,7 @@ func (a *App) yearlyReadingStats(ctx context.Context, uid int64, year int) (int,
 	}
 	out := make([]string, 0, len(themes))
 	for _, item := range themes {
-		out = append(out, item.title)
+		out = append(out, T(ctx, item.title))
 	}
 	return total, out, nil
 }

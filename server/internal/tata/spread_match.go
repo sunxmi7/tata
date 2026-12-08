@@ -412,10 +412,10 @@ func recommendSpreadItem(r *http.Request, cand matchCandidate, badge bool) map[s
 	zone, label := readingZone(row.Count)
 	item := map[string]any{
 		"id": row.ID, "name": T(r.Context(), row.Name), "description": T(r.Context(), row.Desc),
-		"short_sentence": row.Short, "card_count": row.Count, "recommended": badge,
+		"short_sentence": T(r.Context(), row.Short), "card_count": row.Count, "recommended": badge,
 		"thumbnail":   absoluteAssetURL(r, deckPreviewURL(row.Thumb)),
-		"depth_group": row.Depth, "depth_label": depthLabel(row.Depth),
-		"category": zone, "category_label": label,
+		"depth_group": row.Depth, "depth_label": T(r.Context(), depthLabel(row.Depth)),
+		"category": zone, "category_label": T(r.Context(), label),
 	}
 	if cand.cfg != nil && cand.cfg.Code != "" {
 		item["spread_code"] = cand.cfg.Code

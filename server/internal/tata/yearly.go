@@ -514,7 +514,7 @@ func (a *App) yearlyCardsView(ctx context.Context, r *http.Request, raw string) 
 		name, _ := card["name"].(string)
 		card["card_thumbnail"] = absoluteAssetAny(r, resolveCardThumbnail(cfg, name))
 		if name != "" {
-			card["name"] = T(ctx, name)
+			card["name"] = localizeCardName(ctx, cfg, name)
 		}
 		if pos, ok := card["position_name"].(string); ok && pos != "" {
 			if en, months, known := seasonFace(pos); known {

@@ -3,8 +3,11 @@ package tata
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"path"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"embed"
@@ -185,6 +188,85 @@ func walkLocalizeFields(ctx context.Context, cfg map[string]string, v any, field
 			}
 		}
 	}
+}
+
+func localizedSpreadName(ctx context.Context, name, nameEN string) string {
+	if AppLanguageFromContext(ctx) == "en" {
+		if v := strings.TrimSpace(nameEN); v != "" {
+			return v
+		}
+	}
+	return T(ctx, name)
+}
+
+// localizeServerText translates a server-authored sentence. User wording is left unchanged
+// unless the whole string is a catalog key, or it matches a known fill-in template.
+func localizeServerText(ctx context.Context, s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if got := T(ctx, s); got != s {
+		return got
+	}
+	if got := localizeFormatted(ctx, s); got != "" {
+		return got
+	}
+	return s
+}
+
+var formattedCopy = []struct {
+	re  *regexp.Regexp
+	key string
+	num bool
+}{
+	{regexp.MustCompile(`^为你推荐 (\d+) 个更清晰的问题$`), "为你推荐 %d 个更清晰的问题", true},
+	{regexp.MustCompile(`^请再输入 (\d+) 个数字$`), "请再输入 %d 个数字", true},
+	{regexp.MustCompile(`^数字 (\d+) 已被使用，请更换一个数字。$`), "数字 %d 已被使用，请更换一个数字。", true},
+	{regexp.MustCompile(`^你的问题偏宽泛。已保留「(.+)」这个时间范围，建议先明确更具体的方向，解读会更聚焦。$`), "你的问题偏宽泛。已保留「%s」这个时间范围，建议先明确更具体的方向，解读会更聚焦。", false},
+	{regexp.MustCompile(`^你的问题偏宽泛，目前主要落在「(.+)」。明确更具体的子方向，可以帮助解读更聚焦。$`), "你的问题偏宽泛，目前主要落在「%s」。明确更具体的子方向，可以帮助解读更聚焦。", false},
+	{regexp.MustCompile(`^(.+)的感情运势怎么样？$`), "%s的感情运势怎么样？", false},
+	{regexp.MustCompile(`^(.+)的工作运势怎么样？$`), "%s的工作运势怎么样？", false},
+	{regexp.MustCompile(`^(.+)的学业运势怎么样？$`), "%s的学业运势怎么样？", false},
+	{regexp.MustCompile(`^(.+)的人际运势怎么样？$`), "%s的人际运势怎么样？", false},
+	{regexp.MustCompile(`^(.+)的整体运势怎么样？$`), "%s的整体运势怎么样？", false},
+	{regexp.MustCompile(`^(.+)我在自我成长上最该关注什么？$`), "%s我在自我成长上最该关注什么？", false},
+}
+
+func localizeFormatted(ctx context.Context, s string) string {
+	for _, item := range formattedCopy {
+		m := item.re.FindStringSubmatch(s)
+		if m == nil {
+			continue
+		}
+		if item.num {
+			n, err := strconv.Atoi(m[1])
+			if err != nil {
+				return ""
+			}
+			return fmt.Sprintf(T(ctx, item.key), n)
+		}
+		return fmt.Sprintf(T(ctx, item.key), localizeServerText(ctx, m[1]))
+	}
+	return ""
+}
+
+func localizeJSONStrings(ctx context.Context, raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	var items []string
+	if json.Unmarshal(raw, &items) != nil {
+		return raw
+	}
+	for i, s := range items {
+		items[i] = localizeServerText(ctx, s)
+	}
+	out, err := json.Marshal(items)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 func localizeMapStrings(ctx context.Context, item map[string]any, keys ...string) {

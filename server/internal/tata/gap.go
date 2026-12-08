@@ -891,7 +891,7 @@ func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) err
 	case questionInvalid:
 		reasonTitle = "为什么看不出问题？"
 	}
-	detectText := det.DetectText
+	detectText := localizedDetectText(r.Context(), det)
 	// Local lexicon first. When the scene is unclear, try AI detect/rewrite; fall back on failure.
 	useAI := det.Kind == questionBroad && sceneUncertain(det)
 	if useAI {
@@ -901,7 +901,7 @@ func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) err
 	}
 	messages := []map[string]any{{
 		"kind": "interpretation", "from": "server", "style": "detect",
-		"title": "塔塔 · 问题检测", "status": "已完成", "reason_title": reasonTitle,
+		"title": T(r.Context(), "塔塔 · 问题检测"), "status": T(r.Context(), "已完成"), "reason_title": T(r.Context(), reasonTitle),
 		"text": detectText, "detection_status": string(det.Kind),
 	}}
 	readingID, _ := a.ensureDetectReading(r, question)
@@ -965,30 +965,33 @@ func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) err
 		writeOK(w, wrap(nil))
 		return nil
 	}
+	firstText := localizeServerText(r.Context(), picked[0].body)
 	messages = append(messages, map[string]any{
-		"kind": "suggestion", "from": "server", "style": "chip", "text": picked[0].body,
+		"kind": "suggestion", "from": "server", "style": "chip", "text": firstText,
 	})
 	options := make([]map[string]any, 0, len(picked))
 	followupOptions := make([]map[string]any, 0, len(picked))
 	for i, item := range picked {
-		option := map[string]any{"text": item.body, "hint": item.category, "selected": false}
+		text := localizeServerText(r.Context(), item.body)
+		hint := localizeServerText(r.Context(), item.category)
+		option := map[string]any{"text": text, "hint": hint, "selected": false}
 		options = append(options, option)
-		followupOptions = append(followupOptions, map[string]any{"text": item.body})
+		followupOptions = append(followupOptions, map[string]any{"text": text})
 		if i == 1 || (i == 0 && len(picked) == 1) {
 			messages = append(messages, map[string]any{
 				"kind": "suggestion", "from": "server", "style": "option",
-				"text": item.body, "hint": item.category, "selected": false,
+				"text": text, "hint": hint, "selected": false,
 			})
 		}
 	}
 	messages = append(messages,
 		map[string]any{
 			"kind": "suggestion", "from": "server", "style": "followup",
-			"title": "继续解读", "options": followupOptions,
+			"title": T(r.Context(), "继续解读"), "options": followupOptions,
 		},
 		map[string]any{
 			"kind": "suggestion", "from": "server", "style": "recommend",
-			"title":   fmt.Sprintf("为你推荐 %d 个更清晰的问题", len(options)),
+			"title":   fmt.Sprintf(T(r.Context(), "为你推荐 %d 个更清晰的问题"), len(options)),
 			"options": options,
 		},
 	)
@@ -1069,13 +1072,13 @@ func (a *App) appSpreadChoices(w http.ResponseWriter, r *http.Request) error {
 		}
 		var positions any
 		if strings.TrimSpace(posRaw) != "" {
-			positions = json.RawMessage(posRaw)
+			positions = localizeJSONFields(r.Context(), json.RawMessage(posRaw), "name", "meaning")
 		} else {
 			positions = []any{}
 		}
 		spreads = append(spreads, map[string]any{
 			"id": sid, "name": T(r.Context(), name), "description": T(r.Context(), desc),
-			"short_sentence": short, "card_count": count, "positions": positions,
+			"short_sentence": T(r.Context(), short), "card_count": count, "positions": positions,
 			"recommended": recommended, "selected": selected.Valid && selected.Int64 == sid,
 			"thumbnail": absoluteAssetURL(r, deckPreviewURL(thumb)),
 		})
@@ -1090,13 +1093,13 @@ func (a *App) appSpreadChoices(w http.ResponseWriter, r *http.Request) error {
 	if kind != "explore" {
 		spreads, _ = a.applyLocalRecommendToSpreadChoices(r, id, question, spreads)
 	}
-	msg := spreadChoiceMessage(spreads)
+	msg := spreadChoiceMessage(r.Context(), spreads)
 	// Ordinary + explore both offer normal/numerology. Tarotist/daily omit
 	// draw_modes (those kinds reject draw_mode on POST /spread).
 	if kind != "normal" && kind != "explore" {
 		delete(msg, "draw_mode_label")
 		delete(msg, "draw_modes")
-		msg["title"] = "请选择牌阵。"
+		msg["title"] = T(r.Context(), "请选择牌阵。")
 	}
 	out := map[string]any{
 		"reading_id": id,
@@ -1208,28 +1211,28 @@ func spreadChoiceTitle() string {
 	return "先确认牌阵和张数，再选择抽牌方式。"
 }
 
-func conversationDrawModes() []map[string]any {
+func conversationDrawModes(ctx context.Context) []map[string]any {
 	return []map[string]any{
-		{"id": "normal", "label": "常规抽牌", "hint": "通过感应抽牌，开启你的塔罗探索。"},
-		{"id": "numerology", "label": "灵数抽牌", "hint": "输入专属数字，揭晓属于你的塔罗牌。"},
+		{"id": "normal", "label": T(ctx, "常规抽牌"), "hint": T(ctx, "通过感应抽牌，开启你的塔罗探索。")},
+		{"id": "numerology", "label": T(ctx, "灵数抽牌"), "hint": T(ctx, "输入专属数字，揭晓属于你的塔罗牌。")},
 	}
 }
 
-func spreadChoiceMessage(spreads []map[string]any) map[string]any {
+func spreadChoiceMessage(ctx context.Context, spreads []map[string]any) map[string]any {
 	return map[string]any{
 		"kind": "cards", "from": "server", "style": "choose",
-		"title":           spreadChoiceTitle(),
-		"draw_mode_label": "抽牌方式", "draw_modes": conversationDrawModes(),
+		"title":           T(ctx, spreadChoiceTitle()),
+		"draw_mode_label": T(ctx, "抽牌方式"), "draw_modes": conversationDrawModes(ctx),
 		"spreads": spreads,
 	}
 }
 
-func numerologyGuide(cardCount int) map[string]any {
+func numerologyGuide(ctx context.Context, cardCount int) map[string]any {
 	return map[string]any{
 		"kind": "interpretation", "from": "server", "style": "guide",
-		"title": "输入专属数字", "placeholder": "例如：12、58、62", "card_count": cardCount,
+		"title": T(ctx, "输入专属数字"), "placeholder": T(ctx, "例如：12、58、62"), "card_count": cardCount,
 		"input_rows": numerologyInputRows(cardCount),
-		"rules":      []string{"按牌位的顺序输入，数字之间用顿号隔开。", "输入范围：1-78的整数，数字不可重复。"},
+		"rules":      []string{T(ctx, "按牌位的顺序输入，数字之间用顿号隔开。"), T(ctx, "输入范围：1-78的整数，数字不可重复。")},
 	}
 }
 
@@ -1281,7 +1284,7 @@ func (a *App) appNumerologyMessages(w http.ResponseWriter, r *http.Request) erro
 	}
 	messages := []map[string]any{}
 	if len(req.Numbers) == 0 {
-		messages = append(messages, numerologyGuide(cardCount))
+		messages = append(messages, numerologyGuide(r.Context(), cardCount))
 		out := map[string]any{"reading_id": id, "messages": messages, "has_more": false}
 		// Resume/open guide must carry continue/stage so App does not treat empty meta as failure.
 		a.attachNumerologyReadingMeta(r, id, out)
@@ -1303,26 +1306,26 @@ func (a *App) appNumerologyMessages(w http.ResponseWriter, r *http.Request) erro
 			name = positions[i].Name
 		}
 		number := ""
-		mark := "待选择"
+		mark := T(r.Context(), "待选择")
 		invalid := false
 		if i < len(req.Numbers) && req.Numbers[i] != 0 {
 			n := req.Numbers[i]
 			number = strconv.Itoa(n)
 			switch {
 			case n < 1 || n > 78:
-				mark = "超出范围"
+				mark = T(r.Context(), "超出范围")
 				invalid = true
 			case seen[n] > 0:
-				mark = "重复数字"
+				mark = T(r.Context(), "重复数字")
 				invalid = true
 			default:
-				mark = "已选择"
+				mark = T(r.Context(), "已选择")
 				seen[n] = i + 1
 				validCount++
 			}
 		}
 		slots[i] = map[string]any{
-			"position": i + 1, "position_name": name,
+			"position": i + 1, "position_name": T(r.Context(), name),
 			"number": number, "mark": mark, "invalid": invalid,
 		}
 	}
@@ -1336,7 +1339,7 @@ func (a *App) appNumerologyMessages(w http.ResponseWriter, r *http.Request) erro
 	if validCount < cardCount {
 		messages = append(messages, map[string]any{
 			"kind": "interpretation", "from": "server", "style": "error",
-			"text":    fmt.Sprintf("请再输入 %d 个数字", cardCount-validCount),
+			"text":    fmt.Sprintf(T(r.Context(), "请再输入 %d 个数字"), cardCount-validCount),
 			"numbers": numbers,
 		})
 	}
@@ -1351,7 +1354,7 @@ func (a *App) appNumerologyMessages(w http.ResponseWriter, r *http.Request) erro
 		if count > 1 {
 			messages = append(messages, map[string]any{
 				"kind": "interpretation", "from": "server", "style": "error",
-				"text":    fmt.Sprintf("数字 %d 已被使用，请更换一个数字。", n),
+				"text":    fmt.Sprintf(T(r.Context(), "数字 %d 已被使用，请更换一个数字。"), n),
 				"numbers": numbers,
 			})
 			break
@@ -1438,14 +1441,14 @@ func (a *App) loadConversation(r *http.Request, id int64) ([]map[string]any, err
 	messages := []map[string]any{}
 	// Daily stores system slot names as question; do not surface them as「你的问题」above interpretation.
 	if text := strings.TrimSpace(question); text != "" && readingType != "daily" {
-		messages = append(messages, labeledQuestion(text))
+		messages = append(messages, labeledQuestion(r.Context(), text))
 	}
 	cards := a.conversationCards(r, cardsRaw)
 	if hasClarifier && spreadCount > 0 && len(cards) > spreadCount {
 		cards = cards[:spreadCount]
 	}
 	if len(cards) > 0 {
-		messages = append(messages, spreadCards(cards))
+		messages = append(messages, spreadCards(r.Context(), cards))
 	}
 	if text := strings.TrimSpace(interpretation); text != "" {
 		messages = append(messages, interpretationBody(text))
@@ -1507,15 +1510,15 @@ func (a *App) followupProgressMessage(ctx context.Context, readingID, turn int64
 	case "failed":
 		return map[string]any{
 			"kind": "interpretation", "from": "server", "style": "error",
-			"text": "生成失败，可重试，未重新扣额度", "pending": false, "turn_id": turn,
+			"text": T(ctx, "生成失败，可重试，未重新扣额度"), "pending": false, "turn_id": turn,
 		}
 	default:
 		return nil
 	}
 }
 
-func labeledQuestion(text string) map[string]any {
-	return map[string]any{"kind": "question", "from": "user", "style": "labeled", "label": "你的问题", "text": text}
+func labeledQuestion(ctx context.Context, text string) map[string]any {
+	return map[string]any{"kind": "question", "from": "user", "style": "labeled", "label": T(ctx, "你的问题"), "text": text}
 }
 
 func userBubble(turn int64, text string) map[string]any {
@@ -1533,33 +1536,33 @@ func followupBody(turn int64, seq int, text string) map[string]any {
 	return item
 }
 
-func spreadCards(cards []map[string]any) map[string]any {
-	return map[string]any{"kind": "cards", "from": "server", "style": "spread", "title": "牌面预览", "cards": cards}
+func spreadCards(ctx context.Context, cards []map[string]any) map[string]any {
+	return map[string]any{"kind": "cards", "from": "server", "style": "spread", "title": T(ctx, "牌面预览"), "cards": cards}
 }
 
-func singleCard(turn int64, cards []map[string]any) map[string]any {
-	return map[string]any{"kind": "cards", "from": "server", "style": "single", "title": "牌面", "turn_id": turn, "cards": cards}
+func singleCard(ctx context.Context, turn int64, cards []map[string]any) map[string]any {
+	return map[string]any{"kind": "cards", "from": "server", "style": "single", "title": T(ctx, "牌面"), "turn_id": turn, "cards": cards}
 }
 
-func redrawActions() []map[string]any {
+func redrawActions(ctx context.Context) []map[string]any {
 	return []map[string]any{
-		{"action": "draw", "label": "去抽牌"},
-		{"action": "skip", "label": "跳过"},
+		{"action": "draw", "label": T(ctx, "去抽牌")},
+		{"action": "skip", "label": T(ctx, "跳过")},
 	}
 }
 
 func (a *App) storedConversationMessage(r *http.Request, turn int64, seq int, role, kind, style, content string) map[string]any {
 	switch style {
 	case "redraw":
-		return redrawOfferView(content, turn)
+		return redrawOfferView(r.Context(), content, turn)
 	case "single":
 		var card drawnCard
 		if err := json.Unmarshal([]byte(content), &card); err != nil {
 			return nil
 		}
-		return singleCard(turn, a.conversationCardItems(r, []drawnCard{card}))
+		return singleCard(r.Context(), turn, a.conversationCardItems(r, []drawnCard{card}))
 	case "chip", "option", "followup", "recommend", "detect", "guide", "error", "pick", "choose":
-		return structuredConversationMessage(turn, style, content)
+		return structuredConversationMessage(r.Context(), turn, style, content)
 	case "bubble":
 		text := strings.TrimSpace(content)
 		if text == "" || role != "user" {
@@ -1587,7 +1590,7 @@ func (a *App) storedConversationMessage(r *http.Request, turn int64, seq int, ro
 	}
 }
 
-func structuredConversationMessage(turn int64, style, content string) map[string]any {
+func structuredConversationMessage(ctx context.Context, turn int64, style, content string) map[string]any {
 	switch style {
 	case "chip":
 		var body struct {
@@ -1596,7 +1599,7 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 		if json.Unmarshal([]byte(content), &body) != nil || strings.TrimSpace(body.Text) == "" {
 			return nil
 		}
-		return map[string]any{"kind": "suggestion", "from": "server", "style": "chip", "turn_id": turn, "text": strings.TrimSpace(body.Text)}
+		return map[string]any{"kind": "suggestion", "from": "server", "style": "chip", "turn_id": turn, "text": localizeServerText(ctx, body.Text)}
 	case "option":
 		var body struct {
 			Text     string `json:"text"`
@@ -1608,7 +1611,7 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 		}
 		return map[string]any{
 			"kind": "suggestion", "from": "server", "style": "option", "turn_id": turn,
-			"text": strings.TrimSpace(body.Text), "hint": body.Hint, "selected": body.Selected,
+			"text": localizeServerText(ctx, body.Text), "hint": localizeServerText(ctx, body.Hint), "selected": body.Selected,
 		}
 	case "followup":
 		var body struct {
@@ -1622,12 +1625,12 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 		}
 		options := make([]map[string]any, 0, len(body.Options))
 		for _, option := range body.Options {
-			text := strings.TrimSpace(option.Text)
+			text := localizeServerText(ctx, option.Text)
 			if text != "" {
 				options = append(options, map[string]any{"text": text})
 			}
 		}
-		text := strings.TrimSpace(body.Text)
+		text := localizeServerText(ctx, body.Text)
 		if text != "" && len(options) == 0 {
 			options = append(options, map[string]any{"text": text})
 		}
@@ -1639,7 +1642,7 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 		}
 		return map[string]any{
 			"kind": "suggestion", "from": "server", "style": "followup", "turn_id": turn,
-			"title": "继续解读", "text": text, "options": options,
+			"title": T(ctx, "继续解读"), "text": text, "options": options,
 		}
 	case "recommend":
 		var body struct {
@@ -1658,14 +1661,14 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 			if strings.TrimSpace(option.Text) == "" {
 				continue
 			}
-			options = append(options, map[string]any{"text": strings.TrimSpace(option.Text), "hint": option.Hint, "selected": option.Selected})
+			options = append(options, map[string]any{"text": localizeServerText(ctx, option.Text), "hint": localizeServerText(ctx, option.Hint), "selected": option.Selected})
 		}
 		if len(options) == 0 {
 			return nil
 		}
-		title := strings.TrimSpace(body.Title)
+		title := localizeServerText(ctx, body.Title)
 		if title == "" {
-			title = fmt.Sprintf("为你推荐 %d 个更清晰的问题", len(options))
+			title = fmt.Sprintf(T(ctx, "为你推荐 %d 个更清晰的问题"), len(options))
 		}
 		return map[string]any{"kind": "suggestion", "from": "server", "style": "recommend", "turn_id": turn, "title": title, "options": options}
 	case "detect":
@@ -1677,7 +1680,7 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 		}
 		return map[string]any{
 			"kind": "interpretation", "from": "server", "style": "detect", "turn_id": turn,
-			"title": "塔塔 · 问题检测", "status": "已完成", "reason_title": "为什么建议修改？", "text": strings.TrimSpace(body.Text),
+			"title": T(ctx, "塔塔 · 问题检测"), "status": T(ctx, "已完成"), "reason_title": T(ctx, "为什么建议修改？"), "text": localizeServerText(ctx, body.Text),
 		}
 	case "guide":
 		var body struct {
@@ -1687,17 +1690,20 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 		if json.Unmarshal([]byte(content), &body) != nil {
 			return nil
 		}
-		placeholder := strings.TrimSpace(body.Placeholder)
+		placeholder := localizeServerText(ctx, body.Placeholder)
 		if placeholder == "" {
-			placeholder = "例如：12、58、62"
+			placeholder = T(ctx, "例如：12、58、62")
 		}
 		rules := body.Rules
 		if rules == nil {
 			rules = []string{}
 		}
+		for i, rule := range rules {
+			rules[i] = localizeServerText(ctx, rule)
+		}
 		return map[string]any{
 			"kind": "interpretation", "from": "server", "style": "guide", "turn_id": turn,
-			"title": "输入专属数字", "placeholder": placeholder, "rules": rules,
+			"title": T(ctx, "输入专属数字"), "placeholder": placeholder, "rules": rules,
 		}
 	case "error":
 		var body struct {
@@ -1713,7 +1719,7 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 		}
 		return map[string]any{
 			"kind": "interpretation", "from": "server", "style": "error", "turn_id": turn,
-			"text": strings.TrimSpace(body.Text), "numbers": numbers,
+			"text": localizeServerText(ctx, body.Text), "numbers": numbers,
 		}
 	case "pick":
 		var body struct {
@@ -1730,7 +1736,7 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 		slots := make([]map[string]any, 0, len(body.Slots))
 		for _, slot := range body.Slots {
 			slots = append(slots, map[string]any{
-				"position": slot.Position, "position_name": slot.PositionName,
+				"position": slot.Position, "position_name": T(ctx, slot.PositionName),
 				"number": slot.Number, "invalid": slot.Invalid,
 			})
 		}
@@ -1751,11 +1757,11 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 		spreads := make([]map[string]any, 0, len(body.Spreads))
 		for _, spread := range body.Spreads {
 			spreads = append(spreads, map[string]any{
-				"id": spread.ID, "name": spread.Name, "card_count": spread.CardCount,
+				"id": spread.ID, "name": localizeServerText(ctx, spread.Name), "card_count": spread.CardCount,
 				"recommended": spread.Recommended, "selected": spread.Selected,
 			})
 		}
-		item := spreadChoiceMessage(spreads)
+		item := spreadChoiceMessage(ctx, spreads)
 		item["turn_id"] = turn
 		return item
 	default:
@@ -1790,9 +1796,9 @@ func (a *App) conversationCardItems(r *http.Request, cards []drawnCard) []map[st
 		}
 		item := map[string]any{
 			"position":      card.Position,
-			"position_name": card.PositionName,
+			"position_name": T(r.Context(), card.PositionName),
 			"card_id":       card.CardID,
-			"name":          card.Name,
+			"name":          localizeCardName(r.Context(), cfg, card.Name),
 			"orientation":   card.Orientation,
 			"image":         image,
 		}
@@ -1824,7 +1830,7 @@ func (a *App) attachRedrawOffer(ctx context.Context, readingID, turn int64, purp
 		if err != nil {
 			return nil
 		}
-		if offer := redrawOfferView(raw, turn); offer != nil {
+		if offer := redrawOfferView(ctx, raw, turn); offer != nil {
 			body["redraw"] = offer
 		}
 		return nil
@@ -1880,21 +1886,21 @@ func (a *App) ensureRedrawOffer(ctx context.Context, readingID, turn int64, purp
 		}
 		raw = string(payload)
 	}
-	return redrawOfferView(raw, turn), nil
+	return redrawOfferView(ctx, raw, turn), nil
 }
 
-func redrawOfferView(raw string, turn int64) map[string]any {
+func redrawOfferView(ctx context.Context, raw string, turn int64) map[string]any {
 	var prompt redrawOffer
 	if err := json.Unmarshal([]byte(raw), &prompt); err != nil {
 		return nil
 	}
-	title := strings.TrimSpace(prompt.Title)
+	title := localizeServerText(ctx, prompt.Title)
 	if title == "" {
-		title = "补抽牌面"
+		title = T(ctx, "补抽牌面")
 	}
 	item := map[string]any{
 		"kind": "suggestion", "from": "server", "style": "redraw", "turn_id": turn,
-		"title": title, "actions": redrawActions(), "pending": prompt.Choice == "",
+		"title": title, "actions": redrawActions(ctx), "pending": prompt.Choice == "",
 	}
 	if purpose := strings.TrimSpace(prompt.Purpose); purpose != "" {
 		item["purpose"] = purpose
@@ -1929,7 +1935,7 @@ func (a *App) pendingRedraw(ctx context.Context, readingID int64) (map[string]an
 	if err != nil {
 		return nil, false, err
 	}
-	offer := redrawOfferView(raw, turn)
+	offer := redrawOfferView(ctx, raw, turn)
 	return offer, offer != nil, nil
 }
 
@@ -2037,7 +2043,7 @@ func (a *App) appFollowupRedraw(w http.ResponseWriter, r *http.Request) error {
 	if _, err := tx.Exec(r.Context(), `UPDATE reading_messages SET content=$1 WHERE id=$2`, string(updated), msgID); err != nil {
 		return err
 	}
-	body := map[string]any{"redraw": redrawOfferView(string(updated), turn)}
+	body := map[string]any{"redraw": redrawOfferView(r.Context(), string(updated), turn)}
 	if req.Action == "draw" {
 		var card drawnCard
 		var cards []drawnCard
@@ -2062,7 +2068,7 @@ func (a *App) appFollowupRedraw(w http.ResponseWriter, r *http.Request) error {
 			VALUES ($1,$2,$3,'assistant','cards','single',$4)`, id, turn, seq, string(payload)); err != nil {
 			return err
 		}
-		body["card"] = singleCard(turn, a.conversationCardItems(r, []drawnCard{card}))
+		body["card"] = singleCard(r.Context(), turn, a.conversationCardItems(r, []drawnCard{card}))
 	}
 	if err := tx.Commit(r.Context()); err != nil {
 		return err

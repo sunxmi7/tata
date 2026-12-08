@@ -378,7 +378,7 @@ func (a *App) customFaceItems(r *http.Request, d customDeckRow) ([]map[string]an
 	uploaded := 0
 	for _, c := range cards {
 		item := a.cardPublic(r, c, cfg)
-		item["name"] = T(r.Context(), c.Name)
+		item["name"] = localizeCardName(r.Context(), cfg, c.Name)
 		item["card_name"] = item["name"]
 		item["index_label"] = fmt.Sprintf("%02d", c.ID)
 		if d.FaceSource == customDeckUpload {
@@ -510,7 +510,7 @@ func (a *App) appListCards(w http.ResponseWriter, r *http.Request) error {
 	uploaded := 0
 	for _, c := range rows {
 		item := a.cardPublic(r, c, cfg)
-		item["name"] = T(r.Context(), c.Name)
+		item["name"] = localizeCardName(r.Context(), cfg, c.Name)
 		item["card_name"] = item["name"]
 		item["index_label"] = fmt.Sprintf("%02d", c.ID)
 		if u := strings.TrimSpace(facesMap[c.ID]); u != "" {

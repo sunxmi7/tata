@@ -70,7 +70,7 @@ func (a *App) appExploreTopics(w http.ResponseWriter, r *http.Request) error {
 		item.Spreads = append(item.Spreads, map[string]any{
 			"id": id, "name": T(r.Context(), name), "card_count": count,
 			"short_sentence": T(r.Context(), short), "description": T(r.Context(), desc),
-			"positions": json.RawMessage(positions), "quick_questions": sampleQuickQuestions(questions, 4),
+			"positions": localizeJSONFields(r.Context(), json.RawMessage(positions), "name", "meaning"), "quick_questions": localizeJSONStrings(r.Context(), sampleQuickQuestions(questions, 4)),
 		})
 	}
 	if err := rows.Err(); err != nil {

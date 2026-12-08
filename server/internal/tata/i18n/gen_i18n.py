@@ -33,6 +33,13 @@ S2T = str.maketrans({
     "现": "現", "则": "則", "该": "該", "请": "請", "么": "麼", "们": "們", "这": "這",
     "里": "裡", "为": "為", "里": "裏", "冲": "沖", "复": "複", "只": "隻", "准": "準",
     "并": "並", "注": "註", "松": "鬆", "占": "佔",
+    "顿": "頓", "够": "夠", "护": "護", "维": "維", "显": "顯", "难": "難", "虑": "慮",
+    "满": "滿", "广": "廣", "围": "圍", "积": "積", "极": "極", "优": "優", "质": "質",
+    "决": "決", "划": "劃", "预": "預", "备": "備", "争": "爭", "执": "執", "强": "強",
+    "压": "壓", "负": "負", "担": "擔", "稳": "穩", "层": "層", "简": "簡", "约": "約",
+    "颜": "顏", "饰": "飾", "裤": "褲", "衬": "襯", "状": "狀",
+    "厌": "厭", "烦": "煩", "纠": "糾", "纳": "納", "惯": "慣", "触": "觸",
+    "议": "議", "宝": "寶", "实": "實",
 })
 
 # Explicit traditional for tarot / copy where char map is wrong or incomplete.
@@ -708,6 +715,11 @@ ERRORS["会员单次额度须为正整数，或 null 表示未配置"] = (
 for zh, tri in ERRORS.items():
     add(zh, *tri)
 
+from ui_phrases import PHRASES
+
+for zh, tri in PHRASES.items():
+    add(zh, *tri)
+
 # zh-Hans identity for every msgid so missing keys still round-trip.
 zh_hans = {k: k for k in CATALOG}
 en = {k: v[0] for k, v in CATALOG.items()}
@@ -716,6 +728,13 @@ ko = {k: v[2] for k, v in CATALOG.items()}
 zh_hant = {k: trad(k) for k in CATALOG}
 # Prefer explicit traditional overrides already in trad().
 for k, v in TRAD_OVERRIDE.items():
+    if k in zh_hant:
+        zh_hant[k] = v
+
+# Full traditional forms for copy added after the character map.
+from phrase_hant import HANT
+
+for k, v in HANT.items():
     if k in zh_hant:
         zh_hant[k] = v
 

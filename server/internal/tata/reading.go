@@ -503,13 +503,13 @@ func (a *App) appSpreads(w http.ResponseWriter, r *http.Request) error {
 			continue
 		}
 		grouped[zone] = append(grouped[zone], map[string]any{
-			"id": id, "name": T(r.Context(), name), "name_en": nameEN, "description": T(r.Context(), desc), "card_count": count,
+			"id": id, "name": localizedSpreadName(r.Context(), name, nameEN), "name_en": nameEN, "description": T(r.Context(), desc), "card_count": count,
 			"positions": localizeJSONFields(r.Context(), json.RawMessage(pos), "name", "meaning"),
 			"charged":   charged, "recommended": recommended, "thumbnail": absoluteAssetURL(r, deckPreviewURL(thumb)),
-			"theme_key": themeKey, "theme_title": themeTitle, "theme_subtitle": themeSub,
-			"short_sentence": short,
-			"depth_group":    depth, "depth_label": depthLabel(depth),
-			"category": zone, "category_label": zoneLabel,
+			"theme_key": themeKey, "theme_title": T(r.Context(), themeTitle), "theme_subtitle": T(r.Context(), themeSub),
+			"short_sentence": T(r.Context(), short),
+			"depth_group":    depth, "depth_label": T(r.Context(), depthLabel(depth)),
+			"category": zone, "category_label": T(r.Context(), zoneLabel),
 			"quota_cost": quotaCostValue(quota), "price_ledger": quotaLedger(quota),
 		})
 	}
@@ -526,7 +526,7 @@ func (a *App) appSpreads(w http.ResponseWriter, r *http.Request) error {
 			spreads = []map[string]any{}
 		}
 		groups = append(groups, map[string]any{
-			"category": zone.key, "category_label": zone.label, "title": zone.label,
+			"category": zone.key, "category_label": T(r.Context(), zone.label), "title": T(r.Context(), zone.label),
 			"spreads": spreads,
 		})
 	}
@@ -1551,7 +1551,7 @@ func (a *App) withPendingNumerologyGuide(r *http.Request, id int64, item map[str
 		LEFT JOIN spreads s ON s.id=r.spread_id WHERE r.id=$1`, id).Scan(&cardCount); err != nil || cardCount <= 0 {
 		return messages
 	}
-	return append(messages, numerologyGuide(cardCount))
+	return append(messages, numerologyGuide(r.Context(), cardCount))
 }
 
 func readingHasLockedCards(raw any) bool {

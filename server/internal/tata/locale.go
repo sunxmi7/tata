@@ -88,5 +88,25 @@ func normalizeAppLanguageTag(raw string) string {
 	if _, ok := supportedAppLanguages[tag]; ok {
 		return tag
 	}
-	return ""
+	return languageFamily(lower)
+}
+
+// languageFamily maps regional tags such as zh-Hant-TW and en-AU onto a supported language.
+func languageFamily(lower string) string {
+	base, _, _ := strings.Cut(lower, "-")
+	switch base {
+	case "en":
+		return "en"
+	case "ja":
+		return "ja"
+	case "ko":
+		return "ko"
+	case "zh":
+		if strings.Contains(lower, "hant") || strings.Contains(lower, "-tw") || strings.Contains(lower, "-hk") || strings.Contains(lower, "-mo") {
+			return "zh-Hant"
+		}
+		return "zh-Hans"
+	default:
+		return ""
+	}
 }

@@ -330,6 +330,9 @@ func (a *App) buildYearlyReport(ctx context.Context, uid int64, year int, r *htt
 		key, _ := raw["key"].(string)
 		body, _ := raw["body"].(string)
 		bodies[key] = body
+		if title, ok := raw["title"].(string); ok && title != "" {
+			raw["title"] = T(ctx, title)
+		}
 	}
 	view := map[string]any{
 		"year":                  year,
