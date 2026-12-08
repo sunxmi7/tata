@@ -11,13 +11,14 @@ import (
 
 // ModelSpec is the vendor binding the admin stored. Eino does not choose the vendor.
 type ModelSpec struct {
-	Vendor    string
-	VendorID  int64
-	Model     string
-	BaseURL   string
-	APIKey    string
-	Timeout   time.Duration
-	Transport http.RoundTripper
+	Vendor      string
+	VendorID    int64
+	Model       string
+	BaseURL     string
+	APIKey      string
+	Timeout     time.Duration
+	Transport   http.RoundTripper
+	ExtraFields map[string]any
 }
 
 func newChatModel(ctx context.Context, spec ModelSpec) (model.BaseChatModel, error) {
@@ -30,10 +31,11 @@ func newChatModel(ctx context.Context, spec ModelSpec) (model.BaseChatModel, err
 		transport = http.DefaultTransport
 	}
 	return openai.NewChatModel(ctx, &openai.ChatModelConfig{
-		APIKey:  spec.APIKey,
-		Model:   spec.Model,
-		BaseURL: spec.BaseURL,
-		Timeout: timeout,
+		APIKey:      spec.APIKey,
+		Model:       spec.Model,
+		BaseURL:     spec.BaseURL,
+		Timeout:     timeout,
+		ExtraFields: spec.ExtraFields,
 		HTTPClient: &http.Client{
 			Timeout:   timeout,
 			Transport: transport,
