@@ -1415,6 +1415,11 @@ components:
           type: array
           items:
             type: string
+        model_thinking:
+          type: object
+          additionalProperties:
+            type: boolean
+          description: 百炼模型的思考开关。键是模型名，true 才开启。缺省关闭。非百炼为 {}。
         timeout_sec:
           type: integer
           nullable: true
@@ -1438,6 +1443,11 @@ components:
           minItems: 1
           items:
             type: string
+        model_thinking:
+          type: object
+          additionalProperties:
+            type: boolean
+          description: 可选。只对百炼地址生效。键必须是 models 里的模型名，true 表示该模型请求带 enable_thinking=true。省略或 false 为关闭。非百炼地址会存成 {}。
         timeout_sec:
           type: integer
           nullable: true

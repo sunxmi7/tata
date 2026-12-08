@@ -42,6 +42,7 @@ const bindings = ref<Binding[]>([]);
 const open = ref(false);
 const editingId = ref<number | null>(null);
 const form = ref(emptyVendorForm());
+const modelRows = ref<Array<{ model_name: string; thinking: boolean }>>([]);
 const priceRows = ref<
   Array<{
     model_name: string;
@@ -50,6 +51,21 @@ const priceRows = ref<
     output_yuan: number | null;
   }>
 >([]);
+
+function isBailianBase(raw: string) {
+  try {
+    const host = new URL(raw.trim()).hostname.toLowerCase();
+    return (
+      host === 'dashscope.aliyuncs.com' ||
+      host === 'dashscope-intl.aliyuncs.com' ||
+      host.endsWith('.maas.aliyuncs.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+const bailianForm = computed(() => isBailianBase(form.value.base_url));
 
 function emptyVendorForm() {
   return {
@@ -67,6 +83,24 @@ function modelNamesFromForm() {
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+function syncModelRows(thinking: Record<string, boolean> = {}) {
+  const fromForm = new Map(modelRows.value.map((row) => [row.model_name, row]));
+  modelRows.value = modelNamesFromForm().map((name) => {
+    const draft = fromForm.get(name);
+    if (draft) {
+      return { ...draft, model_name: name };
+    }
+    return { model_name: name, thinking: thinking[name] === true };
+  });
+}
+
+function setThinking(name: string, on: boolean) {
+  const row = modelRows.value.find((item) => item.model_name === name);
+  if (row) {
+    row.thinking = on;
+  }
 }
 
 function syncPriceRows(existing?: Array<{ model_name: string; input_per_mtok_minor: number | null; cache_hit_per_mtok_minor: number | null; output_per_mtok_minor: number | null }>) {
@@ -87,10 +121,17 @@ function syncPriceRows(existing?: Array<{ model_name: string; input_per_mtok_min
   });
 }
 
+function syncRows(thinking: Record<string, boolean> = {}) {
+  syncModelRows(thinking);
+  syncPriceRows();
+}
+
 function openCreate() {
   editingId.value = null;
   form.value = emptyVendorForm();
-  syncPriceRows();
+  modelRows.value = [];
+  priceRows.value = [];
+  syncRows();
   open.value = true;
 }
 
@@ -104,7 +145,10 @@ async function openEdit(record: Vendor) {
     timeout_sec: record.timeout_sec ?? 60,
     enabled: record.enabled,
   };
+  modelRows.value = [];
+  priceRows.value = [];
   open.value = true;
+  syncModelRows(record.model_thinking ?? {});
   try {
     const prices = await getVendorPrices(record.id);
     syncPriceRows(prices);
@@ -188,6 +232,9 @@ async function save() {
     base_url: form.value.base_url,
     api_key: form.value.api_key,
     models,
+    model_thinking: bailianForm.value
+      ? Object.fromEntries(modelRows.value.filter((row) => row.thinking).map((row) => [row.model_name, true]))
+      : {},
     timeout_sec: form.value.timeout_sec,
     enabled: form.value.enabled,
   };
@@ -249,7 +296,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <Page description="密钥保存后不明文回显。可按模型配置高档单价（元/百万 token），落库时按该价算成本，不区分峰谷时段。App 解读使用 interpret 绑定。" title="模型供应商">
+  <Page description="密钥保存后不明文回显。可按模型配置高档单价（元/百万 token），落库时按该价算成本，不区分峰谷时段。地址是阿里百炼时，每个模型可以单独开思考，默认关闭。App 解读使用 interpret 绑定。" title="模型供应商">
     <template #extra>
       <Button v-if="canWrite()" type="primary" @click="openCreate">新建</Button>
     </template>
@@ -351,7 +398,7 @@ onMounted(async () => {
           />
         </Form.Item>
         <Form.Item label="模型，逗号分隔">
-          <Input v-model:value="form.models" @blur="syncPriceRows()" />
+          <Input v-model:value="form.models" @blur="syncRows()" />
         </Form.Item>
         <Form.Item label="启用"><Switch v-model:checked="form.enabled" /></Form.Item>
         <Form.Item label="模型单价（元 / 百万 token）">
@@ -378,6 +425,26 @@ onMounted(async () => {
               </template>
               <template v-else-if="column.dataIndex === 'output_yuan'">
                 <InputNumber v-model:value="record.output_yuan" :min="0" :step="0.01" style="width: 100%" />
+              </template>
+            </template>
+          </Table>
+        </Form.Item>
+        <Form.Item v-if="bailianForm" label="思考">
+          <p class="mb-2 text-xs text-gray-500">默认关闭。打开后，该模型的请求会带 enable_thinking。</p>
+          <Table
+            :columns="[
+              { title: '模型', dataIndex: 'model_name' },
+              { title: '思考', dataIndex: 'thinking', width: 80 },
+            ]"
+            :data-source="modelRows"
+            :pagination="false"
+            row-key="model_name"
+            size="small"
+            :locale="{ emptyText: '先填写模型名' }"
+          >
+            <template #bodyCell="{ column, record }">
+              <template v-if="column.dataIndex === 'thinking'">
+                <Switch :checked="record.thinking" @update:checked="(on: boolean) => setThinking(record.model_name, on)" />
               </template>
             </template>
           </Table>

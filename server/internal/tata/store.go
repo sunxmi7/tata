@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS vendors (
   enabled BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE vendors ADD COLUMN IF NOT EXISTS model_thinking TEXT NOT NULL DEFAULT '{}';
 CREATE TABLE IF NOT EXISTS bindings (
   task TEXT PRIMARY KEY,
   vendor_id BIGINT NOT NULL,
@@ -1219,6 +1220,7 @@ COMMENT ON TABLE custom_decks IS '用户自定义牌组。face_source/back_sourc
 COMMENT ON TABLE custom_deck_faces IS '自定义牌组已上传的牌面。card_id 对应韦特 0–77。';
 COMMENT ON TABLE tarotists IS '塔罗师。对应 GET /tarotists；会员权益 benefits.tarotists.count 统计 enabled=true。';
 COMMENT ON TABLE vendors IS '大模型供应商。api_key_enc 用 KEK 加密。';
+COMMENT ON COLUMN vendors.model_thinking IS '百炼模型是否开启思考。JSON 对象，键是模型名，只有 true 才在请求里带 enable_thinking=true。非百炼保持 {}。缺省关闭。';
 COMMENT ON TABLE bindings IS '任务到供应商+模型的绑定。task=detect/rewrite/recommend/interpret/tarotist。';
 
 COMMENT ON TABLE banners IS '运营 Banner。对应 GET /banners 与管理端 /admin/v1/banners。可触发个推。';

@@ -37,17 +37,34 @@ func TestBailianWorkspaceIDRejected(t *testing.T) {
 	}
 }
 
-func TestBailianDeepSeekFieldsOnlyForBailianDeepSeek(t *testing.T) {
+func TestBailianThinkingFieldsFollowTheSwitch(t *testing.T) {
 	base := "https://llm-demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
-	fields := bailianDeepSeekFields(base, "deepseek-v4.1-flash-1017")
-	if fields["enable_thinking"] != false {
-		t.Fatalf("fields: %#v", fields)
+	off := bailianThinkingFields(base, false)
+	if off["enable_thinking"] != false {
+		t.Fatalf("off: %#v", off)
 	}
-	if bailianDeepSeekFields("https://api.deepseek.com", "deepseek-flash") != nil {
+	on := bailianThinkingFields(base, true)
+	if on["enable_thinking"] != true {
+		t.Fatalf("on: %#v", on)
+	}
+	if bailianThinkingFields("https://api.deepseek.com", true) != nil {
 		t.Fatal("official deepseek should not get enable_thinking")
 	}
-	if bailianDeepSeekFields(base, "qwen-plus") != nil {
-		t.Fatal("non-deepseek bailian model should not get enable_thinking")
+	if !modelThinkingOn(`{"deepseek-v4.1-flash-1017":true}`, "deepseek-v4.1-flash-1017") {
+		t.Fatal("stored true should turn thinking on")
+	}
+	if modelThinkingOn(`{}`, "deepseek-v4.1-flash-1017") || modelThinkingOn(`{"other":true}`, "qwen-plus") {
+		t.Fatal("missing flag should stay off")
+	}
+	kept := normalizeModelThinking(base, []string{"deepseek-v4.1-flash-1017", "qwen-plus"}, map[string]bool{
+		"deepseek-v4.1-flash-1017": true,
+		"gone":                     true,
+	})
+	if !kept["deepseek-v4.1-flash-1017"] || kept["qwen-plus"] || kept["gone"] {
+		t.Fatalf("normalized: %#v", kept)
+	}
+	if len(normalizeModelThinking("https://api.deepseek.com", []string{"deepseek-flash"}, map[string]bool{"deepseek-flash": true})) != 0 {
+		t.Fatal("official deepseek should drop thinking flags")
 	}
 	if !isBailianBase("https://dashscope.aliyuncs.com/compatible-mode/v1") {
 		t.Fatal("dashscope host should count as bailian")

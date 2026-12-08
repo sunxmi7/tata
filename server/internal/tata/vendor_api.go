@@ -20,19 +20,20 @@ func knownTask(task string) bool {
 }
 
 type vendorBody struct {
-	Name       string   `json:"name"`
-	BaseURL    string   `json:"base_url"`
-	APIKey     string   `json:"api_key"`
-	Models     []string `json:"models"`
-	TimeoutSec *int     `json:"timeout_sec"`
-	Enabled    *bool    `json:"enabled"`
+	Name          string          `json:"name"`
+	BaseURL       string          `json:"base_url"`
+	APIKey        string          `json:"api_key"`
+	Models        []string        `json:"models"`
+	ModelThinking map[string]bool `json:"model_thinking"`
+	TimeoutSec    *int            `json:"timeout_sec"`
+	Enabled       *bool           `json:"enabled"`
 }
 
 func (a *App) adminListVendors(w http.ResponseWriter, r *http.Request) error {
 	if _, err := a.adminActor(r, false); err != nil {
 		return err
 	}
-	rows, err := a.Store.Query(r.Context(), `SELECT id, name, base_url, api_key_enc, models, timeout_sec, enabled FROM vendors ORDER BY id`)
+	rows, err := a.Store.Query(r.Context(), `SELECT id, name, base_url, api_key_enc, models, model_thinking, timeout_sec, enabled FROM vendors ORDER BY id`)
 	if err != nil {
 		return err
 	}
@@ -55,16 +56,20 @@ type vendorScanner interface {
 
 func scanVendor(sc vendorScanner) (map[string]any, error) {
 	var id int64
-	var name, base, models string
+	var name, base, models, thinking string
 	var key []byte
 	var timeout *int
 	var enabled bool
-	if err := sc.Scan(&id, &name, &base, &key, &models, &timeout, &enabled); err != nil {
+	if err := sc.Scan(&id, &name, &base, &key, &models, &thinking, &timeout, &enabled); err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(thinking) == "" {
+		thinking = "{}"
 	}
 	return map[string]any{
 		"id": id, "name": name, "base_url": base, "api_key_set": len(key) > 0,
-		"models": json.RawMessage(models), "timeout_sec": timeout, "enabled": enabled,
+		"models": json.RawMessage(models), "model_thinking": json.RawMessage(thinking),
+		"timeout_sec": timeout, "enabled": enabled,
 	}, nil
 }
 
@@ -82,8 +87,8 @@ func (a *App) adminCreateVendor(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var id int64
-	err = a.Store.QueryRow(r.Context(), `INSERT INTO vendors(name, base_url, api_key_enc, models, timeout_sec, enabled) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
-		req.Name, strings.TrimRight(req.BaseURL, "/"), enc, mustJSON(req.Models), req.TimeoutSec, enabled).Scan(&id)
+	err = a.Store.QueryRow(r.Context(), `INSERT INTO vendors(name, base_url, api_key_enc, models, model_thinking, timeout_sec, enabled) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+		req.Name, strings.TrimRight(req.BaseURL, "/"), enc, mustJSON(req.Models), mustJSON(normalizeModelThinking(req.BaseURL, req.Models, req.ModelThinking)), req.TimeoutSec, enabled).Scan(&id)
 	if err != nil {
 		return err
 	}
@@ -163,8 +168,8 @@ func (a *App) adminUpdateVendor(w http.ResponseWriter, r *http.Request) error {
 	if req.TimeoutSec != nil {
 		timeout = req.TimeoutSec
 	}
-	_, err = a.Store.Exec(r.Context(), `UPDATE vendors SET name=$1, base_url=$2, api_key_enc=$3, models=$4, timeout_sec=$5, enabled=$6 WHERE id=$7`,
-		req.Name, strings.TrimRight(req.BaseURL, "/"), enc, mustJSON(req.Models), timeout, enabled, id)
+	_, err = a.Store.Exec(r.Context(), `UPDATE vendors SET name=$1, base_url=$2, api_key_enc=$3, models=$4, model_thinking=$5, timeout_sec=$6, enabled=$7 WHERE id=$8`,
+		req.Name, strings.TrimRight(req.BaseURL, "/"), enc, mustJSON(req.Models), mustJSON(normalizeModelThinking(req.BaseURL, req.Models, req.ModelThinking)), timeout, enabled, id)
 	if err != nil {
 		return err
 	}
@@ -180,6 +185,21 @@ func (a *App) adminUpdateVendor(w http.ResponseWriter, r *http.Request) error {
 	}
 	writeOK(w, true)
 	return nil
+}
+
+// normalizeModelThinking 只保留百炼地址上、且仍在模型列表里的开启项。其余视为关闭。
+func normalizeModelThinking(baseURL string, models []string, raw map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	if !isBailianBase(baseURL) {
+		return out
+	}
+	for _, model := range models {
+		model = strings.TrimSpace(model)
+		if model != "" && raw[model] {
+			out[model] = true
+		}
+	}
+	return out
 }
 
 func (a *App) applyVendorToAllTasks(ctx context.Context, vendorID int64, models []string) error {
@@ -240,11 +260,11 @@ func (a *App) adminProbeVendor(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	var name, base, models string
+	var name, base, models, thinking string
 	var key []byte
 	var timeout *int
 	var enabled bool
-	err = a.Store.QueryRow(r.Context(), `SELECT name, base_url, api_key_enc, models, timeout_sec, enabled FROM vendors WHERE id=$1`, id).Scan(&name, &base, &key, &models, &timeout, &enabled)
+	err = a.Store.QueryRow(r.Context(), `SELECT name, base_url, api_key_enc, models, model_thinking, timeout_sec, enabled FROM vendors WHERE id=$1`, id).Scan(&name, &base, &key, &models, &thinking, &timeout, &enabled)
 	if err != nil {
 		return biz("供应商不存在")
 	}
@@ -260,7 +280,7 @@ func (a *App) adminProbeVendor(w http.ResponseWriter, r *http.Request) error {
 	if len(modelList) == 0 {
 		return biz("没有模型")
 	}
-	if _, err := a.einoChat(mergeAIBill(r.Context(), aiBill{Kind: "probe", Vendor: name, VendorID: id}), base, plain, modelList[0], timeout, "连通性探测", "ping"); err != nil {
+	if _, err := a.einoChat(mergeAIBill(r.Context(), aiBill{Kind: "probe", Vendor: name, VendorID: id}), base, plain, modelList[0], timeout, modelThinkingOn(thinking, modelList[0]), "连通性探测", "ping"); err != nil {
 		return biz("连通性探测失败")
 	}
 	a.Store.audit(r.Context(), act.id, "probe", "vendor", fmtID(id), name)

@@ -2,6 +2,7 @@ package tata
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -42,17 +43,43 @@ func (a *App) modelSpec(ctx context.Context, task string) (readingflow.ModelSpec
 		APIKey:      key,
 		Timeout:     wait,
 		Transport:   holdTransport{base: http.DefaultTransport},
-		ExtraFields: bailianDeepSeekFields(base, model),
+		ExtraFields: a.bailianFields(ctx, vendorID, base, model),
 	}, nil
 }
 
-// bailianDeepSeekFields 关掉百炼 DeepSeek 的默认思考。
-// 百炼 V4.1 Flash 不传这个字段时默认思考，输出更慢，容易顶到供应商超时。官方 DeepSeek 不收这个字段。
-func bailianDeepSeekFields(baseURL, model string) map[string]any {
-	if !isBailianBase(baseURL) || !strings.Contains(strings.ToLower(model), "deepseek") {
+// bailianFields 只给百炼地址带 enable_thinking。不传时百炼默认开思考。
+// 官方 DeepSeek 不收这个字段。开关按模型存在 vendors.model_thinking，缺省关闭。
+func (a *App) bailianFields(ctx context.Context, vendorID int64, baseURL, model string) map[string]any {
+	if !isBailianBase(baseURL) {
 		return nil
 	}
-	return map[string]any{"enable_thinking": false}
+	on := false
+	if vendorID > 0 {
+		var raw string
+		if err := a.Store.QueryRow(ctx, `SELECT COALESCE(model_thinking,'{}') FROM vendors WHERE id=$1`, vendorID).Scan(&raw); err == nil {
+			on = modelThinkingOn(raw, model)
+		}
+	}
+	return bailianThinkingFields(baseURL, on)
+}
+
+func bailianThinkingFields(baseURL string, thinking bool) map[string]any {
+	if !isBailianBase(baseURL) {
+		return nil
+	}
+	return map[string]any{"enable_thinking": thinking}
+}
+
+func modelThinkingOn(raw, model string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "{}" {
+		return false
+	}
+	var flags map[string]bool
+	if err := json.Unmarshal([]byte(raw), &flags); err != nil {
+		return false
+	}
+	return flags[strings.TrimSpace(model)]
 }
 
 func isBailianBase(raw string) bool {
@@ -91,7 +118,7 @@ func (a *App) runEinoStreamVars(ctx context.Context, task string, vars map[strin
 	return spec.Vendor, spec.Model, text, err
 }
 
-func (a *App) einoChat(ctx context.Context, baseURL, apiKey, model string, timeoutSec *int, system, user string) (string, error) {
+func (a *App) einoChat(ctx context.Context, baseURL, apiKey, model string, timeoutSec *int, thinking bool, system, user string) (string, error) {
 	wait := 30 * time.Second
 	if timeoutSec != nil && *timeoutSec > 0 {
 		wait = time.Duration(*timeoutSec) * time.Second
@@ -109,7 +136,7 @@ func (a *App) einoChat(ctx context.Context, baseURL, apiKey, model string, timeo
 		APIKey:      apiKey,
 		Timeout:     wait,
 		Transport:   holdTransport{base: http.DefaultTransport},
-		ExtraFields: bailianDeepSeekFields(baseURL, model),
+		ExtraFields: bailianThinkingFields(baseURL, thinking),
 	}, "interpret", map[string]any{"question": system + "\n" + user})
 }
 
