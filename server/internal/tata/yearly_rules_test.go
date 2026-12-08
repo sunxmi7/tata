@@ -73,6 +73,27 @@ func TestValidateYearlyCards(t *testing.T) {
 	}
 }
 
+func TestParseYearlyModelMatchesDraw(t *testing.T) {
+	houses, seasons := yearlyFixture()
+	raw, ok := demoYearlyReply(buildYearlyPrompt(2026, mustJSON(houses), mustJSON(seasons)))
+	if !ok {
+		t.Fatal("demo reply")
+	}
+	detail, err := parseYearlyModel(raw, houses, seasons)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.ThemeTitle != "在变化中，找到平衡" || len(detail.Keywords) != 3 || len(detail.Letter) != 2 {
+		t.Fatalf("%#v", detail)
+	}
+	if detail.Energy.CardID != houses[0].CardID || detail.Energy.Name != houses[0].Name || detail.Energy.Orientation != houses[0].Orientation {
+		t.Fatalf("energy: %#v", detail.Energy)
+	}
+	if _, err := parseYearlyModel(raw, houses[:11], seasons); err == nil {
+		t.Fatal("short houses should fail")
+	}
+}
+
 func TestBuildYearlyPromptUsesCardsNotBirth(t *testing.T) {
 	houses, seasons := yearlyFixture()
 	prompt := buildYearlyPrompt(2026, mustJSON(houses), mustJSON(seasons))

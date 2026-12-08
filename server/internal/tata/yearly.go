@@ -169,37 +169,52 @@ func (a *App) yearlyDraw(w http.ResponseWriter, r *http.Request, kind string) er
 	if mode != "normal" && mode != "pick" {
 		return biz("抽牌方式不正确")
 	}
-	var cards []drawnCard
+	var positions []position
+	var existingRaw string
 	switch kind {
 	case "rhythm":
-		if row.rhythmJSON != "" {
-			return biz("十二宫牌已固定")
-		}
-		positions := yearlyHousePositions
-		if mode == "pick" {
-			cards, err = drawCardsNumerology(positions, req.Numbers)
-		} else {
-			cards, err = drawCards(positions)
-		}
+		positions = yearlyHousePositions
+		existingRaw = row.rhythmJSON
 	case "domains":
-		if row.rhythmJSON == "" {
+		if err := checkYearlySpread(mustDraw(row.rhythmJSON), yearlyHousePositions, map[int]bool{}); err != nil {
 			return biz("请先抽完十二宫牌阵")
 		}
-		if row.domainJSON != "" {
-			return biz("四季牌已固定")
-		}
-		positions := yearlySeasonPositions
-		if mode == "pick" {
-			cards, err = drawCardsNumerology(positions, req.Numbers)
-		} else {
-			cards, err = drawCards(positions)
-		}
+		positions = yearlySeasonPositions
+		existingRaw = row.domainJSON
 	default:
 		return biz("抽牌步骤不正确")
 	}
+	existing, err := loadYearlyDrawn(existingRaw)
 	if err != nil {
 		return err
 	}
+	if len(existing) >= len(positions) {
+		if kind == "rhythm" {
+			return biz("十二宫牌已固定")
+		}
+		return biz("四季牌已固定")
+	}
+	seen := map[int]bool{}
+	for _, card := range existing {
+		seen[card.CardID] = true
+	}
+	next := positions[len(existing)]
+	var drawn []drawnCard
+	if mode == "pick" {
+		if len(req.Numbers) != 1 {
+			return biz("一次只抽一张")
+		}
+		drawn, err = drawCardsNumerologySkipping([]position{next}, req.Numbers, seen)
+	} else {
+		drawn, err = drawCardsSkipping([]position{next}, seen)
+	}
+	if err != nil {
+		if err.Error() == "这张牌已经用过" {
+			return biz("同一套牌不能重复")
+		}
+		return err
+	}
+	cards := append(existing, drawn...)
 	col := "rhythm_cards"
 	if kind == "domains" {
 		col = "domain_cards"
@@ -237,9 +252,6 @@ func (a *App) appYearlyGenerate(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := yearlyDrawReady(row); err != nil {
-		return err
-	}
 	if row.reportStatus == "ready" && strings.TrimSpace(row.report) != "" {
 		view, err := a.buildYearlyReport(r.Context(), uid, year, r)
 		if err != nil {
@@ -247,6 +259,9 @@ func (a *App) appYearlyGenerate(w http.ResponseWriter, r *http.Request) error {
 		}
 		writeOK(w, view)
 		return nil
+	}
+	if err := yearlyDrawReady(row); err != nil {
+		return err
 	}
 	if err := a.chargeYearlyGenerate(r.Context(), uid, year); err != nil {
 		return err
@@ -437,10 +452,32 @@ func (a *App) attachYearlyFlow(ctx context.Context, r *http.Request, uid int64, 
 	}
 	view["fail_reason"] = localizeString(ctx, nullString(row.failReason))
 	view["steps"] = []map[string]any{
-		{"key": "profile", "title": T(ctx, "填写基本信息"), "done": true},
 		{"key": "rhythm", "title": T(ctx, "抽取十二宫牌阵"), "done": len(houses) == 12, "required": 12, "drawn": len(houses)},
 		{"key": "domains", "title": T(ctx, "抽取四季牌阵"), "done": len(seasons) == 4, "required": 4, "drawn": len(seasons)},
 		{"key": "generate", "title": T(ctx, "生成年度报告"), "done": row.reportStatus == "ready"},
+	}
+	detail, ready := decodeYearlyDetail(row.report)
+	applyYearlyDetail(ctx, houses, seasons, detail, ready)
+	view["theme_title"] = nil
+	view["theme_body"] = nil
+	view["keywords"] = nil
+	view["advice"] = nil
+	view["letter"] = nil
+	if ready {
+		view["theme_title"] = detail.ThemeTitle
+		view["theme_body"] = detail.ThemeBody
+		view["keywords"] = detail.Keywords
+		view["advice"] = detail.Advice
+		view["letter"] = map[string]any{
+			"paragraphs": detail.Letter,
+			"sign":       fmt.Sprintf("TATA · %d", year),
+		}
+		view["share_summary"] = detail.ShareSummary
+		view["share_blessing"] = detail.ShareBlessing
+		view["energy"] = map[string]any{
+			"card_id": detail.Energy.CardID, "name": T(ctx, detail.Energy.Name),
+			"orientation": detail.Energy.Orientation, "keywords": detail.Energy.Keywords,
+		}
 	}
 	return nil
 }
@@ -480,6 +517,10 @@ func (a *App) yearlyCardsView(ctx context.Context, r *http.Request, raw string) 
 			card["name"] = T(ctx, name)
 		}
 		if pos, ok := card["position_name"].(string); ok && pos != "" {
+			if en, months, known := seasonFace(pos); known {
+				card["name_en"] = en
+				card["months"] = T(ctx, months)
+			}
 			card["position_name"] = T(ctx, pos)
 		}
 	}
@@ -559,6 +600,21 @@ func validateYearlyCards(houseJSON, seasonJSON string) error {
 	return checkYearlySpread(seasons, yearlySeasonPositions, map[int]bool{})
 }
 
+func loadYearlyDrawn(raw string) ([]drawnCard, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	return parseYearlyDrawn(raw)
+}
+
+func mustDraw(raw string) []drawnCard {
+	cards, err := loadYearlyDrawn(raw)
+	if err != nil {
+		return nil
+	}
+	return cards
+}
+
 func parseYearlyDrawn(raw string) ([]drawnCard, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || raw == "null" {
@@ -597,7 +653,7 @@ func checkYearlySpread(cards []drawnCard, positions []position, seen map[int]boo
 
 func buildYearlyPrompt(year int, houseJSON, seasonJSON string) string {
 	var b strings.Builder
-	b.WriteString("只根据下列已经校验的 16 张牌生成正式年度报告。不要输出思考过程、规则说明或工作备注。\n")
+	b.WriteString("只根据下列已经校验的 16 张牌生成 yearly-report-json。不要输出思考过程、规则说明或工作备注。\n")
 	fmt.Fprintf(&b, "年份：%d\n", year)
 	b.WriteString(formatYearlySpread("十二宫（按第一宫到第十二宫）", houseJSON, yearlyHousePositions))
 	b.WriteString(formatYearlySpread("四季（春、夏、秋、冬）", seasonJSON, yearlySeasonPositions))

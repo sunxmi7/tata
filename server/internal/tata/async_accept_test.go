@@ -314,12 +314,7 @@ func TestAsyncDailyAndYearlyAcceptBeforeModel(t *testing.T) {
 	if !strings.Contains(msg, "十二宫") {
 		t.Fatalf("yearly before cards: %s", msg)
 	}
-	if rhythm := create(t, ts, yearToken, "/api/app/v1/yearly-reports/2026/rhythm", map[string]any{}); rhythm["step"] != "domains" {
-		t.Fatalf("yearly rhythm: %#v", rhythm["step"])
-	}
-	if seasons := create(t, ts, yearToken, "/api/app/v1/yearly-reports/2026/domains", map[string]any{}); seasons["step"] != "generate" {
-		t.Fatalf("yearly seasons: %#v", seasons["step"])
-	}
+	drawYearlyRandomFull(t, ts, yearToken)
 	setDiamondCost(t, store, 1)
 	DemoHold.Store(int64(800 * time.Millisecond))
 	started = time.Now()

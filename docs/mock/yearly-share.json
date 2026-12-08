@@ -7,10 +7,10 @@
     "report_status": "ready",
     "report": "2026 对你更像「选择—验证—收束」的一年：先允许自己重新定位，再用小步行动检验，最后在年末形成可交付的结果。关系与事业都不要只停在感觉层，把期待、边界和下一周能做的一步写下来。",
     "user_name": "塔塔体验官",
-    "brand": "塔塔",
+    "brand": "塔塔 Tarot",
     "slogan": "把想清楚，慢慢做到",
-    "title": "2026 年度运势",
-    "subtitle": "十二宫 × 四季",
+    "title": "2026 年度塔罗报告",
+    "subtitle": "我的塔罗年度回顾与指引",
     "generated_for": "塔塔体验官",
     "share_hint": "长按保存分享图",
     "rhythm_cards": [
@@ -20,7 +20,8 @@
         "card_id": 0,
         "name": "愚者",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 10,
@@ -28,7 +29,8 @@
         "card_id": 7,
         "name": "战车",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "稳中有进，累积将带来更大的突破。"
       }
     ],
     "domain_cards": [
@@ -38,7 +40,10 @@
         "card_id": 17,
         "name": "审判",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "name_en": "SPRING",
+        "months": "1–3月",
+        "summary": "年初适合定下一个能开始的方向。"
       },
       {
         "position": 4,
@@ -46,8 +51,33 @@
         "card_id": 21,
         "name": "世界",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "name_en": "WINTER",
+        "months": "10–12月",
+        "summary": "年末适合收束，把这一年慢慢放稳。"
       }
-    ]
+    ],
+    "theme_title": "在变化中，找到平衡",
+    "theme_body": "这一年，你将在观察与等待中，走向更清晰的选择。",
+    "keywords": [
+      "平衡",
+      "成长",
+      "新生"
+    ],
+    "summary": "这一年你在变化里慢慢看清自己，也更知道下一步该把力气放在哪里。",
+    "blessing": "在整理与沉淀中，你重新找回了内在的秩序。",
+    "energy": {
+      "card_id": 0,
+      "name": "愚者",
+      "orientation": "upright",
+      "keywords": [
+        "希望",
+        "疗愈",
+        "指引"
+      ]
+    },
+    "reading_count": 0,
+    "top_themes": [],
+    "top_themes_note": "这一年还没有其他占卜"
   }
 }

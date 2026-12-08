@@ -2578,7 +2578,7 @@ components:
           description: 是否编造正文。恒为 false。生成走模型。
         step:
           type: string
-          description: locked / profile / rhythm / domains / generate / generating / ready
+          description: locked / rhythm / domains / generate / generating / ready。资料不再是一步。
         profile:
           type: object
           description: 年运基本信息。
@@ -2622,10 +2622,49 @@ components:
           description: domain_cards 的别名。
           items:
             $ref: "#/components/schemas/YearlyCard"
+        intro:
+          type: object
+          description: 未解锁介绍页的固定文案。pages 为密函、报告内容、三步流程。年份写在 kicker 里。不是生成结果。
+        theme_title:
+          type: string
+          nullable: true
+          description: 生成后的年度主题一句。未生成为 null。与卖点字段 theme 不是同一份文案。
+        theme_body:
+          type: string
+          nullable: true
+          description: 主题说明，最多两行。未生成为 null。
+        keywords:
+          type: array
+          nullable: true
+          description: 正好 3 个年度关键词。未生成为 null。
+          items:
+            type: string
+        advice:
+          type: array
+          nullable: true
+          description: 2 或 3 条行动建议。未生成为 null。版式待补稿。
+          items:
+            type: string
+        letter:
+          type: object
+          nullable: true
+          description: 写给这一年的你。paragraphs 正好两段，sign 为 TATA · 年份。未生成为 null。
+        share_summary:
+          type: string
+          nullable: true
+          description: 分享海报上的短总结。未生成为 null。
+        share_blessing:
+          type: string
+          nullable: true
+          description: 分享海报上的一句寄语。未生成为 null。
+        energy:
+          type: object
+          nullable: true
+          description: 年度能量牌，必须是当年 16 张里的一张。含 card_id、name、orientation、keywords。未生成为 null。
         report:
           type: string
           nullable: true
-          description: 生成后的年运报告正文。未生成为 null。
+          description: 生成结果的原始存储。新报告是 JSON，旧报告仍可能是整段正文。未生成为 null。界面用 theme_title、keywords、house_cards.summary 等字段，不解析这段正文。
         report_status:
           type: string
           enum: [pending, generating, ready, failed]
@@ -2641,13 +2680,13 @@ components:
           description: 报告生成时间。未生成为 null。
         steps:
           type: array
-          description: 四步进度。
+          description: 三步进度。rhythm、domains、generate。
           items:
             type: object
             properties:
               key:
                 type: string
-                description: profile / rhythm / domains / generate。
+                description: rhythm / domains / generate。
               title:
                 type: string
                 description: 步骤标题。
@@ -2678,6 +2717,15 @@ components:
         orientation:
           type: string
           description: upright 或 reversed。
+        summary:
+          type: string
+          description: 这一宫或这一季的一句话释义。报告未生成时没有此字段。
+        name_en:
+          type: string
+          description: 四季英文名。SPRING / SUMMER / AUTUMN / WINTER。十二宫没有此字段。
+        months:
+          type: string
+          description: 四季时间范围，如 1–3月。十二宫没有此字段。报告页是否展示待补稿。
         card_thumbnail:
           type: string
           description: 牌面缩略图 URL。未配置时为内置默认牌背。
@@ -5420,7 +5468,7 @@ components:
             $ref: "#/components/schemas/Card"
     YearlyShare:
       type: object
-      description: 年运分享报告构图数据。关键词/四季文案由客户端用 report 自行排版，服务端不编造结构化金句。
+      description: 年运分享海报。主题、关键词、总结、寄语、能量牌来自已生成的报告。占卜次数和最常主题按当年已完成占卜统计，没有则 reading_count 为 0、top_themes_note 为「这一年还没有其他占卜」。
       properties:
         year:
           type: integer
@@ -5449,6 +5497,40 @@ components:
           type: array
         domain_cards:
           type: array
+        theme_title:
+          type: string
+          nullable: true
+        theme_body:
+          type: string
+          nullable: true
+        keywords:
+          type: array
+          nullable: true
+          items:
+            type: string
+        summary:
+          type: string
+          nullable: true
+          description: 海报上的年度总结短文。
+        blessing:
+          type: string
+          nullable: true
+        energy:
+          type: object
+          nullable: true
+          description: card_id、name、orientation、keywords。
+        reading_count:
+          type: integer
+          description: 该自然年已完成的普通占卜次数。年度运势本身不计入。
+        top_themes:
+          type: array
+          items:
+            type: string
+          description: 最多 3 个当年主题名。没有则为空数组。
+        top_themes_note:
+          type: string
+          nullable: true
+          description: 次数为 0 时为「这一年还没有其他占卜」，否则为 null。
     HelpCategoryList:
       type: object
       properties:
@@ -8518,7 +8600,7 @@ paths:
       operationId: appYearlyReport
       summary: 年度运势
       description: |
-        必须登录。路径 id 为年份。年卡有效则 unlocked=true，并落 yearly_reports 行。月卡和非会员 unlocked=false，standalone_purchase=true，需购买 yearly_unlock。单独购买价格取已启用的 yearly_unlock SKU（种子 1990 分）。卖点四段取 app_config yearly.{year}.*，未填 content_status=pending。解锁后四步：profile（出生日期/时间/地点）→ rhythm（十二宫 12）→ domains（四季 4）→ generate。
+        必须登录。路径 id 为年份。年卡有效则 unlocked=true，并落 yearly_reports 行。月卡和非会员 unlocked=false，standalone_purchase=true，需购买 yearly_unlock。单独购买价格取已启用的 yearly_unlock SKU（种子 1990 分）。卖点四段取 app_config yearly.{year}.*，未填 content_status=pending。解锁后三步：rhythm（十二宫，一次一张）→ domains（四季，一次一张）→ generate。出生资料仍可写，但不是一步，也不进入解读。
         演示：`?demo=1`/`ready` 返回短样例（非 LLM 全文）或 `?demo=locked`；也可临时配置 `reports.demo=true`（默认 false；正式环境禁止长期开启）。
       parameters:
         - $ref: "#/components/parameters/Authorization"
@@ -8641,7 +8723,7 @@ paths:
       tags: [占卜解读]
       operationId: appYearlyRhythm
       summary: 年运抽十二宫牌阵
-      description: 必须已填基本信息。normal 随机 12 张（自我到潜意识）；pick 传 12 个不重复 1–78。抽完不可重抽。响应 rhythm_cards 与 house_cards 同内容。
+      description: 一次只翻开下一宫。normal 随机一张；pick 传 1 个 1–78 的数字。未翻开的牌不会出现在响应里。同一套内不能重复，抽满 12 张后不可再抽。响应 rhythm_cards 与 house_cards 同为目前已翻开的牌。
       parameters:
         - $ref: "#/components/parameters/Authorization"
         - $ref: "#/components/parameters/PathId"
@@ -8677,7 +8759,7 @@ paths:
       tags: [占卜解读]
       operationId: appYearlyDomains
       summary: 年运抽四季牌阵
-      description: 春、夏、秋、冬。抽取 4 张，可以与十二宫出现同一张牌，本套内部不能重复。响应 domain_cards 与 season_cards 同内容。
+      description: 十二宫抽满后，一次翻开下一季。可以与十二宫出现同一张牌，四季内部不能重复。抽满 4 张后不可再抽。响应 domain_cards 与 season_cards 同为目前已翻开的牌。
       parameters:
         - $ref: "#/components/parameters/Authorization"
         - $ref: "#/components/parameters/PathId"

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestYearlyFlowTwelvePlusFour(t *testing.T) {
@@ -66,11 +67,14 @@ func TestYearlyFlowTwelvePlusFour(t *testing.T) {
 	for i := range nums {
 		nums[i] = i + 1
 	}
-	rhythm := create(t, ts, token, "/api/app/v1/yearly-reports/2026/rhythm", map[string]any{
-		"mode": "pick", "numbers": nums,
-	})
+	var rhythm map[string]any
+	for _, n := range nums {
+		rhythm = create(t, ts, token, "/api/app/v1/yearly-reports/2026/rhythm", map[string]any{
+			"mode": "pick", "numbers": []int{n},
+		})
+	}
 	if rhythm["step"] != "domains" {
-		t.Fatalf("after rhythm: %#v", rhythm)
+		t.Fatalf("after rhythm: %#v", rhythm["step"])
 	}
 	rCards := asYearlyCards(t, rhythm["rhythm_cards"])
 	hCards := asYearlyCards(t, rhythm["house_cards"])
@@ -84,18 +88,28 @@ func TestYearlyFlowTwelvePlusFour(t *testing.T) {
 	if !strings.Contains(msg, "已固定") {
 		t.Fatalf("redraw rhythm: %s", msg)
 	}
-
 	msg, _ = call(t, ts, token, http.MethodPost, "/api/app/v1/yearly-reports/2026/domains", map[string]any{
 		"mode": "pick", "numbers": []int{1, 1, 14, 15},
+	})
+	if !strings.Contains(msg, "一次只抽一张") {
+		t.Fatalf("batch seasons: %s", msg)
+	}
+	domains := create(t, ts, token, "/api/app/v1/yearly-reports/2026/domains", map[string]any{
+		"mode": "pick", "numbers": []int{1},
+	})
+	msg, _ = call(t, ts, token, http.MethodPost, "/api/app/v1/yearly-reports/2026/domains", map[string]any{
+		"mode": "pick", "numbers": []int{1},
 	})
 	if !strings.Contains(msg, "不能重复") {
 		t.Fatalf("duplicate inside seasons: %s", msg)
 	}
-	domains := create(t, ts, token, "/api/app/v1/yearly-reports/2026/domains", map[string]any{
-		"mode": "pick", "numbers": []int{1, 13, 14, 15},
-	})
+	for _, n := range []int{13, 14, 15} {
+		domains = create(t, ts, token, "/api/app/v1/yearly-reports/2026/domains", map[string]any{
+			"mode": "pick", "numbers": []int{n},
+		})
+	}
 	if domains["step"] != "generate" {
-		t.Fatalf("after domains: %#v", domains)
+		t.Fatalf("after domains: %#v", domains["step"])
 	}
 	dCards := asYearlyCards(t, domains["domain_cards"])
 	sCards := asYearlyCards(t, domains["season_cards"])
@@ -128,11 +142,24 @@ func TestYearlyFlowTwelvePlusFour(t *testing.T) {
 		map[string]any{"vendor_id": vendor["id"], "model": "demo"})
 
 	ready := create(t, ts, token, "/api/app/v1/yearly-reports/2026/generate", map[string]any{})
+	deadline := time.Now().Add(5 * time.Second)
+	for ready["report_status"] == "generating" && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+		ready = listOne(t, ts, token, "/api/app/v1/yearly-reports/2026")
+	}
 	if ready["step"] != "ready" || ready["report_status"] != "ready" {
 		t.Fatalf("generated: %#v", ready)
 	}
-	if fmt.Sprint(ready["report"]) == "" || ready["report"] == nil {
-		t.Fatalf("empty report: %#v", ready)
+	if ready["theme_title"] != "在变化中，找到平衡" {
+		t.Fatalf("theme: %#v", ready["theme_title"])
+	}
+	if words, _ := ready["keywords"].([]any); len(words) != 3 {
+		t.Fatalf("keywords: %#v", ready["keywords"])
+	}
+	if h := asYearlyCards(t, ready["house_cards"]); len(h) != 12 || h[9].PositionName != "事业" {
+		t.Fatalf("houses after report: %#v", ready["house_cards"])
+	} else if summary, _ := ready["house_cards"].([]any)[9].(map[string]any)["summary"].(string); summary == "" {
+		t.Fatal("house summary missing")
 	}
 	again := create(t, ts, token, "/api/app/v1/yearly-reports/2026/generate", map[string]any{})
 	if again["step"] != "ready" {
@@ -150,10 +177,13 @@ func TestYearlyRhythmRandomDraw(t *testing.T) {
 	putOne(t, ts, token, "/api/app/v1/yearly-reports/2026/profile", map[string]any{
 		"birth_date": "1988-03-08", "birth_time": "14:05", "birth_place": "杭州",
 	})
-	drawn := create(t, ts, token, "/api/app/v1/yearly-reports/2026/rhythm", map[string]any{})
+	var drawn map[string]any
+	for i := 0; i < 12; i++ {
+		drawn = create(t, ts, token, "/api/app/v1/yearly-reports/2026/rhythm", map[string]any{})
+	}
 	cards := asYearlyCards(t, drawn["rhythm_cards"])
-	if len(cards) != 12 {
-		t.Fatalf("random 12: %#v", cards)
+	if len(cards) != 12 || drawn["step"] != "domains" {
+		t.Fatalf("random 12: step=%v %#v", drawn["step"], cards)
 	}
 	if cards[0].PositionName != "自我" || cards[11].PositionName != "潜意识" {
 		t.Fatalf("house names: %#v", cards)
@@ -165,18 +195,23 @@ func TestYearlyRhythmRandomDraw(t *testing.T) {
 		}
 		seen[card.CardID] = true
 	}
-	second := create(t, ts, token, "/api/app/v1/yearly-reports/2026/domains", map[string]any{})
+	var second map[string]any
+	for i := 0; i < 4; i++ {
+		second = create(t, ts, token, "/api/app/v1/yearly-reports/2026/domains", map[string]any{})
+	}
 	dCards := asYearlyCards(t, second["domain_cards"])
-	if len(dCards) != 4 {
-		t.Fatalf("random 4: %#v", dCards)
+	if len(dCards) != 4 || second["step"] != "generate" {
+		t.Fatalf("random 4: step=%v %#v", second["step"], dCards)
 	}
 	if dCards[0].PositionName != "春" || dCards[3].PositionName != "冬" {
 		t.Fatalf("season names: %#v", dCards)
 	}
+	seasonSeen := map[int]bool{}
 	for _, card := range dCards {
-		if seen[card.CardID] {
-			t.Fatalf("domain reused rhythm card: %#v", card)
+		if seasonSeen[card.CardID] {
+			t.Fatalf("dup season card: %#v", dCards)
 		}
+		seasonSeen[card.CardID] = true
 	}
 }
 
@@ -194,8 +229,7 @@ func TestYearlyStandalonePurchaseCompletes(t *testing.T) {
 	putOne(t, ts, token, "/api/app/v1/yearly-reports/2026/profile", map[string]any{
 		"birth_date": "1992-02-02", "birth_time": "09:15", "birth_place": "南京", "gender": "女性",
 	})
-	create(t, ts, token, "/api/app/v1/yearly-reports/2026/rhythm", map[string]any{})
-	create(t, ts, token, "/api/app/v1/yearly-reports/2026/domains", map[string]any{})
+	drawYearlyRandomFull(t, ts, token)
 	if _, err := store.Exec(t.Context(), `DELETE FROM bindings WHERE task='interpret'`); err != nil {
 		t.Fatal(err)
 	}
@@ -236,8 +270,7 @@ func TestYearlyStandalonePurchaseCompletes(t *testing.T) {
 	putOne(t, ts, memberToken, "/api/app/v1/yearly-reports/2026/profile", map[string]any{
 		"birth_date": "1990-01-01", "birth_time": "10:00", "birth_place": "北京",
 	})
-	create(t, ts, memberToken, "/api/app/v1/yearly-reports/2026/rhythm", map[string]any{})
-	create(t, ts, memberToken, "/api/app/v1/yearly-reports/2026/domains", map[string]any{})
+	drawYearlyRandomFull(t, ts, memberToken)
 	msg, _ = call(t, ts, memberToken, http.MethodPost, "/api/app/v1/yearly-reports/2026/generate", map[string]any{})
 	if !strings.Contains(msg, "额度不足") {
 		t.Fatalf("empty pool: %s", msg)
@@ -355,6 +388,16 @@ func TestYearlyOncePerYearAndDeleteReadingKeepsQualification(t *testing.T) {
 	after := listOne(t, ts, token, "/api/app/v1/yearly-reports/2026")
 	if after["unlocked"] != true || after["usage_status"] != "ready" {
 		t.Fatalf("after delete reading: %#v", after)
+	}
+}
+
+func drawYearlyRandomFull(t *testing.T, ts *httptest.Server, token string) {
+	t.Helper()
+	for i := 0; i < 12; i++ {
+		create(t, ts, token, "/api/app/v1/yearly-reports/2026/rhythm", map[string]any{})
+	}
+	for i := 0; i < 4; i++ {
+		create(t, ts, token, "/api/app/v1/yearly-reports/2026/domains", map[string]any{})
 	}
 }
 

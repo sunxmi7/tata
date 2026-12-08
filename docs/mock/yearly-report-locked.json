@@ -59,10 +59,93 @@
     "fail_reason": null,
     "generated_at": null,
     "steps": [
-      { "key": "profile", "title": "填写基本信息", "done": false, "required": 0, "drawn": 0 },
-      { "key": "rhythm", "title": "抽取十二宫牌阵", "done": false, "required": 12, "drawn": 0 },
-      { "key": "domains", "title": "抽取四季牌阵", "done": false, "required": 4, "drawn": 0 },
-      { "key": "generate", "title": "生成年度报告", "done": false, "required": 0, "drawn": 0 }
-    ]
+      {
+        "key": "rhythm",
+        "title": "抽取十二宫牌阵",
+        "done": false,
+        "required": 12,
+        "drawn": 0
+      },
+      {
+        "key": "domains",
+        "title": "抽取四季牌阵",
+        "done": false,
+        "required": 4,
+        "drawn": 0
+      },
+      {
+        "key": "generate",
+        "title": "生成年度报告",
+        "done": false
+      }
+    ],
+    "intro": {
+      "pages": [
+        {
+          "key": "seal",
+          "kicker": "2026 · ANNUAL TAROT",
+          "title": "新的一年，\n从一张牌开始",
+          "subtitle": "用塔罗，看这一年的前行方向",
+          "chip": "这一年，你想先看清什么？"
+        },
+        {
+          "key": "contents",
+          "kicker": "2026 · WHAT YOU GET",
+          "title": "这份报告，\n会带给你什么",
+          "subtitle": "看见趋势，也看见自己的选择",
+          "items": [
+            {
+              "title": "年度主题",
+              "body": "理解这一年的关注重点与成长方向"
+            },
+            {
+              "title": "领域启示",
+              "body": "从关系、事业与自我等角度获得启发"
+            },
+            {
+              "title": "节奏变化",
+              "body": "留意值得把握与调整的阶段"
+            },
+            {
+              "title": "行动建议",
+              "body": "把牌面的启示，转化为具体的下一步"
+            }
+          ],
+          "footnote": "以塔罗为启发，为自己的选择保留空间"
+        },
+        {
+          "key": "flow",
+          "kicker": "2026 · ANNUAL TAROT",
+          "title": "年度报告解锁流程",
+          "subtitle": "三步，开启专属于你的年度探索",
+          "steps": [
+            {
+              "index": "01",
+              "title": "抽取十二宫牌阵",
+              "body": "用 12 张牌看全年主题与十二领域"
+            },
+            {
+              "index": "02",
+              "title": "抽取四季牌阵",
+              "body": "用 4 张牌看春夏秋冬的节奏变化"
+            },
+            {
+              "index": "03",
+              "title": "生成年度报告",
+              "body": "获得年度总览、趋势解读与行动建议"
+            }
+          ],
+          "footnote": "解锁成功后，按三步生成你的年度报告"
+        }
+      ]
+    },
+    "theme_title": null,
+    "theme_body": null,
+    "keywords": null,
+    "advice": null,
+    "letter": null,
+    "share_summary": null,
+    "share_blessing": null,
+    "energy": null
   }
 }

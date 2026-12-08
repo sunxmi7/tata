@@ -2,6 +2,7 @@ package tata
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -785,15 +786,27 @@ func (a *App) executeYearly(uid int64, year int, row yearlyRow) {
 		fail(callErr)
 		return
 	}
-	if reason := readingflow.InterpretationLeakReason(text); reason != "" {
-		if cleaned, ok := readingflow.StripInterpretationLeak(text); ok && readingflow.InterpretationLeakReason(cleaned) == "" {
-			text = cleaned
-		} else {
-			_, _ = a.Store.Exec(bg, `UPDATE yearly_reports SET report='', report_status='failed', updated_at=now() WHERE user_id=$1 AND year=$2`, uid, year)
-			fail(fmt.Errorf("解读输出异常:%s", reason))
-			return
+	houses, houseErr := parseYearlyDrawn(row.rhythmJSON)
+	seasons, seasonErr := parseYearlyDrawn(row.domainJSON)
+	detail, parseErr := parseYearlyModel(text, houses, seasons)
+	if houseErr != nil || seasonErr != nil || parseErr != nil {
+		reason := parseErr
+		if reason == nil {
+			reason = houseErr
 		}
+		if reason == nil {
+			reason = seasonErr
+		}
+		_, _ = a.Store.Exec(bg, `UPDATE yearly_reports SET report='', report_status='failed', updated_at=now() WHERE user_id=$1 AND year=$2`, uid, year)
+		fail(fmt.Errorf("解读输出异常:%v", reason))
+		return
 	}
+	blob, err := json.Marshal(detail)
+	if err != nil {
+		fail(err)
+		return
+	}
+	text = string(blob)
 	if _, err := a.Store.Exec(bg, `UPDATE yearly_reports SET report_status='ready', report=$1, fail_reason=NULL, generated_at=now(), updated_at=now()
 		WHERE user_id=$2 AND year=$3`, text, uid, year); err != nil {
 		fail(err)

@@ -133,15 +133,27 @@ func (a *App) appYearlyShare(w http.ResponseWriter, r *http.Request) error {
 	if name != "" {
 		generatedFor = fmt.Sprintf(T(r.Context(), "为%s生成"), name)
 	}
+	readingCount, topThemes, err := a.yearlyReadingStats(r.Context(), uid, int(year))
+	if err != nil {
+		return err
+	}
+	var themeNote any
+	if readingCount == 0 {
+		themeNote = T(r.Context(), "这一年还没有其他占卜")
+	}
 	writeOK(w, map[string]any{
 		"year": year, "unlocked": view["unlocked"], "report_status": view["report_status"],
 		"report": view["report"], "user_name": emptyAsNil(name),
 		"brand": T(r.Context(), "塔塔 Tarot"), "slogan": T(r.Context(), "听见内心的答案"),
-		"title":         fmt.Sprintf(T(r.Context(), "%d 年度运势报告"), year),
-		"subtitle":      T(r.Context(), "为你生成的专属年度指引"),
+		"title":         fmt.Sprintf(T(r.Context(), "%d 年度塔罗报告"), year),
+		"subtitle":      T(r.Context(), "我的塔罗年度回顾与指引"),
 		"generated_for": generatedFor,
 		"share_hint":    T(r.Context(), "保存图片后即可分享给好友"),
 		"rhythm_cards":  view["rhythm_cards"], "domain_cards": view["domain_cards"],
+		"theme_title": view["theme_title"], "theme_body": view["theme_body"],
+		"keywords": view["keywords"], "summary": view["share_summary"],
+		"blessing": view["share_blessing"], "energy": view["energy"],
+		"reading_count": readingCount, "top_themes": topThemes, "top_themes_note": themeNote,
 	})
 	return nil
 }
@@ -335,6 +347,7 @@ func (a *App) buildYearlyReport(ctx context.Context, uid int64, year int, r *htt
 		"sections":              sections,
 		"fields_confirmed":      true,
 		"content_invented":      false,
+		"intro":                 yearlyIntro(ctx, year),
 	}
 	if err := a.attachYearlyFlow(ctx, r, uid, year, view); err != nil {
 		return nil, err

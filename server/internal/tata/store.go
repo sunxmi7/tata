@@ -1257,7 +1257,7 @@ COMMENT ON COLUMN readings.cards IS 'JSON 牌面。灵数抽牌 numbers 映射 R
 COMMENT ON TABLE reading_messages IS '解读追问对话。对应 GET /readings/{id} 的 messages、followups。';
 
 COMMENT ON TABLE monthly_report_saves IS '月度报告「已保存」标记。对应 POST /monthly-reports/save。统计仍现查 readings。';
-COMMENT ON TABLE yearly_reports IS '年度运势独立使用记录。PK (user_id,year) 每自然年每账号一行；删 readings 不删本行、不恢复资格。解锁后四步：资料 → 十二宫 12 → 四季 4 → 生成。App 另下发 usage_status（locked 或与 report_status 对齐）。';
+COMMENT ON TABLE yearly_reports IS '年度运势独立使用记录。PK (user_id,year) 每自然年每账号一行；删 readings 不删本行、不恢复资格。解锁后三步：十二宫逐张 → 四季逐张 → 生成。资料字段仍可写，不进入流程、不送进解读。App 另下发 usage_status（locked 或与 report_status 对齐）。';
 COMMENT ON COLUMN yearly_reports.unlock_source IS 'year_subscription 年卡免费；purchase 月卡或非会员单独买/兑换。membership 为旧数据。';
 COMMENT ON COLUMN yearly_reports.unlocked_at IS '正式受理时间。年卡首次 GET 或购入写入，之后 COALESCE 不覆盖。';
 COMMENT ON COLUMN yearly_reports.unlocked IS '是否已占用当年资格。年卡 GET 时落行并置 true。月卡和非会员须购买 yearly_unlock。';
@@ -1265,7 +1265,7 @@ COMMENT ON COLUMN yearly_reports.birth_time IS '出生时间 HH:MM。与 birth_p
 COMMENT ON COLUMN yearly_reports.birth_place IS '出生地点，最多 80 字。';
 COMMENT ON COLUMN yearly_reports.rhythm_cards IS '十二宫 12 张 JSON（自我到潜意识）。空表示未抽。接口字段 rhythm_cards / house_cards。';
 COMMENT ON COLUMN yearly_reports.domain_cards IS '四季 4 张 JSON（春夏秋冬）。空表示未抽。可以与十二宫出现同一张牌，本套内部不能重复。接口字段 domain_cards / season_cards。';
-COMMENT ON COLUMN yearly_reports.report IS '模型生成的年度报告正文。未生成前为空，不编造。';
+COMMENT ON COLUMN yearly_reports.report IS '模型生成的年度报告。新结果是 JSON（主题、关键词、每宫一句、四季一句、建议、信、分享）。旧数据仍可能是整段正文。未生成前为空。';
 COMMENT ON COLUMN yearly_reports.report_status IS 'pending / generating / ready / failed。';
 
 COMMENT ON TABLE iap_skus IS '付费商品目录。会员、额度补充包、年运单买、牌组共用这一张表，用 kind 区分。到账不在这张表。';

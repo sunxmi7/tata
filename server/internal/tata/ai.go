@@ -83,6 +83,9 @@ func (a *App) demoOpenAI(w http.ResponseWriter, r *http.Request) {
 		content = msg.Content
 	}
 	reply := "【演示解读】牌面由业务固定，这里只解读，不改牌。\n" + content
+	if structured, ok := demoYearlyReply(content); ok {
+		reply = structured
+	}
 	usage := demoUsage(promptRunes, utf8.RuneCountInString(reply))
 	if req.Stream {
 		w.Header().Set("Content-Type", "text/event-stream")
