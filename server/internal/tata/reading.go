@@ -959,6 +959,7 @@ func (a *App) prepareOnboard(ctx context.Context, tx Tx, uid int64, kind, device
 }
 
 func openOnboardReading(ctx context.Context, ex rowQuery, readingID, uid int64) (bool, error) {
+	// 只有新注册且资格还在的引导解读才跳过扣费。老账号换设备这条为 false，解读前改扣免费次数。
 	if readingID <= 0 || uid <= 0 {
 		return false, nil
 	}

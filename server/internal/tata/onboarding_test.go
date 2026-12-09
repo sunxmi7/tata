@@ -284,6 +284,97 @@ func TestOnboardChargesOnSuccessAndAbandonExpires(t *testing.T) {
 	}
 }
 
+func TestNewAccountOnboardingSyncKeepsStarterReading(t *testing.T) {
+	store, ts := newMergeServer(t)
+	token, uid := registerUser(t, ts, store, "onboardnew")
+	var eligible bool
+	if err := store.QueryRow(t.Context(), `SELECT onboard_trial_eligible FROM app_users WHERE id=$1`, uid).Scan(&eligible); err != nil {
+		t.Fatal(err)
+	}
+	if !eligible {
+		t.Fatal("new registration was not marked for the starter reading")
+	}
+	spreadID := ensureTimeFlow(t, store)
+	synced := create(t, ts, token, "/api/app/v1/onboarding/sync", map[string]any{
+		"device_id": fmt.Sprintf("device-new-%d", time.Now().UnixNano()),
+		"question":  "新账号的问题", "spread_id": spreadID, "status": "SPREAD_SELECTED",
+	})
+	id := asID(synced["id"])
+	var onboard bool
+	if err := store.QueryRow(t.Context(), `SELECT onboard_experience FROM readings WHERE id=$1`, id).Scan(&onboard); err != nil {
+		t.Fatal(err)
+	}
+	if !onboard {
+		t.Fatal("new account sync was not a starter reading")
+	}
+	msg, _ := call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/interpret", id), map[string]any{})
+	if chargeCount(t, store, id) != 0 {
+		t.Fatalf("new account interpret charged a free count: %s", msg)
+	}
+}
+
+func TestReturningAccountOnboardingChargesFreeCount(t *testing.T) {
+	store, ts := newMergeServer(t)
+	token, uid := registerUser(t, ts, store, "onboardold")
+	if _, err := store.Exec(t.Context(), `UPDATE app_users SET onboard_trial_eligible=FALSE, reading_trial_used=FALSE WHERE id=$1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	// 注册赠送若在登录时已经入账，先清掉，才能单独验证「没有免费次数就不解读」。
+	if _, err := store.Exec(t.Context(), `INSERT INTO registration_gifts(user_id, registered_at, granted_at, usable_at, expires_at, total, remaining)
+		VALUES ($1, now(), now(), now(), now() + interval '1 day', 0, 0)
+		ON CONFLICT (user_id) DO UPDATE SET granted_at=now(), total=0, remaining=0`, uid); err != nil {
+		t.Fatal(err)
+	}
+	spreadID := ensureTimeFlow(t, store)
+	blocked := create(t, ts, token, "/api/app/v1/onboarding/sync", map[string]any{
+		"device_id": fmt.Sprintf("device-old-%d", time.Now().UnixNano()),
+		"question":  "老账号没次数", "spread_id": spreadID, "status": "SPREAD_SELECTED",
+	})
+	blockedID := asID(blocked["id"])
+	var onboard bool
+	if err := store.QueryRow(t.Context(), `SELECT onboard_experience FROM readings WHERE id=$1`, blockedID).Scan(&onboard); err != nil {
+		t.Fatal(err)
+	}
+	if onboard {
+		t.Fatal("returning account still received the starter reading")
+	}
+	msg, _ := call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/interpret", blockedID), map[string]any{})
+	if !strings.Contains(msg, "请开通会员") && !strings.Contains(msg, "额度") {
+		t.Fatalf("interpret without free count: %s", msg)
+	}
+	if chargeCount(t, store, blockedID) != 0 {
+		t.Fatal("interpret without free count still charged")
+	}
+
+	if _, err := store.Exec(t.Context(), `INSERT INTO rewards(user_id, granted_at, expires_at, remaining, admin_grant_remaining)
+		VALUES ($1, now(), now() + interval '30 days', 0, 1)
+		ON CONFLICT (user_id) DO UPDATE SET admin_grant_remaining=1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	paid := create(t, ts, token, "/api/app/v1/onboarding/sync", map[string]any{
+		"device_id": fmt.Sprintf("device-old-paid-%d", time.Now().UnixNano()),
+		"question":  "老账号有次数", "spread_id": spreadID, "status": "SPREAD_SELECTED",
+	})
+	paidID := asID(paid["id"])
+	if err := store.QueryRow(t.Context(), `SELECT onboard_experience FROM readings WHERE id=$1`, paidID).Scan(&onboard); err != nil {
+		t.Fatal(err)
+	}
+	if onboard {
+		t.Fatal("returning account with free count still received the starter reading")
+	}
+	msg, _ = call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/interpret", paidID), map[string]any{})
+	if playEntitlement(t, store, paidID) != entAdminFree {
+		t.Fatalf("free count not charged: %s", msg)
+	}
+	var left int
+	if err := store.QueryRow(t.Context(), `SELECT admin_grant_remaining FROM rewards WHERE user_id=$1`, uid).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Fatalf("admin grant left=%d", left)
+	}
+}
+
 func TestInviteLinkAttributesOnLogin(t *testing.T) {
 	store, ts := newMergeServer(t)
 	inviterToken, inviterID := registerUser(t, ts, store, "inviter")

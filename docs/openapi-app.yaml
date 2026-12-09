@@ -986,6 +986,8 @@ paths:
       description: |
         必须登录。把这台设备上还没完成的引导占卜挂到当前账号；没有则新建一条。
         同时会把设备引导草稿里的性别/生日/探索偏好补进仍为空的账号档案（不覆盖已有值）。
+        这次登录新注册的账号：记录标成新人引导解读，不在这里扣次数，AI 成功后才消耗那一次资格。
+        已经存在的账号（换设备再走引导）：不标成新人引导解读。随后 POST /readings/{id}/interpret 按普通占卜扣免费次数（会员额度、注册赠送、邀请、兑换免费次数）；没有任何可扣次数则不生成。
         question 必填，最长 200 个码点。status 可省略，或为 QUESTION_CREATED、SPREAD_SELECTED、SHUFFLING、CUTTING、CARDS_FIXED。
         成功 data 为占卜记录。
       parameters:

@@ -163,7 +163,7 @@ func (a *App) appGetOnboarding(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	show := shouldShowGuide(g)
-	// 第一次查询就记下已展示；档案草稿已在则直接标完成，登录后重启也不会再出。
+	// 第一次查询就记下已展示。档案可以还没填；之后卸载重装，只要 device_id 不变，也不再出。
 	if !g.offered || (deviceHasProfile(g) && !g.guideDone) {
 		complete := deviceHasProfile(g) || g.guideDone
 		if err := a.markGuideSeen(r, deviceID, complete); err != nil {
@@ -377,14 +377,18 @@ func (a *App) appSyncOnboarding(w http.ResponseWriter, r *http.Request) error {
 			return biz("牌阵不可用")
 		}
 	}
-	var used bool
-	if err := a.Store.QueryRow(r.Context(), `SELECT reading_trial_used FROM app_users WHERE id=$1`, uid).Scan(&used); err != nil {
+	var used, eligible bool
+	if err := a.Store.QueryRow(r.Context(), `SELECT reading_trial_used, onboard_trial_eligible FROM app_users WHERE id=$1`, uid).Scan(&used, &eligible); err != nil {
 		return err
 	}
+	// 新注册才走引导那一次。老账号换设备：记录不当成引导解读，解读时改扣免费次数。
+	onboard := eligible && !used
 	var existing int64
 	err = a.Store.QueryRow(r.Context(), `SELECT id FROM readings
-		WHERE deleted_at IS NULL AND type='normal' AND onboard_experience AND status<>'COMPLETED'
-		AND (user_id=$1 OR (user_id IS NULL AND lower(device_id)=lower($2)))
+		WHERE deleted_at IS NULL AND type='normal' AND status<>'COMPLETED' AND NOT quota_settled
+		AND lower(device_id)=lower($2)
+		AND (user_id=$1 OR (user_id IS NULL AND onboard_experience))
+		AND (onboard_experience OR created_at > now() - interval '1 day')
 		ORDER BY id DESC LIMIT 1`, uid, deviceID).Scan(&existing)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -402,7 +406,8 @@ func (a *App) appSyncOnboarding(w http.ResponseWriter, r *http.Request) error {
 			spread_id=COALESCE($5, spread_id),
 			spread_name=CASE WHEN $5 IS NULL THEN spread_name ELSE (SELECT name FROM spreads WHERE id=$5) END,
 			cards=CASE WHEN $6='' THEN cards ELSE $6 END,
-			updated_at=now() WHERE id=$7`, uid, question, status, deviceID, spread, cards, existing); err != nil {
+			onboard_experience=$8,
+			updated_at=now() WHERE id=$7`, uid, question, status, deviceID, spread, cards, existing, onboard); err != nil {
 			return err
 		}
 		item, err := a.loadReadingAbs(r.Context(), r, existing)
@@ -412,7 +417,6 @@ func (a *App) appSyncOnboarding(w http.ResponseWriter, r *http.Request) error {
 		writeOK(w, item)
 		return nil
 	}
-	onboard := !used
 	var id int64
 	err = a.Store.QueryRow(r.Context(), `INSERT INTO readings(user_id, type, question, spread_id, status, onboard_experience, device_id, cards, spread_name)
 		VALUES ($1,'normal',$2,$3,$4,$5,$6,NULLIF($7,''), COALESCE((SELECT name FROM spreads WHERE id=$3), '')) RETURNING id`,

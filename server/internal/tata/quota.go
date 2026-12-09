@@ -1351,6 +1351,10 @@ func (s *Store) noteRegistration(ctx context.Context, uid int64) error {
 	if uid <= 0 {
 		return nil
 	}
+	// 只有这次请求新建的账号会进到这里。老账号登录走 ensureRegistrationGift，不会被标成可领引导解读。
+	if _, err := s.Exec(ctx, `UPDATE app_users SET onboard_trial_eligible=TRUE WHERE id=$1`, uid); err != nil {
+		return err
+	}
 	if _, err := s.Exec(ctx, `INSERT INTO registration_gifts(user_id, registered_at) VALUES ($1, now()) ON CONFLICT (user_id) DO NOTHING`, uid); err != nil {
 		return err
 	}
