@@ -22,7 +22,7 @@
 | `readingflow/prompts/explore.md` | 探索 |
 | `readingflow.InterpretRulesVersion` | `interpret-rules-1.0.2` |
 
-塔罗师仍用人设短提示（规则适用范围不含塔罗师）。年报不纳入短篇规则包，系统提示是 `readingflow/prompts/yearly.md`（`YearlySystem`，版本 `yearly-rules-1.0.1`），用户材料在 `buildYearlyPrompt`。生成前由 `validateYearlyCards` 核对 16 张牌。
+塔罗师仍用人设短提示（规则适用范围不含塔罗师）。年报不纳入短篇规则包，系统提示是 `readingflow/prompts/yearly.md`（`YearlySystem`，版本 `yearly-rules-1.1.0`），用户材料在 `buildYearlyPrompt`。生成前由 `validateYearlyCards` 核对 16 张牌。
 
 追问（普通占卜、今日、明日、探索）使用 `readingflow/prompts/followup.md`（`FollowupSystem`，版本 `followup-rules-1.0.2`）。用户材料在 `buildFollowupPrompt`。追问不重新抽牌，一次追问只落成一条回复。塔罗师追问仍走人设提示，不套用这套追问规则。
 

@@ -497,7 +497,7 @@ func overlayGeneration(dst, src map[string]any) {
 		"status", "interpretation", "messages", "stage", "stage_label", "continue", "progress",
 		"fail_reason", "has_more", "report", "report_status", "generated_at", "updated_at",
 		"usage_status", "vendor_name", "model_name", "step", "redraw", "redraw_pending",
-		"theme_title", "theme_body", "keywords", "advice", "letter",
+		"theme_title", "theme_subtitle", "overview_title", "theme_body", "keywords", "advice", "letter",
 		"share_summary", "share_blessing", "energy",
 		"rhythm_cards", "house_cards", "domain_cards", "season_cards",
 	} {

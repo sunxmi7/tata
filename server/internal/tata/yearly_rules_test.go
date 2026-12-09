@@ -84,11 +84,11 @@ func TestParseYearlyModelMatchesDraw(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if detail.ThemeTitle != "在变化中，找到平衡" || len(detail.Keywords) != 3 || len(detail.Letter) != 2 {
+	if detail.ThemeTitle != "在变化中，找到平衡" || detail.OverviewTitle != "十六张牌，看同一年" || len(detail.Keywords) != 3 || len(detail.Letter) != 2 || detail.LetterTitle != "写给这一年的你" {
 		t.Fatalf("%#v", detail)
 	}
-	if detail.Energy.CardID != houses[0].CardID || detail.Energy.Name != houses[0].Name || detail.Energy.Orientation != houses[0].Orientation {
-		t.Fatalf("energy: %#v", detail.Energy)
+	if detail.Houses[9].ThemeTitle != "深耕积累，稳步成长" || detail.Houses[9].SecondReading == "" || len(detail.Seasons[0].Related) != 1 || detail.Seasons[0].Related[0] != 10 {
+		t.Fatalf("sections: %#v %#v", detail.Houses[9], detail.Seasons[0])
 	}
 	if _, err := parseYearlyModel(raw, houses[:11], seasons); err == nil {
 		t.Fatal("short houses should fail")
@@ -105,9 +105,8 @@ func TestParseYearlyAcceptsStringLetterAndTrimsLongLine(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
 		t.Fatal(err)
 	}
-	doc["letter"] = "这一年不必急着推倒重来，更值得留意已经不再有益的僵持。\n信任感不是一次建立的，从一件可验证的小事开始。"
-	rows := doc["houses"].([]any)
-	rows[1].(map[string]any)["summary"] = "对金钱与资源的管理易受情绪牵动，物质安全感可能波动，需把观念与投入分开审视。"
+	rows := doc["palaces"].([]any)
+	rows[1].(map[string]any)["main_reading"] = exactRunes(20) + "物质安全感可能波动。宜把观念和实际投入分开看。" + exactRunes(42)
 	body, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
@@ -116,11 +115,11 @@ func TestParseYearlyAcceptsStringLetterAndTrimsLongLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(detail.Letter) != 2 || strings.Contains(detail.Letter[0], "\n") {
+	if len(detail.Letter) != 2 || strings.Contains(detail.Letter[0], "\n") || strings.Contains(detail.Letter[1], "\n") {
 		t.Fatalf("letter: %#v", detail.Letter)
 	}
-	if got := detail.Houses[1].Summary; runeLen(got) > 36 || !strings.Contains(got, "物质安全感可能波动") || strings.Contains(got, "分开审视") {
-		t.Fatalf("summary: %q (%d)", got, runeLen(got))
+	if got := detail.Houses[1].MainReading; !strings.Contains(got, "物质安全感可能波动") || !strings.Contains(got, "分开看") {
+		t.Fatalf("reading: %q", got)
 	}
 }
 
@@ -140,5 +139,37 @@ func TestBuildYearlyPromptUsesCardsNotBirth(t *testing.T) {
 	system := readingflow.YearlySystem()
 	if strings.Contains(system, "整体叙事式解读") {
 		t.Fatalf("yearly system still uses short narrative form")
+	}
+	if !strings.Contains(system, "8–14 个汉字为宜") || !strings.Contains(system, "建议 150–220 字") || !strings.Contains(system, "建议 100–160 字") {
+		t.Fatal("yearly system dropped the document length guidance")
+	}
+	if strings.Contains(system, "必须正好两段") || strings.Contains(system, "不能多也不能少") {
+		t.Fatal("yearly system still rejects length as a hard rule")
+	}
+}
+
+func TestYearlyAcceptsSuggestedLengthMiss(t *testing.T) {
+	houses, seasons := yearlyFixture()
+	raw, ok := demoYearlyReply(buildYearlyPrompt(2026, mustJSON(houses), mustJSON(seasons)))
+	if !ok {
+		t.Fatal("demo reply")
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["annual_theme_title"] = "沉淀中重塑秩序"
+	doc["annual_overview"] = "这一年先看清已经松动的部分，再决定把力气放在哪里。"
+	doc["letter_paragraphs"] = []string{"这一年不必急着推倒重来。"}
+	body, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail, err := parseYearlyModel(string(body), houses, seasons)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.ThemeTitle != "沉淀中重塑秩序" || strings.Contains(detail.ThemeBody, "\n") || len(detail.Letter) != 1 {
+		t.Fatalf("%#v", detail)
 	}
 }

@@ -13,7 +13,8 @@ import (
 const InterpretRulesVersion = "interpret-rules-1.0.2"
 
 // YearlyRulesVersion pins the yearly-report rules. They are not part of the short-reading pack.
-const YearlyRulesVersion = "yearly-rules-1.0.1"
+// 《年度运势牌阵解读规则》：总览、十二宫、四季、寄语。
+const YearlyRulesVersion = "yearly-rules-1.1.0"
 
 // FollowupRulesVersion pins follow-up rules for normal, daily and explore. Tarotist stays on its persona prompt.
 const FollowupRulesVersion = "followup-rules-1.0.2"

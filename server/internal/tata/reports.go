@@ -150,7 +150,7 @@ func (a *App) appYearlyShare(w http.ResponseWriter, r *http.Request) error {
 		"generated_for": generatedFor,
 		"share_hint":    T(r.Context(), "保存图片后即可分享给好友"),
 		"rhythm_cards":  view["rhythm_cards"], "domain_cards": view["domain_cards"],
-		"theme_title": view["theme_title"], "theme_body": view["theme_body"],
+		"theme_title": view["theme_title"], "theme_subtitle": view["theme_subtitle"], "overview_title": view["overview_title"], "theme_body": view["theme_body"],
 		"keywords": view["keywords"], "summary": view["share_summary"],
 		"blessing": view["share_blessing"], "energy": view["energy"],
 		"reading_count": readingCount, "top_themes": topThemes, "top_themes_note": themeNote,

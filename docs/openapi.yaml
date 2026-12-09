@@ -2638,43 +2638,63 @@ components:
         theme_title:
           type: string
           nullable: true
-          description: 生成后的年度主题一句。未生成为 null。与卖点字段 theme 不是同一份文案。
+          description: 年度主题卡上的大标题。8–14 个字，汉字和标点都计入。未生成为 null。与卖点字段 theme 不是同一份文案。
+        theme_subtitle:
+          type: string
+          nullable: true
+          description: 新增。年度主题下的 1–2 句补充。未生成或旧报告没有时为 null。
+        overview_title:
+          type: string
+          nullable: true
+          description: 新增。「总览解读」一节自己的小标题，8–14 个字，不重复 theme_title。未生成或旧报告没有时为 null。
         theme_body:
           type: string
           nullable: true
-          description: 主题说明，最多两行。未生成为 null。
+          description: 「总览解读」正文。新报告正好两段，两段之间一个换行 \n，换行不算进字数，两段合计 180–260 字。不要按句号再拆。旧报告可能仍是一句短文。未生成为 null。
         keywords:
           type: array
           nullable: true
-          description: 正好 3 个年度关键词。未生成为 null。
+          description: 正好 3 个关键词，显示在主题卡上。未生成为 null。
           items:
             type: string
         advice:
           type: array
           nullable: true
-          description: 2 或 3 条行动建议。未生成为 null。版式待补稿。
+          description: 兼容旧报告。新报告固定为空数组，建议已写进十二宫第二段和四季正文。新界面不要渲染。旧报告可能仍有 2–3 条。
           items:
             type: string
         letter:
           type: object
           nullable: true
-          description: 写给这一年的你。paragraphs 正好两段，sign 为 TATA · 年份。未生成为 null。
+          description: 「写给这一年的你」。未生成为 null。
+          properties:
+            title:
+              type: string
+              description: 新增。固定为「写给这一年的你」。旧报告可能没有此字段，客户端用这句固定标题即可。
+            paragraphs:
+              type: array
+              description: 新报告正好两段，两段合计 100–160 字。按数组顺序展示，不要再合并或拆分。
+              items:
+                type: string
+            sign:
+              type: string
+              description: 署名，形如 TATA · 2027。由服务端按年份生成。
         share_summary:
           type: string
           nullable: true
-          description: 分享海报上的短总结。未生成为 null。
+          description: 与 theme_subtitle 相同。分享接口请用 summary。
         share_blessing:
           type: string
           nullable: true
-          description: 分享海报上的一句寄语。未生成为 null。
+          description: 兼容旧报告。新报告把 letter.paragraphs 两段直接拼成一个字符串，中间没有换行。新界面不要用它画信纸，请用 letter.paragraphs。旧报告可能仍是单独一句寄语。
         energy:
           type: object
           nullable: true
-          description: 年度能量牌，必须是当年 16 张里的一张。含 card_id、name、orientation、keywords。未生成为 null。
+          description: 兼容旧报告。新报告不返回此字段。新界面不要展示年度能量牌。旧报告可能仍有 card_id、name、orientation、keywords。
         report:
           type: string
           nullable: true
-          description: 生成结果的原始存储。新报告是 JSON，旧报告仍可能是整段正文。未生成为 null。界面用 theme_title、keywords、house_cards.summary 等字段，不解析这段正文。
+          description: 生成结果的原始存储。新报告是 JSON，旧报告仍可能是整段正文。未生成为 null。界面用 theme_title、overview_title、theme_body、letter 和牌上的 readings，不要解析这段正文。
         report_status:
           type: string
           enum: [pending, generating, ready, failed]
@@ -2729,13 +2749,35 @@ components:
           description: upright 或 reversed。
         summary:
           type: string
-          description: 这一宫或这一季的一句话释义。报告未生成时没有此字段。
+          description: 兼容旧报告。新报告仍返回：十二宫等于 main_reading，四季等于那一段解释。旧报告只有这一句，没有 readings。新界面优先用 readings。报告未生成时没有此字段。
+        section_label:
+          type: string
+          description: 新增。仅十二宫，且报告生成后才有。值为「宫位名 + 运势解析」，如「事业运势解析」。四季没有。
+        theme_title:
+          type: string
+          description: 新增。这一宫或这一季的标题，8–14 个字。报告未生成时没有。
+        main_reading:
+          type: string
+          description: 新增。十二宫第一段，写这个领域的状态。四季只有这一段，写季节状态、机会、留意点和一件可做的事。
+        second_reading:
+          type: string
+          description: 新增。仅十二宫第二段，写机会、困难和一件具体的事。四季没有。
+        readings:
+          type: array
+          description: 新增。画面正文。十二宫正好 2 段，四季正好 1 段。按顺序展示。
+          items:
+            type: string
+        related_palaces:
+          type: array
+          description: 新增。仅四季。和本季有呼应的十二宫编号，范围 1–12。没有则为空或不返回。当前画面不单独展示。
+          items:
+            type: integer
         name_en:
           type: string
-          description: 四季英文名。SPRING / SUMMER / AUTUMN / WINTER。十二宫没有此字段。
+          description: 四季英文名 SPRING / SUMMER / AUTUMN / WINTER。画面写成「春 · SPRING」。十二宫没有此字段。
         months:
           type: string
-          description: 四季时间范围，如 1–3月。十二宫没有此字段。报告页是否展示待补稿。
+          description: 四季时间范围，如 1–3月。十二宫没有。当前画面不单独展示月份。
         card_thumbnail:
           type: string
           description: 牌面缩略图 URL。未配置时为内置默认牌背。
@@ -5510,25 +5552,37 @@ components:
         theme_title:
           type: string
           nullable: true
+          description: 年度主题，8–14 字。未生成为 null。
+        theme_subtitle:
+          type: string
+          nullable: true
+          description: 新增。主题下的 1–2 句。未生成或旧报告为 null。
+        overview_title:
+          type: string
+          nullable: true
+          description: 新增。总览解读小标题，8–14 字。未生成或旧报告为 null。
         theme_body:
           type: string
           nullable: true
+          description: 总览正文。新报告正好两段，中间一个换行。两段合计 180–260 字。
         keywords:
           type: array
           nullable: true
+          description: 正好 3 个关键词。
           items:
             type: string
         summary:
           type: string
           nullable: true
-          description: 海报上的年度总结短文。
+          description: 与 theme_subtitle 相同。
         blessing:
           type: string
           nullable: true
+          description: 兼容旧报告。新报告是两段寄语直接拼接，中间没有换行。信纸请用年度运势接口的 letter.paragraphs。旧报告可能仍是单独一句。
         energy:
           type: object
           nullable: true
-          description: card_id、name、orientation、keywords。
+          description: 兼容旧报告。新报告不返回。旧报告可能仍有 card_id、name、orientation、keywords。
         reading_count:
           type: integer
           description: 该自然年已完成的普通占卜次数。年度运势本身不计入。
@@ -8610,7 +8664,7 @@ paths:
       operationId: appYearlyReport
       summary: 年度运势
       description: |
-        必须登录。路径 id 为年份。年卡有效则 unlocked=true，并落 yearly_reports 行。月卡和非会员 unlocked=false，standalone_purchase=true，需购买 yearly_unlock。单独购买价格取已启用的 yearly_unlock SKU（种子 1990 分）。卖点四段取 app_config yearly.{year}.*，未填 content_status=pending。解锁后三步：rhythm（十二宫，一次一张）→ domains（四季，一次一张）→ generate。出生资料仍可写，但不是一步，也不进入解读。
+        必须登录。路径 id 为年份。年卡有效则 unlocked=true，并落 yearly_reports 行。月卡和非会员 unlocked=false，standalone_purchase=true，需购买 yearly_unlock。单独购买价格取已启用的 yearly_unlock SKU（种子 1990 分）。卖点四段取 app_config yearly.{year}.*，未填 content_status=pending。解锁后三步：rhythm（十二宫，一次一张）→ domains（四季，一次一张）→ generate。出生资料仍可写，但不是一步，也不进入解读。新报告按设计图读取 theme_subtitle、overview_title、letter 和牌上的 readings。兼容旧报告、新界面不要再画的字段：advice、energy、share_blessing、牌上的 summary。
         演示：`?demo=1`/`ready` 返回短样例（非 LLM 全文）或 `?demo=locked`；也可临时配置 `reports.demo=true`（默认 false；正式环境禁止长期开启）。
       parameters:
         - $ref: "#/components/parameters/Authorization"
@@ -8644,7 +8698,8 @@ paths:
       summary: 年运分享报告
       description: |
         必须登录。路径 id 为年份。返回分享图所需的品牌、标题、昵称和已生成报告正文。
-        不编造年度关键词或春夏秋冬金句；客户端用 report 自行排版或截图。
+        新报告请用 theme_title、theme_subtitle、overview_title、theme_body、keywords。信纸两段用年度运势接口的 letter.paragraphs，本接口的 blessing 是两段连在一起、中间无换行，不要再拆。
+        energy 新报告不返回。summary 与 theme_subtitle 相同。
       parameters:
         - $ref: "#/components/parameters/Authorization"
         - $ref: "#/components/parameters/PathId"

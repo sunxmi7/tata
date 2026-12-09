@@ -21,7 +21,12 @@
         "name": "愚者",
         "orientation": "upright",
         "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
-        "summary": "这一宫宜稳住节奏，再看下一步。"
+        "summary": "这一宫宜稳住节奏，再看下一步。",
+        "section_label": "自我运势解析",
+        "theme_title": "先看清自己再出发",
+        "main_reading": "这一宫宜稳住节奏，再看下一步。",
+        "second_reading": "机会在于把已经看清的事做成一件小事。留意不要只停在感觉上。",
+        "readings": ["这一宫宜稳住节奏，再看下一步。", "机会在于把已经看清的事做成一件小事。留意不要只停在感觉上。"]
       },
       {
         "position": 10,
@@ -43,7 +48,11 @@
         "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
         "name_en": "SPRING",
         "months": "1–3月",
-        "summary": "年初适合定下一个能开始的方向。"
+        "summary": "年初适合定下一个能开始的方向。",
+        "theme_title": "先迈出那一步",
+        "main_reading": "年初适合定下一个能开始的方向。",
+        "readings": ["年初适合定下一个能开始的方向。"],
+        "related_palaces": [1]
       },
       {
         "position": 4,
@@ -58,24 +67,17 @@
       }
     ],
     "theme_title": "在变化中，找到平衡",
-    "theme_body": "这一年，你将在观察与等待中，走向更清晰的选择。",
+    "theme_subtitle": "这一年，你将在观察与等待中，走向更清晰的选择。",
+    "overview_title": "十六张牌，看同一年",
+    "theme_body": "这一年不是单独看某一宫，也不是只看某一个季节。\n先抓住这条主线，再看每一张牌。",
     "keywords": [
       "平衡",
       "成长",
       "新生"
     ],
-    "summary": "这一年你在变化里慢慢看清自己，也更知道下一步该把力气放在哪里。",
-    "blessing": "在整理与沉淀中，你重新找回了内在的秩序。",
-    "energy": {
-      "card_id": 0,
-      "name": "愚者",
-      "orientation": "upright",
-      "keywords": [
-        "希望",
-        "疗愈",
-        "指引"
-      ]
-    },
+    "summary": "这一年，你将在观察与等待中，走向更清晰的选择。",
+    "blessing": "这一年，你走过许多旅程，也更了解自己。愿你在变化中保持笃定。",
+    "energy": null,
     "reading_count": 0,
     "top_themes": [],
     "top_themes_note": "这一年还没有其他占卜"

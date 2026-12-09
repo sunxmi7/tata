@@ -465,18 +465,27 @@ func (a *App) attachYearlyFlow(ctx context.Context, r *http.Request, uid int64, 
 	view["letter"] = nil
 	if ready {
 		view["theme_title"] = detail.ThemeTitle
+		view["theme_subtitle"] = emptyAsNil(detail.ThemeSubtitle)
+		view["overview_title"] = emptyAsNil(detail.OverviewTitle)
 		view["theme_body"] = detail.ThemeBody
 		view["keywords"] = detail.Keywords
 		view["advice"] = detail.Advice
+		title := detail.LetterTitle
+		if title == "" {
+			title = "写给这一年的你"
+		}
 		view["letter"] = map[string]any{
+			"title":      T(ctx, title),
 			"paragraphs": detail.Letter,
 			"sign":       fmt.Sprintf("TATA · %d", year),
 		}
 		view["share_summary"] = detail.ShareSummary
 		view["share_blessing"] = detail.ShareBlessing
-		view["energy"] = map[string]any{
-			"card_id": detail.Energy.CardID, "name": T(ctx, detail.Energy.Name),
-			"orientation": detail.Energy.Orientation, "keywords": detail.Energy.Keywords,
+		if detail.Energy.CardID != 0 {
+			view["energy"] = map[string]any{
+				"card_id": detail.Energy.CardID, "name": T(ctx, detail.Energy.Name),
+				"orientation": detail.Energy.Orientation, "keywords": detail.Energy.Keywords,
+			}
 		}
 	}
 	return nil
