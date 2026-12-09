@@ -40,7 +40,7 @@ Nothing in this Agreement excludes or restricts consumer rights, personal inform
 
 **Article 4. Nature and Limits of AI Services**
 
-4.1 TATA uses DeepSeek models to generate content for standard readings, exploration spreads, the AI Tarot Reader, annual forecasts and daily/tomorrow forecasts. AI-generated content is uncertain and may be inaccurate, incomplete or inconsistent with your actual circumstances.
+4.1 TATA uses Qwen models to generate content for standard readings, exploration spreads, the AI Tarot Reader, annual forecasts and daily/tomorrow forecasts. AI-generated content is uncertain and may be inaccurate, incomplete or inconsistent with your actual circumstances.
 
 4.2 Tarot readings, forecasts and AI conversations are for personal interest and self-exploration only. They do not constitute medical diagnosis, psychological treatment, legal advice, investment or financial advice, or a guarantee or promise about future events.
 

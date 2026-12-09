@@ -40,7 +40,7 @@ We collect a device ID to identify a device, determine eligibility for the new-u
 
 To provide tarot readings, AI tarot-reader conversations, fortune analysis and history services, we process the questions you submit, the spreads you select, card-draw results, AI-generated content and conversation records.
 
-To generate AI readings, we transmit relevant information to DeepSeek for processing. When you follow up with the AI Tarot Reader, the system also uses all tarot-reading and conversation records saved under your account as context for generating the response.
+To generate AI readings, we transmit relevant information to Qwen for processing. When you follow up with the AI Tarot Reader, the system also uses all tarot-reading and conversation records saved under your account as context for generating the response.
 
 **2.5 Transaction Information**
 
@@ -52,11 +52,11 @@ Except where you consent to Umeng mobile analytics as described in Section 4, TA
 
 **3. AI Models and Third-Party Processing**
 
-3.1 TATA uses DeepSeek models to provide AI-generated content for standard readings, exploration spreads, the AI Tarot Reader, annual forecasts and daily/tomorrow forecasts. The related AI data processing takes place in Mainland China.
+3.1 TATA uses Qwen models to provide AI-generated content for standard readings, exploration spreads, the AI Tarot Reader, annual forecasts and daily/tomorrow forecasts. The related AI data processing takes place in Mainland China.
 
-3.2 To generate AI results, we send the necessary questions, spreads, card-draw results, conversation content or historical context described in Section 2 to DeepSeek through an interface. Information you enter may contain personal information. Please do not submit identity-document numbers, financial-account details, detailed home addresses or sensitive information unrelated to the service.
+3.2 To generate AI results, we send the necessary questions, spreads, card-draw results, conversation content or historical context described in Section 2 to Qwen through an interface. Information you enter may contain personal information. Please do not submit identity-document numbers, financial-account details, detailed home addresses or sensitive information unrelated to the service.
 
-3.3 Under TATA’s current service arrangements, DeepSeek does not retain user inputs or generated responses sent by TATA and does not use such content for model training, evaluation or service improvement. If the service arrangements or data-processing practices change, we will update this Policy and seek renewed consent where required.
+3.3 Under TATA’s current service arrangements, Qwen does not retain user inputs or generated responses sent by TATA and does not use such content for model training, evaluation or service improvement. If the service arrangements or data-processing practices change, we will update this Policy and seek renewed consent where required.
 
 3.4 TATA staff cannot view your tarot questions, AI conversations or generated content. We restrict access to relevant data through access-control measures.
 
@@ -66,7 +66,7 @@ Except where you consent to Umeng mobile analytics as described in Section 4, TA
 
 To provide AI readings, account login, data storage, payment and usage-statistics functions, we use the following third-party services to the extent necessary:
 
-\(1\) AI service: DeepSeek, which processes tarot questions, card-draw information and AI conversations and generates relevant content.
+\(1\) AI service: Qwen, which processes tarot questions, card-draw information and AI conversations and generates relevant content.
 
 \(2\) Cloud service: Alibaba Cloud, which provides backend servers and data-storage support; the database is deployed independently by TATA.
 
