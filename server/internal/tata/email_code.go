@@ -64,12 +64,12 @@ func (a *App) appSendEmailCode(w http.ResponseWriter, r *http.Request) error {
 			return authFail{}
 		}
 	}
-	store := a.kv()
-	if store == nil {
-		return biz("邮件服务未配置")
-	}
 	if a.Mail == nil || !a.Mail.Ready() {
 		return biz("邮件服务未配置")
+	}
+	store := a.kv()
+	if store == nil {
+		return biz("验证码暂不可用")
 	}
 	hourKey := "tata:mail:hour:" + email
 	n, err := store.IncrExpire(hourKey, time.Hour)

@@ -62,6 +62,9 @@ func (a *App) adminLogout(w http.ResponseWriter, r *http.Request) {
 	if req.RefreshToken != "" {
 		_, _ = a.Store.Exec(r.Context(), `UPDATE refresh_tokens SET revoked=true WHERE id=$1`, req.RefreshToken)
 	}
+	if sub, _, err := a.parseAccess(r, "admin"); err == nil {
+		a.dropSessions("admin", sub)
+	}
 	writeOK(w, true)
 }
 
@@ -1029,6 +1032,7 @@ func (a *App) adminUpdateOperator(w http.ResponseWriter, r *http.Request) error 
 	}
 	if disabled {
 		_, _ = a.Store.Exec(r.Context(), `UPDATE refresh_tokens SET revoked=true WHERE audience='admin' AND subject_id=$1`, id)
+		a.dropSessions("admin", id)
 	}
 	a.Store.audit(r.Context(), act.id, "update", "operator", fmtID(id), "disabled="+strconv.FormatBool(disabled))
 	writeOK(w, true)

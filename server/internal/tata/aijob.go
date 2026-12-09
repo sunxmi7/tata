@@ -21,8 +21,11 @@ type jobEvent struct {
 }
 
 type jobHub struct {
-	mu   sync.Mutex
-	runs map[string]*jobRun
+	mu     sync.Mutex
+	runs   map[string]*jobRun
+	mirror func(key, text string)
+	load   func(key string) string
+	drop   func(key string)
 }
 
 type jobRun struct {
@@ -33,6 +36,8 @@ type jobRun struct {
 	mu       sync.Mutex
 	status   string
 	partial  string
+	mirror   func(key, text string)
+	load     func(key string) string
 	err      error
 	payload  any
 	subs     []chan jobEvent
@@ -42,9 +47,38 @@ type jobRun struct {
 
 func (a *App) jobs() *jobHub {
 	a.jobsOnce.Do(func() {
-		a.jobsHub = &jobHub{runs: map[string]*jobRun{}}
+		h := &jobHub{runs: map[string]*jobRun{}}
+		h.mirror = func(key, text string) {
+			if kv := a.kv(); kv != nil {
+				_ = kv.Set("tata:job:"+key, text, 15*time.Minute)
+			}
+		}
+		h.load = func(key string) string {
+			kv := a.kv()
+			if kv == nil {
+				return ""
+			}
+			text, ok, err := kv.Get("tata:job:" + key)
+			if err != nil || !ok {
+				return ""
+			}
+			return text
+		}
+		h.drop = func(key string) {
+			if kv := a.kv(); kv != nil {
+				_ = kv.Del("tata:job:" + key)
+			}
+		}
+		a.jobsHub = h
 	})
 	return a.jobsHub
+}
+
+func (h *jobHub) newRun(key string) *jobRun {
+	return &jobRun{
+		key: key, status: "running", done: make(chan struct{}),
+		mirror: h.mirror, load: h.load,
+	}
 }
 
 func (h *jobHub) ensure(key string) *jobRun {
@@ -53,7 +87,7 @@ func (h *jobHub) ensure(key string) *jobRun {
 	if r := h.runs[key]; r != nil {
 		return r
 	}
-	r := &jobRun{key: key, status: "running", done: make(chan struct{})}
+	r := h.newRun(key)
 	h.runs[key] = r
 	return r
 }
@@ -69,7 +103,7 @@ func (h *jobHub) liveOrNew(key string) (*jobRun, bool) {
 			return r, false
 		}
 	}
-	r := &jobRun{key: key, status: "running", done: make(chan struct{})}
+	r := h.newRun(key)
 	h.runs[key] = r
 	return r, true
 }
@@ -82,7 +116,11 @@ func (h *jobHub) forgetLater(key string, run *jobRun) {
 		if h.runs[key] == run {
 			delete(h.runs, key)
 		}
+		drop := h.drop
 		h.mu.Unlock()
+		if drop != nil {
+			drop(key)
+		}
 	}()
 }
 
@@ -111,6 +149,10 @@ func (r *jobRun) appendDelta(chunk string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.partial += chunk
+	full := r.partial
+	if r.mirror != nil {
+		r.mirror(r.key, full)
+	}
 	text := chunk
 	for _, ch := range r.subs {
 		select {
@@ -123,8 +165,17 @@ func (r *jobRun) appendDelta(chunk string) string {
 
 func (r *jobRun) snapshot() string {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.partial
+	text := r.partial
+	load := r.load
+	key := r.key
+	r.mu.Unlock()
+	if text != "" {
+		return text
+	}
+	if load != nil {
+		return load(key)
+	}
+	return ""
 }
 
 func (r *jobRun) result() any {
@@ -156,14 +207,19 @@ func (r *jobRun) finish(err error, payload any) {
 		close(ch)
 	}
 	r.subs = nil
+	r.partial = ""
 	close(r.done)
 }
 
 func (r *jobRun) subscribe() (<-chan jobEvent, func()) {
 	ch := make(chan jobEvent, 128)
 	r.mu.Lock()
-	if r.partial != "" {
-		ch <- jobEvent{Event: "delta", Text: r.partial}
+	replay := r.partial
+	if replay == "" && r.load != nil {
+		replay = r.load(r.key)
+	}
+	if replay != "" {
+		ch <- jobEvent{Event: "delta", Text: replay}
 	}
 	if r.status != "running" {
 		if r.status == "succeeded" {

@@ -304,6 +304,7 @@ func (a *App) appCancel(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	_, _ = a.Store.Exec(r.Context(), `UPDATE refresh_tokens SET revoked=true WHERE audience='app' AND subject_id=$1`, uid)
+	a.dropSessions("app", uid)
 	writeOK(w, true)
 	return nil
 }

@@ -2,6 +2,7 @@ package tata
 
 import (
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -12,6 +13,8 @@ type kvStore interface {
 	Get(key string) (string, bool, error)
 	Del(key string) error
 	IncrExpire(key string, ttl time.Duration) (int64, error)
+	AddMember(key, member string, ttl time.Duration) error
+	Members(key string) ([]string, error)
 }
 
 type memItem struct {
@@ -63,6 +66,36 @@ func (m *memoryKV) Del(key string) error {
 	defer m.mu.Unlock()
 	delete(m.data, key)
 	return nil
+}
+
+func (m *memoryKV) AddMember(key, member string, ttl time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now()
+	var parts []string
+	if item, ok := m.data[key]; ok && now.Before(item.exp) && item.val != "" {
+		parts = strings.Split(item.val, "\n")
+	}
+	for _, part := range parts {
+		if part == member {
+			m.data[key] = memItem{val: strings.Join(parts, "\n"), exp: now.Add(ttl)}
+			return nil
+		}
+	}
+	parts = append(parts, member)
+	m.data[key] = memItem{val: strings.Join(parts, "\n"), exp: now.Add(ttl)}
+	return nil
+}
+
+func (m *memoryKV) Members(key string) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	item, ok := m.data[key]
+	if !ok || time.Now().After(item.exp) || item.val == "" {
+		delete(m.data, key)
+		return nil, nil
+	}
+	return strings.Split(item.val, "\n"), nil
 }
 
 func (m *memoryKV) IncrExpire(key string, ttl time.Duration) (int64, error) {

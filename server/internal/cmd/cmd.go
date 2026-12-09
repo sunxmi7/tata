@@ -130,8 +130,7 @@ var Main = gcmd.Command{
 			g.Log().Info(ctx, "getui push disabled (unconfigured); only in-app messages stored")
 		}
 		if _, err = g.Redis().Do(ctx, "PING"); err != nil {
-			app.KV = tata.MemoryKV()
-			g.Log().Warningf(ctx, "redis unavailable, generation lock and email codes stay in-process: %v", err)
+			g.Log().Warningf(ctx, "redis unavailable, email codes and login sessions are disabled: %v", err)
 		} else {
 			r := tata.RedisFromFrame()
 			app.Redis = r

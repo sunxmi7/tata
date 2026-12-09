@@ -111,7 +111,42 @@ func (a *App) signAccess(aud string, sub int64, role string) (string, error) {
 		"exp":  time.Now().Add(ttl).Unix(),
 		"typ":  "access",
 	}
+	if kv := a.kv(); kv != nil {
+		jti, err := randomID()
+		if err != nil {
+			return "", err
+		}
+		if err := kv.Set(sessionKey(aud, jti), strconv.FormatInt(sub, 10), ttl); err != nil {
+			return "", err
+		}
+		_ = kv.AddMember(sessionIndexKey(aud, sub), jti, ttl)
+		claims["jti"] = jti
+	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(a.JWTSecret)
+}
+
+func sessionKey(aud, jti string) string {
+	return "tata:session:" + aud + ":" + jti
+}
+
+func sessionIndexKey(aud string, sub int64) string {
+	return "tata:session-index:" + aud + ":" + strconv.FormatInt(sub, 10)
+}
+
+// dropSessions 删掉这个账号还没过期的访问令牌。旧令牌没有 jti，不受影响。
+func (a *App) dropSessions(aud string, sub int64) {
+	kv := a.kv()
+	if kv == nil || sub <= 0 {
+		return
+	}
+	index := sessionIndexKey(aud, sub)
+	members, err := kv.Members(index)
+	if err == nil {
+		for _, jti := range members {
+			_ = kv.Del(sessionKey(aud, jti))
+		}
+	}
+	_ = kv.Del(index)
 }
 
 func (a *App) parseAccess(r *http.Request, aud string) (sub int64, role string, err error) {
@@ -140,6 +175,14 @@ func (a *App) parseAccess(r *http.Request, aud string) (sub int64, role string, 
 	}
 	if s, ok := claims["role"].(string); ok {
 		role = s
+	}
+	if jti, _ := claims["jti"].(string); jti != "" {
+		if kv := a.kv(); kv != nil {
+			got, ok, err := kv.Get(sessionKey(aud, jti))
+			if err != nil || !ok || got != strconv.FormatInt(sub, 10) {
+				return 0, "", authFail{}
+			}
+		}
 	}
 	return sub, role, nil
 }

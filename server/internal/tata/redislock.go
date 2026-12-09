@@ -66,6 +66,23 @@ func (gfRedis) Del(key string) error {
 	return err
 }
 
+func (gfRedis) AddMember(key, member string, ttl time.Duration) error {
+	ctx := context.Background()
+	if _, err := g.Redis().Do(ctx, "SADD", key, member); err != nil {
+		return err
+	}
+	_, err := g.Redis().Do(ctx, "EXPIRE", key, int(ttl.Seconds()))
+	return err
+}
+
+func (gfRedis) Members(key string) ([]string, error) {
+	v, err := g.Redis().Do(context.Background(), "SMEMBERS", key)
+	if err != nil || v == nil || v.IsNil() {
+		return nil, err
+	}
+	return v.Strings(), nil
+}
+
 func (gfRedis) IncrExpire(key string, ttl time.Duration) (int64, error) {
 	ctx := context.Background()
 	v, err := g.Redis().Do(ctx, "INCR", key)
