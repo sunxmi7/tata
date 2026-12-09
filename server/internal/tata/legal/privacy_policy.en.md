@@ -48,7 +48,7 @@ When you purchase a membership, credit top-up package, card deck or other paid s
 
 **2.6 Usage Records, Cookies and Marketing**
 
-TATA currently does not retain general feature-usage records, use cookies, advertising identifiers, campaign attribution or personalized tracking, or send marketing emails, text messages or push notifications. Reminder functions are triggered locally on your device, and reminder times and settings are stored on your device.
+Except where you consent to Umeng mobile analytics as described in Section 4, TATA does not otherwise retain general feature-usage records, use cookies or carry out personalized advertising tracking, and does not send marketing emails, text messages or push notifications. Reminder functions are triggered locally on your device, and reminder times and settings are stored on your device.
 
 **3. AI Models and Third-Party Processing**
 
@@ -60,11 +60,11 @@ TATA currently does not retain general feature-usage records, use cookies, adver
 
 3.4 TATA staff cannot view your tarot questions, AI conversations or generated content. We restrict access to relevant data through access-control measures.
 
-3.5 TATA uses Alibaba Cloud for backend cloud services, and the database is deployed independently by TATA. The official WeChat SDK is used for WeChat login, Sign in with Apple for Apple login, and Apple App Store in-app purchases and Alipay for payments. Each provider processes necessary information within the scope of its services.
+3.5 TATA uses Alibaba Cloud for backend cloud services, and the database is deployed independently by TATA. The official WeChat SDK is used for WeChat login, Sign in with Apple for Apple login, and Apple App Store in-app purchases and Alipay for payments. After you consent, the Umeng Mobile Analytics SDK (Android and iOS) is used to measure how TATA is used, as described in Section 4. Each provider processes necessary information within the scope of its services.
 
 **4. Third-Party Services and Provision of Information**
 
-To provide AI readings, account login, data storage and payment functions, we use the following third-party services to the extent necessary:
+To provide AI readings, account login, data storage, payment and usage-statistics functions, we use the following third-party services to the extent necessary:
 
 \(1\) AI service: DeepSeek, which processes tarot questions, card-draw information and AI conversations and generates relevant content.
 
@@ -73,6 +73,8 @@ To provide AI readings, account login, data storage and payment functions, we us
 \(3\) Third-party login: WeChat and Apple, used for account login and identity verification when you choose the relevant method.
 
 \(4\) Payment services: Apple App Store in-app purchases and Alipay, used to process payments, subscriptions and transaction verification.
+
+\(5\) Mobile analytics: the Umeng Mobile Analytics SDK (Android and iOS), provided by Umeng Tongxin (Beijing) Technology Co., Ltd. (友盟同欣（北京）科技有限公司). To understand how TATA is used and improve the product, we enable this SDK after you consent. It is used to measure app activations, daily active use, retention, page visits, impressions and clicks on entries and campaign pop-ups, and identifiable app-store install sources. In doing so, it processes device and system information, device identifiers, network information and the usage events described above. You may continue to use TATA if you decline. For how Umeng processes personal information, please refer to its privacy policy: https://www.umeng.com/page/policy
 
 We process personal information only to the extent necessary to provide the relevant functions. Where personal information is provided to another personal information handler, entrusted for processing, or otherwise requires separate consent by law, we will provide the required notice and fulfill applicable management and consent obligations. We do not use your tarot questions, AI conversations or avatar for advertising, public case studies, model training or product optimization.
 
