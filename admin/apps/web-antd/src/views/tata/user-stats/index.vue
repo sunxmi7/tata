@@ -1,8 +1,8 @@
 <script lang="ts" setup>
 import type { EchartsUIType } from '@vben/plugins/echarts';
-import type { UserDailyNew, UserStatGroup } from '#/api/tata';
+import type { UserDailyNew, UserStatGroup, UserStatItem } from '#/api/tata';
 
-import { onMounted, ref, watch } from 'vue';
+import { defineComponent, h, onMounted, ref, watch } from 'vue';
 
 import { Page } from '@vben/common-ui';
 import { EchartsUI, useEcharts } from '@vben/plugins/echarts';
@@ -21,6 +21,10 @@ const ageRef = ref<EchartsUIType>();
 const exploreRef = ref<EchartsUIType>();
 const regionRef = ref<EchartsUIType>();
 const dailyRef = ref<EchartsUIType>();
+const genderItems = ref<UserStatItem[]>([]);
+const ageItems = ref<UserStatItem[]>([]);
+const exploreItems = ref<UserStatItem[]>([]);
+const regionItems = ref<UserStatItem[]>([]);
 const { renderEcharts: renderGender } = useEcharts(genderRef);
 const { renderEcharts: renderAge } = useEcharts(ageRef);
 const { renderEcharts: renderExplore } = useEcharts(exploreRef);
@@ -73,26 +77,50 @@ function lineOption(name: string, dates: string[], values: Array<null | number>)
   };
 }
 
-function pieOption(title: string, group: UserStatGroup | undefined) {
-  const items = group?.items ?? [];
+const PieLegend = defineComponent({
+  props: {
+    items: { type: Array as () => UserStatItem[], required: true },
+  },
+  setup(props) {
+    return () =>
+      h(
+        'div',
+        { class: 'flex flex-wrap justify-center gap-x-4 gap-y-2 px-3 pb-3 text-sm leading-5 text-gray-400' },
+        props.items.map((item, index) =>
+          h('span', { class: 'inline-flex items-center gap-1.5', key: item.label }, [
+            h('i', {
+              class: 'inline-block h-2.5 w-2.5 shrink-0 rounded-sm',
+              style: { background: colors[index % colors.length] },
+            }),
+            `${item.label} ${item.percent}%`,
+          ]),
+        ),
+      );
+  },
+});
+
+function filledItems(group: UserStatGroup | undefined) {
+  return (group?.items ?? []).filter((item) => item.count > 0);
+}
+
+function pieOption(title: string, items: UserStatItem[]) {
   return {
-    legend: {
-      bottom: 0,
-      left: 'center',
-      type: 'scroll' as const,
-    },
     series: [
       {
         avoidLabelOverlap: true,
+        center: ['50%', '50%'],
         color: colors,
-        data: items.map((item) => ({ name: `${item.label} ${item.percent}%`, value: item.count })),
-        emphasis: {
-          label: { fontWeight: 'bold' as const, show: true },
-        },
+        data: items.map((item) => ({ name: item.label, value: item.count })),
         itemStyle: { borderColor: '#fff', borderRadius: 8, borderWidth: 2 },
-        label: { formatter: '{b}\n{c}', show: true },
+        label: {
+          formatter: '{b} {d}%',
+          show: true,
+        },
+        labelLayout: { hideOverlap: true },
+        labelLine: { length: 12, length2: 10 },
+        minShowLabelAngle: 20,
         name: title,
-        radius: ['36%', '62%'],
+        radius: ['34%', '56%'],
         type: 'pie' as const,
       },
     ],
@@ -107,12 +135,16 @@ async function load() {
   const stats = await getUserStats(props.from && props.to ? { from: props.from, to: props.to } : { days: 30 });
   total.value = stats.total_users ?? 0;
   updatedAt.value = stats.updated_at ? clock(stats.updated_at) : '';
+  genderItems.value = filledItems(stats.gender);
+  ageItems.value = filledItems(stats.age);
+  exploreItems.value = filledItems(stats.explore);
+  regionItems.value = filledItems(stats.region);
   const daily = stats.daily_new || [];
   await Promise.all([
-    renderGender(pieOption('性别', stats.gender)),
-    renderAge(pieOption('年龄', stats.age)),
-    renderExplore(pieOption('探索偏好', stats.explore)),
-    renderRegion(pieOption('注册地区', stats.region)),
+    renderGender(pieOption('性别', genderItems.value)),
+    renderAge(pieOption('年龄', ageItems.value)),
+    renderExplore(pieOption('探索偏好', exploreItems.value)),
+    renderRegion(pieOption('注册地区', regionItems.value)),
     renderDaily(lineOption('日新增', datesOf(daily), daily.map((row) => row.count))),
   ]);
 }
@@ -148,16 +180,20 @@ watch(() => [props.from, props.to], load);
     </div>
     <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
       <Card title="性别占比">
-        <EchartsUI ref="genderRef" height="320px" />
+        <EchartsUI ref="genderRef" height="280px" />
+        <PieLegend :items="genderItems" />
       </Card>
       <Card title="年龄占比">
-        <EchartsUI ref="ageRef" height="320px" />
+        <EchartsUI ref="ageRef" height="280px" />
+        <PieLegend :items="ageItems" />
       </Card>
       <Card title="探索类型占比">
-        <EchartsUI ref="exploreRef" height="320px" />
+        <EchartsUI ref="exploreRef" height="280px" />
+        <PieLegend :items="exploreItems" />
       </Card>
       <Card title="注册地区">
-        <EchartsUI ref="regionRef" height="320px" />
+        <EchartsUI ref="regionRef" height="280px" />
+        <PieLegend :items="regionItems" />
       </Card>
     </div>
   </component>
