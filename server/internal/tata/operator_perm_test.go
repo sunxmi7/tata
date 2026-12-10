@@ -30,7 +30,8 @@ func TestAdminModuleOf(t *testing.T) {
 		"/api/admin/v1/feedback":              adminModuleRecords,
 		"/api/admin/v1/users":                 adminModuleAccounts,
 		"/api/admin/v1/onboarding":            adminModuleAccounts,
-		"/api/admin/v1/users/stats":           adminModuleAccounts,
+		"/api/admin/v1/users/stats":           adminModuleStats,
+		"/api/admin/v1/iap/revenue":           adminModuleStats,
 		"/api/admin/v1/operators/2":           adminModuleAccounts,
 		"/api/admin/v1/audit":                 adminModuleAccounts,
 		"/api/admin/v1/account-merges":        adminModuleAccounts,
@@ -68,11 +69,14 @@ func TestAdminModulePermissions(t *testing.T) {
 	if containsAll(roCodes, "write") || containsAll(roCodes, "content:write") {
 		t.Fatalf("readonly write codes: %#v", roCodes)
 	}
-	if !containsAll(roCodes, "content", "ai", "records", "accounts", "pay") {
+	if !containsAll(roCodes, "stats", "content", "ai", "records", "accounts", "pay") {
 		t.Fatalf("readonly module codes: %#v", roCodes)
 	}
 
 	info := listOne(t, ts, admin.access, "/api/admin/v1/user/info")
+	if info["homePath"] != "/tata/stats" {
+		t.Fatalf("admin home: %#v", info["homePath"])
+	}
 	roles, _ := info["roles"].([]any)
 	if !containsAnyString(roles, "admin", "content") {
 		t.Fatalf("admin info roles: %#v", info["roles"])

@@ -1184,8 +1184,8 @@ func (s *Store) commentSchema(ctx context.Context) error {
 	_, err := s.Exec(ctx, `
 COMMENT ON TABLE operators IS '管理端账号。对应 /api/admin/v1/auth/*；role=admin 拥有全部模块读写并可分配权限，readonly 按 operator_module_perms 授权。';
 COMMENT ON COLUMN operators.role IS 'admin 或 readonly。admin 不读权限表，隐含全部模块。';
-COMMENT ON TABLE operator_module_perms IS '运营账号的模块权限。module=content/ai/records/accounts/pay；can_write=false 为只读。admin 角色不写此表。';
-COMMENT ON COLUMN operator_module_perms.module IS 'content 内容、ai 模型、records 记录、accounts 账号、pay 付费。与后台菜单分组一致。';
+COMMENT ON TABLE operator_module_perms IS '运营账号的模块权限。module=stats/content/ai/records/accounts/pay；can_write=false 为只读。admin 角色不写此表。';
+COMMENT ON COLUMN operator_module_perms.module IS 'stats 统计、content 内容、ai 模型、records 记录、accounts 账号、pay 付费。与后台菜单分组一致。';
 
 COMMENT ON TABLE app_users IS 'App 用户。对应 /api/app/v1/auth/*、/profile。merged_into 非空表示已并入另一账号。';
 COMMENT ON COLUMN app_users.public_id IS '对外短 ID，6 位。对应「我的」短码，首次读 profile 生成。';
@@ -1707,7 +1707,7 @@ func (s *Store) seedReadonlyModulePerms(ctx context.Context) error {
 INSERT INTO operator_module_perms (operator_id, module, can_write)
 SELECT o.id, m.module, FALSE
 FROM operators o
-CROSS JOIN (VALUES ('content'),('ai'),('records'),('accounts'),('pay')) AS m(module)
+CROSS JOIN (VALUES ('stats'),('content'),('ai'),('records'),('accounts'),('pay')) AS m(module)
 WHERE o.username = 'readonly'
 ON CONFLICT (operator_id, module) DO NOTHING`)
 	return err

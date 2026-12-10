@@ -11,6 +11,8 @@ import { Card } from 'ant-design-vue';
 
 import { getUserStats } from '#/api/tata';
 
+defineProps<{ embedded?: boolean }>();
+
 const total = ref(0);
 const notes = ref<string[]>([]);
 const genderRef = ref<EchartsUIType>();
@@ -100,10 +102,21 @@ onMounted(async () => {
 </script>
 
 <template>
-  <Page
-    description="自建：日新增、画像、注册地区。日活/留存/渠道见友盟。"
-    :title="`用户概览（${total} 人）`"
+  <component
+    :is="embedded ? 'div' : Page"
+    v-bind="
+      embedded
+        ? {}
+        : {
+            description: '自建：日新增、画像、注册地区。日活/留存/渠道见友盟。',
+            title: `用户概览（${total} 人）`,
+          }
+    "
   >
+    <div v-if="embedded" class="mb-3 text-base font-medium">用户概览（{{ total }} 人）</div>
+    <p v-if="embedded" class="mb-4 text-sm text-gray-500">
+      自建：日新增、画像、注册地区。日活/留存/渠道见友盟。
+    </p>
     <Card class="mb-4" title="日新增趋势">
       <EchartsUI ref="dailyRef" height="300px" />
     </Card>
@@ -124,5 +137,5 @@ onMounted(async () => {
     <p v-if="notes.length" class="mt-4 text-sm text-gray-500">
       口径：{{ notes.join('；') }}
     </p>
-  </Page>
+  </component>
 </template>

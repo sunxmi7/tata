@@ -10,11 +10,34 @@ const routes: RouteRecordRaw[] = [
       icon: 'lucide:sparkles',
       order: -10,
       title: '塔塔运营',
-      authority: can('content', 'ai', 'records', 'accounts', 'pay'),
+      authority: can('stats', 'content', 'ai', 'records', 'accounts', 'pay'),
     },
     name: 'Tata',
     path: '/tata',
     children: [
+      {
+        name: 'TataStats',
+        path: '/tata/stats',
+        component: () => import('#/views/tata/stats/index.vue'),
+        meta: {
+          icon: 'lucide:chart-pie',
+          order: -20,
+          title: '统计',
+          authority: can('stats'),
+        },
+      },
+      {
+        name: 'TataUserStats',
+        path: '/tata/user-stats',
+        redirect: '/tata/stats',
+        meta: { hideInMenu: true, title: '用户概览', authority: can('stats') },
+      },
+      {
+        name: 'TataPayOverview',
+        path: '/tata/pay-overview',
+        redirect: '/tata/stats',
+        meta: { hideInMenu: true, title: '付费概览', authority: can('stats') },
+      },
       {
         meta: { icon: 'lucide:library', title: '内容', authority: can('content') },
         name: 'TataContent',
@@ -148,12 +171,6 @@ const routes: RouteRecordRaw[] = [
             meta: { icon: 'lucide:smartphone', title: '新人引导', authority: can('accounts') },
           },
           {
-            name: 'TataUserStats',
-            path: '/tata/user-stats',
-            component: () => import('#/views/tata/user-stats/index.vue'),
-            meta: { icon: 'lucide:pie-chart', title: '用户概览', authority: can('accounts') },
-          },
-          {
             name: 'TataOperator',
             path: '/tata/operator',
             component: () => import('#/views/tata/operator/index.vue'),
@@ -171,14 +188,8 @@ const routes: RouteRecordRaw[] = [
         meta: { icon: 'lucide:wallet', title: '付费', authority: can('pay') },
         name: 'TataPay',
         path: '/tata/pay',
-        redirect: '/tata/pay-overview',
+        redirect: '/tata/iap-skus',
         children: [
-          {
-            name: 'TataPayOverview',
-            path: '/tata/pay-overview',
-            component: () => import('#/views/tata/pay-overview/index.vue'),
-            meta: { icon: 'lucide:chart-column', title: '付费概览', authority: can('pay') },
-          },
           {
             name: 'TataIAPSkus',
             path: '/tata/iap-skus',

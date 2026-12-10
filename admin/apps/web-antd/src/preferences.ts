@@ -17,7 +17,7 @@ interface WebAntdPreferencesExtension {
  */
 export const overridesPreferences = defineOverridesPreferences({
   app: {
-    defaultHomePath: '/tata/spread',
+    defaultHomePath: '/tata/stats',
     name: '塔塔运营后台',
   },
   copyright: {

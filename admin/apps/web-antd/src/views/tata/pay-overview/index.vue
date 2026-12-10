@@ -11,6 +11,8 @@ import { Card, Select, Table } from 'ant-design-vue';
 
 import { getIAPRevenue } from '#/api/tata';
 
+defineProps<{ embedded?: boolean }>();
+
 const grain = ref<'day' | 'week' | 'month'>('day');
 const data = ref<IAPRevenue | null>(null);
 const chartRef = ref<EchartsUIType>();
@@ -54,7 +56,18 @@ onMounted(load);
 </script>
 
 <template>
-  <Page description="验单成功订单为财务真相。友盟付费事件仅作对照。" title="付费概览">
+  <component
+    :is="embedded ? 'div' : Page"
+    v-bind="
+      embedded
+        ? { class: 'mt-8' }
+        : { description: '验单成功订单为财务真相。友盟付费事件仅作对照。', title: '付费概览' }
+    "
+  >
+    <div v-if="embedded" class="mb-3 text-base font-medium">付费概览</div>
+    <p v-if="embedded" class="mb-4 text-sm text-gray-500">
+      验单成功订单为财务真相。友盟付费事件仅作对照。
+    </p>
     <div class="mb-4 flex flex-wrap gap-2">
       <Select
         v-model:value="grain"
@@ -112,5 +125,5 @@ onMounted(load);
     <p v-if="data?.notes?.length" class="mt-4 text-sm text-gray-500">
       口径：{{ data.notes.join('；') }}
     </p>
-  </Page>
+  </component>
 </template>

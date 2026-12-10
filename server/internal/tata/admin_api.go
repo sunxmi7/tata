@@ -153,6 +153,7 @@ func (a *App) adminMenu(w http.ResponseWriter, r *http.Request) error {
 		admin  bool
 	}
 	all := []spec{
+		{item{"Stats", "/stats", map[string]any{"title": "统计", "order": 0}}, adminModuleStats, false},
 		{item{"Spread", "/spread", map[string]any{"title": "牌阵", "order": 1}}, adminModuleContent, false},
 		{item{"Card", "/cards", map[string]any{"title": "牌目录", "order": 2}}, adminModuleContent, false},
 		{item{"Deck", "/deck", map[string]any{"title": "牌组", "order": 3}}, adminModuleContent, false},
@@ -166,7 +167,6 @@ func (a *App) adminMenu(w http.ResponseWriter, r *http.Request) error {
 		{item{"Operator", "/operator", map[string]any{"title": "操作员", "order": 11}}, "", true},
 		{item{"Users", "/users", map[string]any{"title": "用户账号", "order": 12}}, adminModuleAccounts, false},
 		{item{"Onboarding", "/onboarding", map[string]any{"title": "新人引导", "order": 12}}, adminModuleAccounts, false},
-		{item{"UserStats", "/user-stats", map[string]any{"title": "用户统计", "order": 12}}, adminModuleAccounts, false},
 		{item{"Calendar", "/calendar", map[string]any{"title": "日历", "order": 13}}, adminModuleRecords, false},
 		{item{"Messages", "/messages", map[string]any{"title": "追问消息", "order": 14}}, adminModuleRecords, false},
 		{item{"Wishlists", "/wishlists", map[string]any{"title": "功能心愿单", "order": 14}}, adminModuleRecords, false},

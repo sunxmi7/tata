@@ -1,8 +1,9 @@
 import { useAccessStore } from '@vben/stores';
 
-export type TataModule = 'content' | 'ai' | 'records' | 'accounts' | 'pay';
+export type TataModule = 'stats' | 'content' | 'ai' | 'records' | 'accounts' | 'pay';
 
 export const TATA_MODULES: { id: TataModule; label: string }[] = [
+  { id: 'stats', label: '统计' },
   { id: 'content', label: '内容' },
   { id: 'ai', label: '模型' },
   { id: 'records', label: '记录' },
