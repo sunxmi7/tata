@@ -1148,18 +1148,10 @@ END $$;
 		return err
 	}
 	if _, err := s.Exec(ctx, `
-ALTER TABLE app_users ADD COLUMN IF NOT EXISTS register_platform TEXT NOT NULL DEFAULT '';
-ALTER TABLE app_users ADD COLUMN IF NOT EXISTS register_channel TEXT NOT NULL DEFAULT '';
+ALTER TABLE app_users DROP COLUMN IF EXISTS register_platform;
+ALTER TABLE app_users DROP COLUMN IF EXISTS register_channel;
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS register_ip TEXT NOT NULL DEFAULT '';
-CREATE TABLE IF NOT EXISTS analytics_events (
-  id BIGSERIAL PRIMARY KEY,
-  user_id BIGINT,
-  name TEXT NOT NULL,
-  page TEXT NOT NULL DEFAULT '',
-  target TEXT NOT NULL DEFAULT '',
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS analytics_events_page_time_idx ON analytics_events(page, created_at);
+DROP TABLE IF EXISTS analytics_events;
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS region_province TEXT NOT NULL DEFAULT '';
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS region_city TEXT NOT NULL DEFAULT '';
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS region_status TEXT NOT NULL DEFAULT '';
@@ -1210,9 +1202,6 @@ COMMENT ON COLUMN app_users.register_ip IS '注册时客户端 IP，用于异步
 COMMENT ON COLUMN app_users.region_province IS '注册 IP 回填省份；空为未知。';
 COMMENT ON COLUMN app_users.region_city IS '注册 IP 回填城市；空为未知。';
 COMMENT ON COLUMN app_users.region_status IS 'pending/resolved/unknown。';
-COMMENT ON COLUMN app_users.register_platform IS '注册端 ios/android。空为未知。登录时由 platform 或 X-Platform 写入，只写一次。';
-COMMENT ON COLUMN app_users.register_channel IS '注册渠道 douyin/xiaohongshu/wechat/organic。空为未知。登录时由 channel 或 X-Channel 写入，只写一次。';
-COMMENT ON TABLE analytics_events IS 'App 上报的入口曝光、点击。管理端点击率、跳出率和弹窗统计读这张表，没有上报就是 0。';
 
 COMMENT ON TABLE refresh_tokens IS '刷新令牌。App 登录不签发；管理端会话用。';
 COMMENT ON TABLE identity_claims IS '已占用的登录身份（email/phone/wechat/apple），删号后仍占坑防抢注。';

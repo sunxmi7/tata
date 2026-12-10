@@ -121,7 +121,7 @@ onMounted(load);
 
 <template>
   <Page
-    description="配置文案、时间窗、启停与展示频率。曝光和点击来自 App 上报，没有上报就是 0。"
+    description="配置文案、时间窗、启停与展示频率。曝光和点击看友盟。"
     title="首页提示窗"
   >
     <template #extra>
@@ -131,8 +131,6 @@ onMounted(load);
       :columns="[
         { title: '文案', dataIndex: 'copy' },
         { title: '频率', dataIndex: 'frequency', width: 120 },
-        { title: '曝光', dataIndex: 'views', width: 80 },
-        { title: '点击', dataIndex: 'clicks', width: 80 },
         { title: '优先级', dataIndex: 'priority', width: 90 },
         { title: '开始', dataIndex: 'start_at', width: 200 },
         { title: '结束', dataIndex: 'end_at', width: 200 },
@@ -164,7 +162,6 @@ onMounted(load);
         </template>
       </template>
     </Table>
-    <p class="mt-3 text-sm text-gray-500">App 对弹窗上报 page=banner、target=弹窗 ID。这里是累计曝光和点击。</p>
     <Modal
       v-model:open="open"
       :title="editingId ? '编辑提示窗' : '新建提示窗'"

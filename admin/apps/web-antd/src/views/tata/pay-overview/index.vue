@@ -38,7 +38,7 @@ async function load() {
         data: series.map((s) => Number((s.revenue_minor / 100).toFixed(2))),
         name: '收入(元)',
         type: 'line' as const,
-        smooth: true,
+        smooth: false,
       },
       {
         data: series.map((s) => s.paying_users),
@@ -66,12 +66,12 @@ watch(() => [props.from, props.to], load);
     v-bind="
       embedded
         ? { class: 'mt-8' }
-        : { description: '验单成功订单为财务真相。友盟付费事件仅作对照。', title: '付费概览' }
+        : { description: '只统计验单成功的订单。金额优先用下单时的价格，没有时用当前价位。', title: '付费概览' }
     "
   >
     <div v-if="embedded" class="mb-3 text-base font-medium">付费概览</div>
     <p v-if="embedded" class="mb-4 text-sm text-gray-500">
-      验单成功订单为财务真相。友盟付费事件仅作对照。
+      只统计验单成功的订单。金额优先用下单时的价格，没有时用当前价位。
     </p>
     <div class="mb-4 flex flex-wrap gap-2">
       <Select
@@ -127,8 +127,5 @@ watch(() => [props.from, props.to], load);
         </template>
       </Table>
     </Card>
-    <p v-if="data?.notes?.length" class="mt-4 text-sm text-gray-500">
-      口径：{{ data.notes.join('；') }}
-    </p>
   </component>
 </template>

@@ -157,8 +157,6 @@ func (a *App) appWechat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.captureRegisterIP(r, id, created)
-	platform, channel := originFrom(r, req.Platform, req.Channel)
-	a.captureRegisterOrigin(r.Context(), id, created, platform, channel)
 	a.applyWeChatProfile(r, id, prof)
 	a.ensureProfileDefaults(r.Context(), id)
 	a.attachDeviceReadings(r.Context(), id, req.DeviceID)
@@ -176,8 +174,6 @@ func (a *App) appApple(w http.ResponseWriter, r *http.Request) {
 		InviteCode    string `json:"invite_code"`
 		InviteSource  string `json:"invite_source"`
 		DeviceID      string `json:"device_id"`
-		Platform      string `json:"platform"`
-		Channel       string `json:"channel"`
 	}
 	if err := decode(r, &req); err != nil {
 		writeErr(w, r, http.StatusOK, "请求字段不正确")
@@ -222,8 +218,6 @@ func (a *App) appApple(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.captureRegisterIP(r, id, created)
-	platform, channel := originFrom(r, req.Platform, req.Channel)
-	a.captureRegisterOrigin(r.Context(), id, created, platform, channel)
 	a.ensureProfileDefaults(r.Context(), id)
 	a.attachDeviceReadings(r.Context(), id, req.DeviceID)
 	a.attachDeviceProfileDraft(r.Context(), id, req.DeviceID)

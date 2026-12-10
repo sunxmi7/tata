@@ -57,13 +57,6 @@ export interface UserDailyNew {
   count: number;
 }
 
-export interface RetentionPoint {
-  date: string;
-  new_users: number;
-  retained: number;
-  rate: number;
-}
-
 export interface UserStats {
   total_users: number;
   gender: UserStatGroup;
@@ -71,35 +64,9 @@ export interface UserStats {
   explore: UserStatGroup;
   region?: UserStatGroup;
   daily_new?: UserDailyNew[];
-  daily_active?: UserDailyNew[];
-  platform_new?: UserStatGroup;
-  channel_new?: UserStatGroup;
-  retention?: RetentionPoint[];
   from?: string;
   to?: string;
   updated_at?: string;
-  notes?: string[];
-}
-
-export interface EntryStat {
-  page: string;
-  target: string;
-  label: string;
-  views: number;
-  clicks: number;
-  view_users: number;
-  click_users: number;
-  click_rate: number;
-  bounce_users: number;
-  bounce_rate: number;
-}
-
-export interface AnalyticsReport {
-  from?: string;
-  to?: string;
-  updated_at?: string;
-  entries?: EntryStat[];
-  ranking?: EntryStat[];
   notes?: string[];
 }
 
@@ -316,9 +283,6 @@ export function getUser(id: number) {
 }
 export function getUserStats(params?: { days?: number; from?: string; to?: string }) {
   return requestClient.get<UserStats>(`/users/stats${toQuery(params)}`);
-}
-export function getAnalytics(params?: { from?: string; to?: string }) {
-  return requestClient.get<AnalyticsReport>(`/analytics${toQuery(params)}`);
 }
 export function listAudit(params?: {
   operator_id?: number | string;

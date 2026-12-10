@@ -771,18 +771,7 @@ func (a *App) adminListBanners(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer rows.Close()
-	list := scanBanners(r, rows)
-	counts, err := a.bannerEventCounts(r.Context())
-	if err != nil {
-		return err
-	}
-	for _, item := range list {
-		id, _ := item["id"].(int64)
-		hit := counts[strconv.FormatInt(id, 10)]
-		item["views"] = hit.Views
-		item["clicks"] = hit.Clicks
-	}
-	writeOK(w, list)
+	writeOK(w, scanBanners(r, rows))
 	return nil
 }
 

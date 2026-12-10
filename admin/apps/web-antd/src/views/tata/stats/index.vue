@@ -1,75 +1,45 @@
 <script lang="ts" setup>
-import type { EntryStat } from '#/api/tata';
-
-import { onMounted, ref, watch } from 'vue';
+import { ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
 
-import { Button, DatePicker, Table } from 'ant-design-vue';
+import { Button, DatePicker } from 'ant-design-vue';
 import dayjs from 'dayjs';
 
-import { getAnalytics } from '#/api/tata';
 import { downloadAdminCSV } from '#/api/tata/export';
 
 import PayOverview from '../pay-overview/index.vue';
 import UserStats from '../user-stats/index.vue';
 
 const range = ref<[dayjs.Dayjs, dayjs.Dayjs]>([dayjs().subtract(29, 'day'), dayjs()]);
-const entries = ref<EntryStat[]>([]);
-const updatedAt = ref('');
-const notes = ref<string[]>([]);
 
 function query() {
   const [from, to] = range.value;
   return { from: from.format('YYYY-MM-DD'), to: to.format('YYYY-MM-DD') };
 }
 
-async function loadEntries() {
-  const data = await getAnalytics(query());
-  entries.value = data.ranking || data.entries || [];
-  updatedAt.value = data.updated_at || '';
-  notes.value = data.notes || [];
-}
-
 async function exportSheet() {
   const { from, to } = query();
   await downloadAdminCSV(`/users/stats/export?from=${from}&to=${to}&format=xlsx`, 'user_stats.xlsx');
-  await downloadAdminCSV(`/analytics/export?from=${from}&to=${to}&format=xlsx`, 'entries.xlsx');
 }
-
-onMounted(loadEntries);
-watch(range, loadEntries);
 </script>
 
 <template>
-  <Page description="用户、入口点击和付费。登录后默认打开这一页。" title="统计">
+  <Page description="注册、画像和付费从自己的库里算。日活、留存、渠道包、入口点击和弹窗曝光看友盟。日期含开始和结束当天，按上海时间。" title="统计">
+    <div class="mb-4 rounded border border-gray-700/40 p-4 text-sm leading-6">
+      <div class="mb-2 font-medium">统计说明</div>
+      <ul class="list-disc space-y-1 pl-5 text-gray-500">
+        <li>用户人数是全部未注销账号，不随日期变化。性别、年龄、探索偏好、注册地区也是这批人。</li>
+        <li>日新增是所选日期里新注册、且没有被合并掉的账号。</li>
+        <li>日活、留存、渠道包、入口点击和弹窗曝光看友盟。</li>
+        <li>付费只算验单成功的订单。付费人数是期内至少付过一次的人，付费率是付费人数除以同期新增。</li>
+      </ul>
+    </div>
     <div class="mb-4 flex flex-wrap items-center gap-3">
       <DatePicker.RangePicker v-model:value="range" />
       <Button @click="exportSheet">导出 Excel</Button>
-      <span v-if="updatedAt" class="text-sm text-gray-500">点击数据更新于 {{ updatedAt }}</span>
     </div>
     <UserStats embedded :from="query().from" :to="query().to" />
-    <div class="mt-8 mb-3 text-base font-medium">入口点击与跳出</div>
-    <Table
-      :columns="[
-        { title: '入口', dataIndex: 'label' },
-        { title: '曝光次数', dataIndex: 'views', width: 100 },
-        { title: '点击次数', dataIndex: 'clicks', width: 100 },
-        { title: '点击率', dataIndex: 'click_rate', width: 90 },
-        { title: '跳出率', dataIndex: 'bounce_rate', width: 90 },
-      ]"
-      :data-source="entries"
-      :pagination="false"
-      row-key="label"
-      :locale="{ emptyText: '还没有入口上报' }"
-    >
-      <template #bodyCell="{ column, record }">
-        <template v-if="column.dataIndex === 'click_rate' || column.dataIndex === 'bounce_rate'">
-          {{ record[column.dataIndex] }}%
-        </template>
-      </template>
-    </Table>
-    <p v-if="notes.length" class="mt-3 text-sm text-gray-500">口径：{{ notes.join('；') }}</p>
     <PayOverview embedded :from="query().from" :to="query().to" />
   </Page>
 </template>

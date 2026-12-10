@@ -43,7 +43,7 @@ func adminModuleOf(path string) string {
 	p := strings.TrimPrefix(path, "/api/admin/v1/")
 	p = strings.Trim(p, "/")
 	switch {
-	case p == "users/stats" || strings.HasPrefix(p, "users/stats/") || p == "iap/revenue" || p == "analytics" || strings.HasPrefix(p, "analytics/"):
+	case p == "users/stats" || strings.HasPrefix(p, "users/stats/") || p == "iap/revenue":
 		return adminModuleStats
 	}
 	head, _, _ := strings.Cut(p, "/")
