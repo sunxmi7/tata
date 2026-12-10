@@ -13,6 +13,7 @@ const adminUserSelectCols = `id, email, wechat_openid, apple_sub, phone,
 		COALESCE(NULLIF(timezone,''),'Asia/Shanghai'), tarotist_trial_used, tease_off, cancelled_at, created_at,
 		COALESCE(name,''), COALESCE(avatar_url,''), gender, birth_date, COALESCE(explore_preferences,'[]'),
 		merged_into, COALESCE(register_ip,''), COALESCE(region_province,''), COALESCE(region_city,''), COALESCE(region_status,''),
+		COALESCE(register_platform,''), COALESCE(register_channel,''),
 		EXISTS(
 			SELECT 1 FROM subscriptions s
 			WHERE s.user_id = app_users.id
@@ -98,6 +99,8 @@ func (a *App) adminExportUsers(w http.ResponseWriter, r *http.Request) error {
 			fmt.Sprint(item["region_province"]),
 			fmt.Sprint(item["region_city"]),
 			fmt.Sprint(item["register_ip"]),
+			fmt.Sprint(item["register_platform"]),
+			fmt.Sprint(item["register_channel"]),
 			member,
 			nullCSV(item["cancelled_at"]),
 			nullCSV(item["merged_into"]),
@@ -108,9 +111,10 @@ func (a *App) adminExportUsers(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	a.Store.audit(r.Context(), act.id, "export", "app_user", "", fmt.Sprintf("rows=%d", len(csvRows)))
-	return writeCSV(w, "users.csv", []string{
+	return writeTable(w, r, "users.csv", []string{
 		"id", "name", "email", "phone", "wechat_openid", "apple_sub", "gender", "birth_date",
-		"timezone", "region_province", "region_city", "register_ip", "is_member", "cancelled_at", "merged_into", "created_at",
+		"timezone", "region_province", "region_city", "register_ip", "register_platform", "register_channel",
+		"is_member", "cancelled_at", "merged_into", "created_at",
 	}, csvRows)
 }
 
@@ -248,13 +252,14 @@ type scannable interface {
 func scanAdminUser(r *http.Request, row scannable) (map[string]any, error) {
 	var id int64
 	var email, openid, apple, phone, gender, birth *string
-	var tz, name, avatar, prefs, registerIP, province, city, regionStatus string
+	var tz, name, avatar, prefs, registerIP, province, city, regionStatus, registerPlatform, registerChannel string
 	var trial, tease, isMember bool
 	var cancelled *time.Time
 	var created time.Time
 	var merged *int64
 	if err := row.Scan(&id, &email, &openid, &apple, &phone, &tz, &trial, &tease, &cancelled, &created,
-		&name, &avatar, &gender, &birth, &prefs, &merged, &registerIP, &province, &city, &regionStatus, &isMember); err != nil {
+		&name, &avatar, &gender, &birth, &prefs, &merged, &registerIP, &province, &city, &regionStatus,
+		&registerPlatform, &registerChannel, &isMember); err != nil {
 		return nil, err
 	}
 	return map[string]any{
@@ -265,6 +270,7 @@ func scanAdminUser(r *http.Request, row scannable) (map[string]any, error) {
 		"gender": gender, "birth_date": birth, "explore_preferences": parseExplorePreferences(prefs),
 		"merged_into": merged, "register_ip": registerIP,
 		"region_province": province, "region_city": city, "region_status": regionStatus,
+		"register_platform": registerPlatform, "register_channel": registerChannel,
 		"is_member": isMember,
 	}, nil
 }
@@ -371,7 +377,7 @@ func (a *App) adminExportAudit(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	a.Store.audit(r.Context(), act.id, "export", "audit_log", "", fmt.Sprintf("rows=%d", len(csvRows)))
-	return writeCSV(w, "audit.csv", []string{"id", "operator_id", "action", "object_type", "object_id", "detail", "actor_kind", "created_at"}, csvRows)
+	return writeTable(w, r, "audit.csv", []string{"id", "operator_id", "action", "object_type", "object_id", "detail", "actor_kind", "created_at"}, csvRows)
 }
 
 func adminAuditFilter(r *http.Request) (where string, args []any, err error) {

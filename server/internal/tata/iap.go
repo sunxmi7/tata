@@ -622,7 +622,7 @@ func (a *App) adminExportIAPOrders(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	a.Store.audit(r.Context(), act.id, "export", "iap_order", "", fmt.Sprintf("rows=%d", len(csvRows)))
-	return writeCSV(w, "iap_orders.csv", []string{
+	return writeTable(w, r, "iap_orders.csv", []string{
 		"id", "user_id", "sku_code", "sku_kind", "platform", "verify_status", "credit_status",
 		"created_at", "verified_at", "price_amount_minor", "price_currency", "price_estimated",
 	}, csvRows)

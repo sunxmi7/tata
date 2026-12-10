@@ -1,6 +1,8 @@
 package tata
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/csv"
 	"fmt"
 	"net"
@@ -83,6 +85,14 @@ func parseAdminTime(raw string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("bad time")
 }
 
+func writeTable(w http.ResponseWriter, r *http.Request, filename string, header []string, rows [][]string) error {
+	if r != nil && strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "xlsx") {
+		base := strings.TrimSuffix(filename, ".csv")
+		return writeXLSX(w, base+".xlsx", header, rows)
+	}
+	return writeCSV(w, filename, header, rows)
+}
+
 func writeCSV(w http.ResponseWriter, filename string, header []string, rows [][]string) error {
 	if filename == "" {
 		filename = "export.csv"
@@ -104,6 +114,96 @@ func writeCSV(w http.ResponseWriter, filename string, header []string, rows [][]
 	}
 	cw.Flush()
 	return cw.Error()
+}
+
+func writeXLSX(w http.ResponseWriter, filename string, header []string, rows [][]string) error {
+	if filename == "" {
+		filename = "export.xlsx"
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	files := map[string]string{
+		"[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>`,
+		"_rels/.rels": `<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`,
+		"xl/workbook.xml": `<?xml version="1.0" encoding="UTF-8"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheets><sheet name="导出" sheetId="1" r:id="rId1"/></sheets>
+</workbook>`,
+		"xl/_rels/workbook.xml.rels": `<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>`,
+		"xl/worksheets/sheet1.xml": sheetXML(header, rows),
+	}
+	order := []string{"[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/worksheets/sheet1.xml"}
+	for _, name := range order {
+		f, err := zw.Create(name)
+		if err != nil {
+			return err
+		}
+		if _, err := f.Write([]byte(files[name])); err != nil {
+			return err
+		}
+	}
+	if err := zw.Close(); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	_, err := w.Write(buf.Bytes())
+	return err
+}
+
+func sheetXML(header []string, rows [][]string) string {
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>`)
+	b.WriteString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>`)
+	writeXLSXRow(&b, 1, header)
+	for i, row := range rows {
+		writeXLSXRow(&b, i+2, row)
+	}
+	b.WriteString(`</sheetData></worksheet>`)
+	return b.String()
+}
+
+func writeXLSXRow(b *strings.Builder, index int, cells []string) {
+	b.WriteString(`<row r="`)
+	b.WriteString(strconv.Itoa(index))
+	b.WriteString(`">`)
+	for i, cell := range cells {
+		ref := xlsxCol(i) + strconv.Itoa(index)
+		b.WriteString(`<c r="`)
+		b.WriteString(ref)
+		b.WriteString(`" t="inlineStr"><is><t>`)
+		b.WriteString(xmlEscape(cell))
+		b.WriteString(`</t></is></c>`)
+	}
+	b.WriteString(`</row>`)
+}
+
+func xlsxCol(i int) string {
+	i++
+	var col string
+	for i > 0 {
+		i--
+		col = string(rune('A'+i%26)) + col
+		i /= 26
+	}
+	return col
+}
+
+func xmlEscape(s string) string {
+	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
+	return r.Replace(s)
 }
 
 func clientIP(r *http.Request) string {

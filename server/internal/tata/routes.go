@@ -104,6 +104,9 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/admin/v1/users/export", a.h(a.adminExportUsers))
 	mux.HandleFunc("GET /api/admin/v1/onboarding", a.h(a.adminListOnboarding))
 	mux.HandleFunc("GET /api/admin/v1/users/stats", a.h(a.adminUserStats))
+	mux.HandleFunc("GET /api/admin/v1/users/stats/export", a.h(a.adminExportUserStats))
+	mux.HandleFunc("GET /api/admin/v1/analytics", a.h(a.adminAnalytics))
+	mux.HandleFunc("GET /api/admin/v1/analytics/export", a.h(a.adminExportAnalytics))
 	mux.HandleFunc("POST /api/admin/v1/users/regions/backfill", a.h(a.adminBackfillUserRegions))
 	mux.HandleFunc("GET /api/admin/v1/users/{id}", a.h(a.adminGetUser))
 	mux.HandleFunc("GET /api/admin/v1/audit", a.h(a.adminListAudit))
@@ -198,6 +201,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /uploads/{name...}", a.serveUpload)
 	mux.HandleFunc("POST /api/app/v1/wishlist", a.h(a.appWishlist))
 	mux.HandleFunc("POST /api/app/v1/feedback", a.h(a.appFeedback))
+	mux.HandleFunc("POST /api/app/v1/analytics", a.h(a.appAnalytics))
 	mux.HandleFunc("GET /api/app/v1/notification-preferences", a.h(a.appGetNotificationPrefs))
 	mux.HandleFunc("PUT /api/app/v1/notification-preferences", a.h(a.appPutNotificationPrefs))
 	// 推送（2026-11-06 重启 Q-B1）：今日/明日抽牌走 App 本地通知；优惠/活动等消息类走个推服务端下发。

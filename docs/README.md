@@ -8,7 +8,7 @@
 路径、方法、请求体和响应形状来自 `server/internal/tata/routes.go` 及对应 handler，只收录已注册的接口。  
 `design/` 下带日期的对照/PRD 清单是历史快照；若与上列契约冲突，以上列为准（见各文件文首补注）。
 
-2026-10-28 起 App P0 壳层路径包括：`GET/PUT /api/app/v1/profile`（name/bio/avatar_url、account_display）、`GET /api/app/v1/explore/topics`（11 个探索主题、22 套牌阵）、`POST /api/app/v1/redeem`、`GET /api/app/v1/wallet/ledger`、`POST /api/app/v1/uploads`、`POST /api/app/v1/wishlist`、`POST /api/app/v1/feedback`、`GET/PUT /api/app/v1/notification-preferences`。额度账本的 UI 展示名为「额度」（`display_label`）。塔塔币已下线。
+2026-10-28 起 App P0 壳层路径包括：`GET/PUT /api/app/v1/profile`（name/bio/avatar_url、account_display）、`GET /api/app/v1/explore/topics`（11 个探索主题、22 套牌阵）、`POST /api/app/v1/redeem`、`GET /api/app/v1/wallet/ledger`、`POST /api/app/v1/uploads`、`POST /api/app/v1/wishlist`、`POST /api/app/v1/feedback`、`GET/PUT /api/app/v1/notification-preferences`。额度账本的 UI 展示名为「额度」（`display_label`）。
 
 同日 App P1：`GET /api/app/v1/redeem/records`、`GET /api/app/v1/campaigns`、`GET /api/app/v1/campaigns/{id}`、`GET /api/app/v1/campaigns/participations`、`GET /api/app/v1/campaigns/rewards`、`GET /api/app/v1/help/categories`、`GET /api/app/v1/help/articles`（`category`、`q`）、`GET /api/app/v1/help/articles/{id}`。兑换记录、活动详情、参与记录、奖励记录仍是占位：列表可为空，不编造记录。帮助中心按文字稿只保留「使用与占卜」「账号与设置」两类，正文已写入。
 
@@ -24,7 +24,7 @@ App 路由现为 **76** 条（含公开 `GET /uploads/{name}`）、完整契约 
 
 管理端兑换码：`GET/POST /api/admin/v1/redeem-codes`、`PUT /redeem-codes/{id}`。优先 `sku_code` 绑定 `iap_skus`（会员/额度包/年运/牌组，核销履约同 IAP）；亦可 `kind=quota`+`amount` 生成运营裸额度码。付费模块可写才能生成或停用。空码自动生成 `XXXX-XXXX`，App 仍走 `POST /api/app/v1/redeem` 核销。
 
-下线塔塔币字段：人工执行 [sql/drop_tata_coin_2026-11-17.sql](./sql/drop_tata_coin_2026-11-17.sql)，不随服务启动自动跑。执行前备份。代码只读写 `quota_balance`。
+账本只读写 `quota_balance`。若库里还有已删除的旧分账列，人工执行 [sql/drop_tata_coin_2026-11-17.sql](./sql/drop_tata_coin_2026-11-17.sql)，不随服务启动自动跑。执行前备份。
 
 内容导入：`GET /api/app/v1/preset-questions` 读预设题库，**公开，不需要 token**。`featured` 为首屏默认 15 条（与 backup 分开返回，混合排列）；`backup` 为备用题库。`?scene=` 只传场景码（relationship/career/study/growth/social/life）。同样公开的还有牌阵、塔罗师、提示窗、活动列表/详情、帮助中心。创建占卜、额度、档案、今日一牌仍要登录。78 张韦特单牌写入 `cards` 表（图文件在 `server/uploads/cards/`）。SQL 见 [sql/seed_content_v1.sql](./sql/seed_content_v1.sql)。管理端 `GET/POST /api/admin/v1/cards`、`PUT /cards/{id}`、`PUT /card-settings`。App 文案 i18n 见 `server/internal/tata/i18n/*.json`，请求头 `Accept-Language` / `X-Language`；牌名优先读 `cards` 表多语言列。
 
@@ -37,7 +37,7 @@ App 路由现为 **76** 条（含公开 `GET /uploads/{name}`）、完整契约 
 - **年度运势**：`GET /yearly-reports/{id}`、`POST .../unlock`、`PUT .../profile`（`birth_date` / `birth_time` / `birth_place` 必填）、`POST .../rhythm`（十二宫 12 张：自我到潜意识）、`POST .../domains`（四季 4 张：春夏秋冬）、`POST .../generate`。路径仍用 rhythm/domains，响应同时给 `house_cards` / `season_cards`。`yearly_reports` 按账号+年唯一；响应含 `usage_status`（locked 或与 `report_status` 对齐）与正式受理时间 `unlocked_at`。年卡 GET 即落行写入 `unlocked_at`（不覆盖）。月卡和非会员不因会员身份解锁，需购买 `yearly_unlock`。删占卜历史不恢复资格。单独购买价取 `yearly_unlock` SKU。生成走 interpret 供应商，不编造。
 - **灵数抽牌**：无 `/draw`。选阵时 `draw_mode=numerology`。主路径与普通相同：客户端抽牌后 `POST /interpret` 交 `{spread_id,cards}`（张数=牌阵张数）。`POST /numerology` 交 `numbers` 映射落牌为可选兼容。未落牌时 `GET /readings/{id}` 含类型八，`continue=numerology` / `stage=pending_numerology`。
 - **账号**：`account_display` 脱敏邮箱，无则微信/Apple；新增 6 位 `public_id`。App 不绑、不展示手机号。
-- **会员/额度**：订阅 SKU 带 `benefits`（`followup.count` 取 `quota_settings.followup_limit`，种子 5）。塔塔币 6 档已下线，改为额度补充包 `pack_quota_20/60/100`。追问上限管理端 `PUT /quota-params` 可改，null 不限制。免费用户每日免费全局 1 次（`GET /quota` 必返 `daily_free_remaining`，用完为 0）；会员同一快照返回 `quota_remaining` + `quota_total` + `quota_percent`（整数百分比，100/150 为 67；total 为 null/0 时 percent 为 null，只显示余额；新周期 refresh 不结转）。邀请独立账本，最多 5 人、每人 +3。详见 `openapi-app.yaml` 的 `GET /quota` 与 `app-conversation.md`「额度与会员进度条」。
+- **会员/额度**：订阅 SKU 带 `benefits`（`followup.count` 取 `quota_settings.followup_limit`，种子 5）。额度补充包是 `pack_quota_20/60/100`。追问上限管理端 `PUT /quota-params` 可改，null 不限制。免费用户每日免费全局 1 次（`GET /quota` 必返 `daily_free_remaining`，用完为 0）；会员同一快照返回 `quota_remaining` + `quota_total` + `quota_percent`（整数百分比，100/150 为 67；total 为 null/0 时 percent 为 null，只显示余额；新周期 refresh 不结转）。邀请独立账本，最多 5 人、每人 +3。详见 `openapi-app.yaml` 的 `GET /quota` 与 `app-conversation.md`「额度与会员进度条」。
 - **历史列表**：每条带 `short_text` / `card_name` / `status_label` / `card_thumbnail`（单牌 URL → 模板 → 默认图 → 内置 `/uploads/card-default.png`；无牌名才为 null）。另带 `conversation_type`（`daily` / `moment` / `theme`）与按类型区分的 `stage` / `stage_label`；`daily` 含 `target`（今日/明日）与 `target_date`（运势日，业务日校验用它对齐 `calendar.tomorrow_date`），`business_date`/`draw_date` 为抽牌日。提前抽的明日运势列表名为普通占卜（`conversation_label`），`conversation_type` 仍为 `daily` 以走运势解读屏，可用 `target=tomorrow` 识别。**此刻抉择 vs 主题占卜**：二者底层都是 `type=explore`，App 用 `type=explore && conversation_type=moment|theme`（或 `conversation_label` / `theme_key`）区分，不能只看 `type`。探索创建可传 `theme_key`，选阵后也会从牌阵回填。详情 `GET /readings/{id}` 一次返回进度 + `messages`（可 `limit`/`offset`）；已下线单独的 `/readings/{id}/messages`。
 - **牌面风格**：`GET/PUT /api/app/v1/deck-preference`。`available[]` 含 `description` / `tags`（未填为空串与空数组，不编造）。种子仅 `rider-waite` / 莱德韦特；管理端牌组表单只维护卡背与卡面（封面上传已下线，库内 `cover_url`/`thumbnail` 可残留）。未上架 code 仍拒。
 - **牌阵推荐 / 缩略图**：选阵屏以 `GET /spread-choices` 为准——`MATCHED` 时只回基础解读 + 多维解读两套、全页仅一条 `recommended=true`；未匹配回完整目录且无角标（无 FALLBACK）。「更多牌阵」`GET /spreads` 的 `data.groups` 固定两组（`basic`/`multi`），组级无 `depth_group`。契约细节见 `docs/openapi-app.yaml` 与 `docs/app-conversation.md`。管理端已去掉示意图上传、运营推荐勾选与旧收费开关（`charged` 仅库内残留）。
@@ -73,7 +73,7 @@ AI 模型调研（产品文档第九条，2026-11-18）：现阶段国内只用 
 PRD 1.0.4 对照（2026-11-21）：权益差最大，年运 12+4 已对齐。接口、后台、UI 在同一份清单里。见 [design/prd-1.0.4-admin-ui-2026-11-21.md](./design/prd-1.0.4-admin-ui-2026-11-21.md)。
 
 2026-11-17 额度体系调整（对齐《塔塔 App 新人体验、每日免费次数及额度体系调整》一至五）：
-- 取消塔塔币与注册奖励。免费 / 会员每次提问按当前身份分流。
+- 没有单独的币种账本，也没有注册奖励。免费 / 会员每次提问按当前身份分流。
 - 免费：全局每日 1 次（普通 ≤3 张 + 今日/明日）；探索 / 年运 / AI / 超过三张需会员。邀请独立次数，最多 5×3，不过日清。
 - 会员：不享受每日免费，统一扣 `quota_balance`。补充包仅会员可买并入额度；会员过期后可用额度**清零丢弃（不冻结）**，转非会员契约（见 `GET /quota` 文档）。
 - 新人：设备引导体验与 AI 试用（仅提问，禁止追问）独立，不扣每日/额度。

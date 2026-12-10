@@ -17,7 +17,6 @@ const year = ref(new Date().getFullYear());
 const yearly = ref<Record<string, unknown>>({});
 const cards = ref<Record<string, unknown>[]>([]);
 const helpCategories = ref<Record<string, any>[]>([]);
-const campaigns = ref<Record<string, unknown>[]>([]);
 const contactFiles = ref<UploadFile[]>([]);
 const saving = ref(false);
 
@@ -37,11 +36,6 @@ async function loadHelp() {
 
 function setHelp(data: Record<string, unknown>) {
   helpCategories.value = (data.categories as Record<string, any>[]) || [];
-}
-
-async function loadCampaigns() {
-  const data = await getCopy('campaigns');
-  campaigns.value = (data.items as Record<string, unknown>[]) || [];
 }
 
 function contactURL(data: Record<string, unknown>) {
@@ -139,45 +133,14 @@ async function removeHelp(row: Record<string, any>) {
   message.success('已删除');
 }
 
-async function saveCampaign(row: Record<string, unknown>) {
-  await updateCopy('campaigns', {
-    campaign_id: row.campaign_id,
-    title: row.title,
-    subtitle: row.subtitle,
-    badge: row.badge,
-    detail_title: row.detail_title,
-    detail_body: row.detail_body,
-    status: row.status,
-    enabled: row.enabled,
-    start_at: row.start_at || '',
-    end_at: row.end_at || '',
-    image_url: row.image_url || '',
-  });
-  message.success('已保存');
-}
-
-async function addCampaign() {
-  const id = `campaign_${Date.now().toString(36)}`;
-  const data = await createCopy('campaigns', {
-    campaign_id: id,
-    title: '新活动',
-    detail_title: '新活动',
-    detail_body: '',
-    status: 'ongoing',
-    enabled: true,
-  });
-  campaigns.value = (data.items as Record<string, unknown>[]) || [];
-  message.success('已新建');
-}
-
 onMounted(async () => {
-  await Promise.all([loadYearly(), loadCards(), loadHelp(), loadCampaigns(), loadContact()]);
+  await Promise.all([loadYearly(), loadCards(), loadHelp(), loadContact()]);
 });
 </script>
 
 <template>
   <Page
-    description="年运、今日一牌「宜」、帮助、活动、联系我们。单牌文案在「牌目录」，风格套图在「牌组」，售价在「价位」。"
+    description="年运正文、今日一牌「宜」、帮助和联系我们。活动、弹窗在旁边的菜单。单牌文案在「牌目录」。"
     title="配置文案"
   >
     <Tabs>
@@ -243,48 +206,6 @@ onMounted(async () => {
             <Input.TextArea v-model:value="row.body" :rows="4" />
           </div>
         </div>
-      </Tabs.TabPane>
-      <Tabs.TabPane key="campaigns" tab="活动">
-        <div class="mb-3">
-          <Button v-if="canWrite" type="primary" @click="addCampaign">新建活动</Button>
-          <span class="ml-3 text-sm text-gray-500">入口曝光点击见友盟；本页只做配置。</span>
-        </div>
-        <Table
-          :columns="[
-            { title: '编码', dataIndex: 'campaign_id', width: 150 },
-            { title: '标题', dataIndex: 'title', width: 160 },
-            { title: '开始', dataIndex: 'start_at', width: 200 },
-            { title: '结束', dataIndex: 'end_at', width: 200 },
-            { title: '素材', dataIndex: 'image_url', width: 180 },
-            { title: '详情', dataIndex: 'detail_body' },
-            { title: '操作', dataIndex: 'action', width: 80 },
-          ]"
-          :data-source="campaigns"
-          row-key="campaign_id"
-          :pagination="false"
-          :scroll="{ x: 1200 }"
-        >
-          <template #bodyCell="{ column, record }">
-            <template v-if="column.dataIndex === 'title'">
-              <Input v-model:value="record.title" />
-            </template>
-            <template v-else-if="column.dataIndex === 'start_at'">
-              <Input v-model:value="record.start_at" placeholder="RFC3339，可空" />
-            </template>
-            <template v-else-if="column.dataIndex === 'end_at'">
-              <Input v-model:value="record.end_at" placeholder="RFC3339，可空" />
-            </template>
-            <template v-else-if="column.dataIndex === 'image_url'">
-              <Input v-model:value="record.image_url" placeholder="/uploads/..." />
-            </template>
-            <template v-else-if="column.dataIndex === 'detail_body'">
-              <Input.TextArea v-model:value="record.detail_body" :rows="2" />
-            </template>
-            <template v-else-if="column.dataIndex === 'action'">
-              <Button v-if="canWrite" type="link" @click="saveCampaign(record)">保存</Button>
-            </template>
-          </template>
-        </Table>
       </Tabs.TabPane>
       <Tabs.TabPane key="contact" tab="联系我们">
         <Form layout="vertical" class="max-w-xl">

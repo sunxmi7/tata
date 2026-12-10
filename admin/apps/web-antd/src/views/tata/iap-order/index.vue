@@ -62,7 +62,7 @@ async function exportCSV() {
     sp.set(k, String(v));
   });
   const qs = sp.toString();
-  await downloadAdminCSV(`/iap/orders/export${qs ? `?${qs}` : ''}`, 'iap_orders.csv');
+  await downloadAdminCSV(`/iap/orders/export${qs ? `?${qs}&` : '?'}format=xlsx`, 'iap_orders.xlsx');
   message.success('已导出');
 }
 
@@ -119,7 +119,7 @@ onMounted(async () => {
         >
           查询
         </Button>
-        <Button @click="exportCSV">导出 CSV</Button>
+        <Button @click="exportCSV">导出 Excel</Button>
       </Space>
     </div>
     <p v-if="quota" class="mb-4">

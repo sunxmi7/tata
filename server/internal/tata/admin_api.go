@@ -160,8 +160,9 @@ func (a *App) adminMenu(w http.ResponseWriter, r *http.Request) error {
 		{item{"Tarotist", "/tarotist", map[string]any{"title": "塔罗师", "order": 4}}, adminModuleContent, false},
 		{item{"Vendor", "/vendor", map[string]any{"title": "模型供应商", "order": 5}}, adminModuleAI, false},
 		{item{"Quota", "/quota", map[string]any{"title": "额度参数", "order": 6}}, adminModuleAI, false},
-		{item{"Copy", "/copy", map[string]any{"title": "运营文案", "order": 7}}, adminModuleContent, false},
-		{item{"Banner", "/banner", map[string]any{"title": "首页提示窗", "order": 8}}, adminModuleContent, false},
+		{item{"Copy", "/copy", map[string]any{"title": "配置文案", "order": 7}}, adminModuleContent, false},
+		{item{"Campaign", "/campaign", map[string]any{"title": "活动", "order": 7}}, adminModuleContent, false},
+		{item{"Banner", "/banner", map[string]any{"title": "弹窗", "order": 8}}, adminModuleContent, false},
 		{item{"Reading", "/reading", map[string]any{"title": "占卜记录", "order": 9}}, adminModuleRecords, false},
 		{item{"Ledger", "/ledger", map[string]any{"title": "额度流水", "order": 10}}, adminModuleRecords, false},
 		{item{"Operator", "/operator", map[string]any{"title": "操作员", "order": 11}}, "", true},
@@ -770,7 +771,18 @@ func (a *App) adminListBanners(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer rows.Close()
-	writeOK(w, scanBanners(r, rows))
+	list := scanBanners(r, rows)
+	counts, err := a.bannerEventCounts(r.Context())
+	if err != nil {
+		return err
+	}
+	for _, item := range list {
+		id, _ := item["id"].(int64)
+		hit := counts[strconv.FormatInt(id, 10)]
+		item["views"] = hit.Views
+		item["clicks"] = hit.Clicks
+	}
+	writeOK(w, list)
 	return nil
 }
 

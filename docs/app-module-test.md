@@ -23,7 +23,7 @@
 - [ ] 7 日历记录（登录后抽过今日一牌）
 - [ ] 8 我的中心（登录令牌）
 - [ ] 9 账号（登录令牌；注销放到最后）
-- [ ] 10 塔塔币购买（登录）
+- [ ] 10 额度购买（登录）
 - [ ] 11 会员中心（登录）
 - [ ] 12 兑换码（登录）
 - [ ] 13 参与活动（列表/详情公开；参与记录/奖励记录要登录）
@@ -278,7 +278,7 @@
 
 - [ ] `GET /api/app/v1/profile`：有 public_id（6 位，第一次读会生成）、account_display（脱敏邮箱）；响应里没有 phone
 - [ ] `GET /api/app/v1/quota`
-- [ ] `GET /api/app/v1/iap/entitlements`：钻石两桶 + 展示名「塔塔币」
+- [ ] `GET /api/app/v1/iap/entitlements`：展示名是「额度」，单位是次数
 - [ ] `GET /api/app/v1/monthly-reports`：入口能打开
 - [ ] `GET /api/app/v1/yearly-reports/2026`：入口能打开，未解锁时 unlocked=false
 

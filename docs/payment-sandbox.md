@@ -87,5 +87,5 @@
 
 ## 权威源
 
-- 会员/钻石：`GET /iap/entitlements`（余额与订阅表），**不是**订单列表。  
+- 会员额度：`GET /iap/entitlements`（余额与订阅表），**不是**订单列表。展示名是「额度」。  
 - 支付订单：`GET /admin/v1/iap/orders`（可按 `channel` 筛）；不含兑换码。

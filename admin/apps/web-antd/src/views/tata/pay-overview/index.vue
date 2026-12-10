@@ -2,7 +2,7 @@
 import type { EchartsUIType } from '@vben/plugins/echarts';
 import type { IAPRevenue } from '#/api/tata';
 
-import { onMounted, ref } from 'vue';
+import { onMounted, ref, watch } from 'vue';
 
 import { Page } from '@vben/common-ui';
 import { EchartsUI, useEcharts } from '@vben/plugins/echarts';
@@ -11,7 +11,7 @@ import { Card, Select, Table } from 'ant-design-vue';
 
 import { getIAPRevenue } from '#/api/tata';
 
-defineProps<{ embedded?: boolean }>();
+const props = defineProps<{ embedded?: boolean; from?: string; to?: string }>();
 
 const grain = ref<'day' | 'week' | 'month'>('day');
 const data = ref<IAPRevenue | null>(null);
@@ -24,7 +24,11 @@ function yuan(minor?: number) {
 }
 
 async function load() {
-  data.value = await getIAPRevenue({ grain: grain.value });
+  data.value = await getIAPRevenue({
+    from: props.from,
+    grain: grain.value,
+    to: props.to,
+  });
   const series = data.value.series || [];
   await renderEcharts({
     grid: { left: 48, right: 20, top: 40, bottom: 40 },
@@ -53,6 +57,7 @@ async function load() {
 }
 
 onMounted(load);
+watch(() => [props.from, props.to], load);
 </script>
 
 <template>

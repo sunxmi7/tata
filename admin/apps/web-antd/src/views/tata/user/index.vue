@@ -98,7 +98,7 @@ async function exportCSV() {
     sp.set(k, String(v));
   });
   const qs = sp.toString();
-  await downloadAdminCSV(`/users/export${qs ? `?${qs}` : ''}`, 'users.csv');
+  await downloadAdminCSV(`/users/export${qs ? `?${qs}&` : '?'}format=xlsx`, 'users.xlsx');
   message.success('已导出');
 }
 
@@ -187,7 +187,7 @@ load();
         >
           查询
         </Button>
-        <Button @click="exportCSV">导出 CSV</Button>
+        <Button @click="exportCSV">导出 Excel</Button>
       </Space>
     </div>
     <Table
