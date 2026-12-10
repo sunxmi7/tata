@@ -10,6 +10,7 @@ require (
 	github.com/gogf/gf/contrib/nosql/redis/v2 v2.10.3
 	github.com/gogf/gf/v2 v2.10.3
 	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/lionsoul2014/ip2region/binding/golang v0.0.0-20261208031543-90ffc814a235
 	golang.org/x/crypto v0.58.0
 )
 

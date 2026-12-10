@@ -1199,8 +1199,8 @@ COMMENT ON COLUMN app_users.explore_preferences IS '探索偏好 JSON 字符串�
 COMMENT ON COLUMN app_users.custom_deck_id IS '当前使用的自定义牌组。空则用 deck_code 官方风格。';
 COMMENT ON COLUMN app_users.merged_into IS '历史并账标记。新请求不再合并；非空的旧账号仍不能登录。';
 COMMENT ON COLUMN app_users.register_ip IS '注册时客户端 IP，用于异步解析地区。';
-COMMENT ON COLUMN app_users.region_province IS '注册 IP 回填省份；空为未知。';
-COMMENT ON COLUMN app_users.region_city IS '注册 IP 回填城市；空为未知。';
+COMMENT ON COLUMN app_users.region_province IS '注册 IP 用内置 IP 库回填的省份；空为未知。';
+COMMENT ON COLUMN app_users.region_city IS '注册 IP 用内置 IP 库回填的城市；空为未知。';
 COMMENT ON COLUMN app_users.region_status IS 'pending/resolved/unknown。';
 
 COMMENT ON TABLE refresh_tokens IS '刷新令牌。App 登录不签发；管理端会话用。';

@@ -2,11 +2,14 @@ package tata
 
 import (
 	"context"
-	"encoding/json"
+	_ "embed"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/lionsoul2014/ip2region/binding/golang/xdb"
 )
 
 const (
@@ -15,8 +18,25 @@ const (
 	regionStatusUnknown  = "unknown"
 )
 
+//go:embed ip2region_v4.xdb
+var ip2regionV4 []byte
+
 // lookupIPRegion resolves a public IP to province/city. Tests may stub this.
 var lookupIPRegion = defaultLookupIPRegion
+
+var (
+	ipRegionOnce sync.Once
+	ipRegionDB   *xdb.Searcher
+	ipRegionErr  error
+	ipRegionMu   sync.Mutex
+)
+
+func ipRegionSearcher() (*xdb.Searcher, error) {
+	ipRegionOnce.Do(func() {
+		ipRegionDB, ipRegionErr = xdb.NewWithBuffer(xdb.IPv4, ip2regionV4)
+	})
+	return ipRegionDB, ipRegionErr
+}
 
 func (a *App) captureRegisterIP(r *http.Request, uid int64, created bool) {
 	if !created || uid <= 0 || r == nil {
@@ -34,19 +54,28 @@ func (a *App) resolveUserRegion(uid int64) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	var ip string
-	err := a.Store.QueryRow(ctx, `SELECT COALESCE(register_ip,'') FROM app_users WHERE id=$1`, uid).Scan(&ip)
+	var ip, status string
+	err := a.Store.QueryRow(ctx, `SELECT COALESCE(register_ip,''), COALESCE(region_status,'') FROM app_users WHERE id=$1`, uid).Scan(&ip, &status)
 	if err != nil {
 		return
 	}
 	ip = strings.TrimSpace(ip)
 	if ip == "" || isPrivateOrLocalIP(ip) {
+		if status == regionStatusUnknown {
+			return
+		}
 		_, _ = a.Store.Exec(ctx, `UPDATE app_users SET region_province='', region_city='', region_status=$1 WHERE id=$2`,
 			regionStatusUnknown, uid)
 		return
 	}
+	if _, err := ipRegionSearcher(); err != nil {
+		return
+	}
 	province, city, ok := lookupIPRegion(ctx, ip)
 	if !ok {
+		if status == regionStatusUnknown {
+			return
+		}
 		_, _ = a.Store.Exec(ctx, `UPDATE app_users SET region_province='', region_city='', region_status=$1 WHERE id=$2`,
 			regionStatusUnknown, uid)
 		return
@@ -55,34 +84,56 @@ func (a *App) resolveUserRegion(uid int64) {
 		province, city, regionStatusResolved, uid)
 }
 
-func (a *App) adminBackfillUserRegions(w http.ResponseWriter, r *http.Request) error {
-	act, err := a.adminActor(r, true)
-	if err != nil {
-		return err
+// BackfillRegisterRegions fills province/city for accounts that already have a public register IP.
+// Private addresses stay unknown. Returns how many accounts were written as resolved.
+func (a *App) BackfillRegisterRegions(ctx context.Context) (int, error) {
+	if a == nil || a.Store == nil {
+		return 0, nil
 	}
-	rows, err := a.Store.Query(r.Context(), `SELECT id FROM app_users
-		WHERE region_status IN ('', $1) AND COALESCE(register_ip,'')<>''
-		ORDER BY id DESC LIMIT 100`, regionStatusPending)
+	rows, err := a.Store.Query(ctx, `SELECT id FROM app_users
+		WHERE COALESCE(region_province,'')='' AND COALESCE(register_ip,'')<>''
+		  AND region_status IN ('', $1, $2)
+		ORDER BY id`, regionStatusPending, regionStatusUnknown)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer rows.Close()
 	ids := []int64{}
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
-			return err
+			return 0, err
 		}
 		ids = append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return 0, err
 	}
+	resolved := 0
 	for _, id := range ids {
 		a.resolveUserRegion(id)
+		var status string
+		if err := a.Store.QueryRow(ctx, `SELECT COALESCE(region_status,'') FROM app_users WHERE id=$1`, id).Scan(&status); err != nil {
+			return resolved, err
+		}
+		if status == regionStatusResolved {
+			resolved++
+		}
 	}
-	a.Store.audit(r.Context(), act.id, "backfill", "user_region", "", fmtID(int64(len(ids))))
-	writeOK(w, map[string]any{"processed": len(ids)})
+	return resolved, nil
+}
+
+func (a *App) adminBackfillUserRegions(w http.ResponseWriter, r *http.Request) error {
+	act, err := a.adminActor(r, true)
+	if err != nil {
+		return err
+	}
+	n, err := a.BackfillRegisterRegions(r.Context())
+	if err != nil {
+		return err
+	}
+	a.Store.audit(r.Context(), act.id, "backfill", "user_region", "", fmtID(int64(n)))
+	writeOK(w, map[string]any{"processed": n})
 	return nil
 }
 
@@ -98,32 +149,37 @@ func isPrivateOrLocalIP(raw string) bool {
 }
 
 func defaultLookupIPRegion(ctx context.Context, ip string) (province, city string, ok bool) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		"http://ip-api.com/json/"+ip+"?lang=zh-CN&fields=status,regionName,city", nil)
+	_ = ctx
+	searcher, err := ipRegionSearcher()
+	if err != nil || searcher == nil {
+		return "", "", false
+	}
+	ipRegionMu.Lock()
+	raw, err := searcher.Search(strings.TrimSpace(ip))
+	ipRegionMu.Unlock()
 	if err != nil {
 		return "", "", false
 	}
-	client := &http.Client{Timeout: 2 * time.Second}
-	res, err := client.Do(req)
-	if err != nil {
+	return parseIPRegion(raw)
+}
+
+func parseIPRegion(raw string) (province, city string, ok bool) {
+	parts := strings.Split(raw, "|")
+	if len(parts) < 3 {
 		return "", "", false
 	}
-	defer res.Body.Close()
-	var body struct {
-		Status     string `json:"status"`
-		RegionName string `json:"regionName"`
-		City       string `json:"city"`
-	}
-	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
-		return "", "", false
-	}
-	if body.Status != "success" {
-		return "", "", false
-	}
-	province = strings.TrimSpace(body.RegionName)
-	city = strings.TrimSpace(body.City)
+	province = regionPart(parts[1])
+	city = regionPart(parts[2])
 	if province == "" && city == "" {
 		return "", "", false
 	}
 	return province, city, true
+}
+
+func regionPart(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "0" {
+		return ""
+	}
+	return raw
 }

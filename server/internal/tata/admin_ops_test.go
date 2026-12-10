@@ -123,6 +123,17 @@ func TestPrivateIPRegionUnknown(t *testing.T) {
 	}
 }
 
+func TestLookupPublicIPRegion(t *testing.T) {
+	province, city, ok := lookupIPRegion(t.Context(), "111.167.108.205")
+	if !ok || province != "天津市" || city != "天津市" {
+		t.Fatalf("region=%q %q ok=%v", province, city, ok)
+	}
+	province, city, ok = lookupIPRegion(t.Context(), "49.71.145.113")
+	if !ok || province != "江苏省" || city != "泰州市" {
+		t.Fatalf("region=%q %q ok=%v", province, city, ok)
+	}
+}
+
 func TestAdminIAPRevenueShape(t *testing.T) {
 	_, ts := newMergeServer(t)
 	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})

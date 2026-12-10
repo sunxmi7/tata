@@ -137,6 +137,14 @@ var Main = gcmd.Command{
 			app.KV = r
 			g.Log().Info(ctx, "redis lock enabled")
 		}
+		go func() {
+			n, berr := app.BackfillRegisterRegions(context.Background())
+			if berr != nil {
+				g.Log().Warningf(ctx, "region backfill: %v", berr)
+				return
+			}
+			g.Log().Infof(ctx, "region backfill resolved %d", n)
+		}()
 		s := g.Server()
 		app.Bind(s)
 		g.Log().Info(ctx, "admin http://127.0.0.1:8080/admin  vben http://127.0.0.1:5666/")
