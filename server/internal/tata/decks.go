@@ -262,7 +262,8 @@ func (d deckRow) admin(faceCount int, faces []map[string]any) map[string]any {
 		"back_preview": emptyAsNil(back),
 		"face_count":   faceCount, "card_count": 78, "faces": faces,
 		"enabled": d.Enabled, "sort_order": d.Sort,
-		"description": d.Description, "tags": parseDeckTags(d.Tags),
+		"unlock_required": d.UnlockRequired,
+		"description":     d.Description, "tags": parseDeckTags(d.Tags),
 	}
 }
 
@@ -292,6 +293,25 @@ func (a *App) enabledDeck(ctx context.Context, code string) (deckRow, bool, erro
 		}
 	}
 	return deckRow{}, false, nil
+}
+
+// requireUnlockedDeck allows a free deck, or a paid deck this account has unlocked.
+func (a *App) requireUnlockedDeck(ctx context.Context, uid int64, code string) error {
+	d, ok, err := a.enabledDeck(ctx, code)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return biz("该牌面风格尚未开放")
+	}
+	unlocks, err := a.loadDeckUnlocks(ctx, uid)
+	if err != nil {
+		return err
+	}
+	if !unlocks.allows(d.Code, d.UnlockRequired) {
+		return biz("这套牌组还未解锁")
+	}
+	return nil
 }
 
 func (a *App) resolveUserDeck(ctx context.Context, uid int64, r *http.Request) (string, []map[string]any, map[string]any, error) {

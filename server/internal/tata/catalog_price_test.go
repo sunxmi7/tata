@@ -82,6 +82,26 @@ func TestPriceLedgersStaySeparate(t *testing.T) {
 	if !strings.Contains(msg, "还未解锁") {
 		t.Fatalf("locked deck: %s", msg)
 	}
+	lockedCards := listOne(t, ts, token, "/api/app/v1/cards?deck=star-realm")
+	if deck, _ := lockedCards["deck"].(map[string]any); deck["code"] != "star-realm" || len(lockedCards["items"].([]any)) != 78 {
+		t.Fatalf("locked deck should still be viewable: %#v", deck)
+	}
+	lockedPref := listOne(t, ts, token, "/api/app/v1/deck-preference")
+	var star map[string]any
+	for _, raw := range lockedPref["available"].([]any) {
+		item := raw.(map[string]any)
+		if item["code"] == "star-realm" {
+			star = item
+		}
+	}
+	if star == nil || star["available"] != false || star["access"] != "locked" {
+		t.Fatalf("locked deck should stay listed and marked: %#v", lockedPref["available"])
+	}
+	if msg, _ := call(t, ts, token, http.MethodPost, "/api/app/v1/custom-decks", map[string]any{
+		"name": "借用星辰", "face_source": "star-realm", "status": "draft",
+	}); !strings.Contains(msg, "还未解锁") {
+		t.Fatalf("locked face source: %s", msg)
+	}
 
 	granted := create(t, ts, admin.access, "/api/admin/v1/deck-unlocks", map[string]any{
 		"user_id": uid, "product_code": "deck_year",

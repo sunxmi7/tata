@@ -664,7 +664,7 @@ paths:
           in: query
           schema:
             type: string
-          description: 官方 decks.code，或 custom:{id}。省略则用当前选用的牌组。
+          description: 官方 decks.code，或 custom:{id}。省略则用当前选用的牌组。未解锁也可以查看这套的 78 张牌面；选用仍走 PUT /deck-preference，未解锁返回「这套牌组还未解锁」。
       responses:
         '200':
           description: data 为 CardCatalog。
@@ -1038,7 +1038,7 @@ paths:
       description: |
         公开。登录后额外给出当前账号的 bundle_owned。ledger 固定为 deck_price，价格单位是分。不返回会员、额度补充包或年运商品。
         每个商品带 purchase_ready 和 app_store_product_id。年度畅享 kind=deck_year 的 purchase_ready 恒为 false，并带 included_with_sku=sub_year。四套打包带 owned，与顶层 bundle_owned 相同，iOS 用来隐藏已买过的打包。
-        未解锁的牌组不会出现在 GET /deck-preference 的 available 里。默认莱德韦特 priced=false，不在售卖列表里。
+        未解锁的牌组仍出现在 GET /deck-preference 的 available 里，用 available=false、access=locked 标记不能使用。默认莱德韦特 priced=false，不在售卖列表里。
       responses:
         '200':
           description: data 为 DeckShop。登录后 bundle_owned 和 decks.unlocked 对应当前账号。
@@ -4309,8 +4309,9 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Authorization'
       description: |
-        必须登录。available 只含当前账号实际可用的牌组。
-        每项 access：bundle 打包永久、single 单牌永久、year_card 年卡临时、addon 附加、included 默认牌组。临时权益带 access_ends_at。年卡过期或退款后，只靠年卡才能用的牌组不再出现。
+        必须登录。available 含全部已启用牌组，能不能用看每一项的 available 和 access。
+        available=true 才能选用。available=false 且 access=locked 表示未解锁，App 可以展示，也可以用 GET /cards?deck= 看 78 张牌面，但不能把它设为当前牌组。
+        access：bundle 打包永久、single 单牌永久、year_card 年卡临时、addon 附加、included 默认牌组、locked 未解锁。临时权益带 access_ends_at。年卡过期或退款后，只靠年卡才能用的牌组仍在列表里，标成 locked。
         bundle_owned 表示这个账号买过四套打包。year_pass.active 为年卡牌组权益是否还在。pending 与 pending_sku_kind 表示支付宝月卡续接年卡、新周期尚未开始。iOS 月卡升年卡后年卡权益立即生效，pending 为 false。
         每项还有 name / thumbnail / cover_url / back_url / description / tags。介绍与标签未填时为空串和空数组，不编造。
         布局以 back_url（卡背）为准；cover_url/thumbnail 可为库内残留封面，未配则回落默认牌背。管理端 UI 已不再上传封面。每套独立 78 张卡面走 GET /cards?deck=（优先 deck_faces，否则回落全局 cards）。
@@ -4366,7 +4367,7 @@ paths:
       summary: 选用牌组
       parameters:
         - $ref: '#/components/parameters/Authorization'
-      description: 必须登录。code 须为已启用牌组，否则「该牌面风格尚未开放」。
+      description: 必须登录。code 须为已启用且当前账号已解锁的牌组，否则「该牌面风格尚未开放」或「这套牌组还未解锁」。
       requestBody:
         required: true
         content:
@@ -6300,11 +6301,11 @@ components:
                 description: 该套卡背图。未配置为 null。
               available:
                 type: boolean
-                description: 是否已上架可选。false 的不能 PUT。
+                description: 当前账号能不能把这套牌设为当前牌组。false 时 access=locked，不能 PUT。查看 78 张牌面不受这个字段限制。
               access:
                 type: string
-                enum: [bundle, single, year_card, addon, included]
-                description: bundle 打包永久，single 单牌永久，year_card 年卡临时，addon 附加，included 默认包含。
+                enum: [bundle, single, year_card, addon, included, locked]
+                description: bundle 打包永久，single 单牌永久，year_card 年卡临时，addon 附加，included 默认包含，locked 未解锁。
               access_ends_at:
                 type: string
                 format: date-time

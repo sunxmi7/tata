@@ -2967,11 +2967,11 @@ components:
                 description: 该套卡背图。未配置为 null。
               available:
                 type: boolean
-                description: 是否已上架可选。false 的不能 PUT。
+                description: 当前账号能不能把这套牌设为当前牌组。false 时 access=locked，不能 PUT。查看 78 张牌面不受这个字段限制。
               access:
                 type: string
-                enum: [bundle, single, year_card, addon, included]
-                description: bundle 打包永久，single 单牌永久，year_card 年卡临时，addon 附加，included 默认包含。
+                enum: [bundle, single, year_card, addon, included, locked]
+                description: bundle 打包永久，single 单牌永久，year_card 年卡临时，addon 附加，included 默认包含，locked 未解锁。
               access_ends_at:
                 type: string
                 format: date-time
@@ -6401,7 +6401,7 @@ paths:
           required: false
           schema:
             type: string
-          description: 官方 decks.code，或 custom:{id}。省略则用当前选用的牌组。
+          description: 官方 decks.code，或 custom:{id}。省略则用当前选用的牌组。未解锁也可以查看这套的 78 张牌面；选用仍走 PUT /deck-preference，未解锁返回「这套牌组还未解锁」。
       description: |
         必须登录。对应「我的塔罗牌 / 查看全部 78 张」与自定义牌组牌位。
         groups 按大阿尔卡纳 / 四牌组拆开。自定义且 face_source=upload 时用已上传图覆盖 thumbnail。
@@ -8997,7 +8997,7 @@ paths:
       description: |
         公开。登录后额外给出当前账号的 bundle_owned。ledger 固定为 deck_price，价格单位是分。不返回会员、额度补充包或年运商品。
         每个商品带 purchase_ready 和 app_store_product_id。年度畅享 kind=deck_year 的 purchase_ready 恒为 false，并带 included_with_sku=sub_year。四套打包带 owned，与顶层 bundle_owned 相同，用来隐藏已买过的打包。
-        未解锁的牌组不会出现在 GET /deck-preference 的 available 里。默认莱德韦特 priced=false，不在售卖列表里。
+        未解锁的牌组仍出现在 GET /deck-preference 的 available 里，用 available=false、access=locked 标记不能使用。默认莱德韦特 priced=false，不在售卖列表里。
       responses:
         "200":
           description: data 为 DeckShop。登录后 bundle_owned 和 decks.unlocked 对应当前账号。
@@ -9065,8 +9065,9 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Authorization"
       description: |
-        必须登录。available 只含当前账号实际可用的牌组。
-        每项 access：bundle 打包永久、single 单牌永久、year_card 年卡临时、addon 附加、included 默认牌组。临时权益带 access_ends_at。年卡过期或退款后，只靠年卡才能用的牌组不再出现。
+        必须登录。available 含全部已启用牌组，能不能用看每一项的 available 和 access。
+        available=true 才能选用。available=false 且 access=locked 表示未解锁，App 可以展示，也可以用 GET /cards?deck= 看 78 张牌面，但不能把它设为当前牌组。
+        access：bundle 打包永久、single 单牌永久、year_card 年卡临时、addon 附加、included 默认牌组、locked 未解锁。临时权益带 access_ends_at。年卡过期或退款后，只靠年卡才能用的牌组仍在列表里，标成 locked。
         bundle_owned 表示这个账号买过四套打包。year_pass.active 为年卡牌组权益是否还在。pending 与 pending_sku_kind 表示支付宝月卡续接年卡、新周期尚未开始。iOS 月卡升年卡后年卡权益立即生效，pending 为 false。
         每项还有 name / thumbnail / cover_url / back_url / description / tags。介绍与标签未填时为空串和空数组，不编造。
         预览图未配则用内置默认牌背。78 张牌预览走 GET /cards?deck=。
@@ -9122,7 +9123,7 @@ paths:
       summary: 更换牌面风格
       parameters:
         - $ref: "#/components/parameters/Authorization"
-      description: 必须登录。code 须为 decks 中已启用的牌组，否则「该牌面风格尚未开放」。
+      description: 必须登录。code 须为 decks 中已启用且当前账号已解锁的牌组，否则「该牌面风格尚未开放」或「这套牌组还未解锁」。
       requestBody:
         required: true
         content:
@@ -9995,7 +9996,7 @@ paths:
       tags: [管理端内容]
       operationId: adminPutCopy
       summary: 保存运营文案
-      description: 需要 role=admin。yearly 写 app_config；cards 写 cards 表（yi/thumbnail）与模板/默认图；decks 写牌组风格（name/back_url/description/tags；cover_url|thumbnail 为可选残留，管理端 UI 不再上传封面）与可选 faces[{card_id,image_url}]（写入 deck_faces，至少保留一套启用）；help 可改分类名和排序，或改已有问题的标题、正文、排序；campaigns 更新已有表。contact 写 app_config 的 contact.wechat_qr，请求体 wechat_qr_url 为 /uploads/... 或 http(s) 图片地址，空字符串清空。legal 不可写（改仓库 md）。新建帮助问题用 POST /copy/help，删除用 DELETE /copy/help/{article_id}。删除活动用 DELETE /copy/campaigns/{campaign_id}，同时删掉挂在这条活动上的首页提示窗。
+      description: 需要 role=admin。yearly 写 app_config；cards 写 cards 表（yi/thumbnail）与模板/默认图；decks 写牌组风格（name/back_url/description/tags/unlock_required；cover_url|thumbnail 为可选残留，管理端 UI 不再上传封面）与可选 faces[{card_id,image_url}]（写入 deck_faces，至少保留一套启用）。unlock_required 为 true 时未解锁用户不能选用，App 列表标 access=locked；省略时新建为 false，更新沿用原值；help 可改分类名和排序，或改已有问题的标题、正文、排序；campaigns 更新已有表。contact 写 app_config 的 contact.wechat_qr，请求体 wechat_qr_url 为 /uploads/... 或 http(s) 图片地址，空字符串清空。legal 不可写（改仓库 md）。新建帮助问题用 POST /copy/help，删除用 DELETE /copy/help/{article_id}。删除活动用 DELETE /copy/campaigns/{campaign_id}，同时删掉挂在这条活动上的首页提示窗。
       parameters:
         - $ref: "#/components/parameters/Authorization"
         - name: kind

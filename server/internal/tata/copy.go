@@ -523,16 +523,17 @@ func (a *App) adminPutCopy(w http.ResponseWriter, r *http.Request) error {
 		a.Store.audit(r.Context(), act.id, "update", "copy", kind, req.CampaignID)
 	case "decks":
 		var req struct {
-			Code        string       `json:"code"`
-			Name        string       `json:"name"`
-			Thumbnail   *string      `json:"thumbnail"`
-			CoverURL    *string      `json:"cover_url"`
-			BackURL     *string      `json:"back_url"`
-			Description *string      `json:"description"`
-			Tags        *[]string    `json:"tags"`
-			Enabled     *bool        `json:"enabled"`
-			SortOrder   *int         `json:"sort_order"`
-			Faces       []deckFaceIn `json:"faces"`
+			Code           string       `json:"code"`
+			Name           string       `json:"name"`
+			Thumbnail      *string      `json:"thumbnail"`
+			CoverURL       *string      `json:"cover_url"`
+			BackURL        *string      `json:"back_url"`
+			Description    *string      `json:"description"`
+			Tags           *[]string    `json:"tags"`
+			Enabled        *bool        `json:"enabled"`
+			UnlockRequired *bool        `json:"unlock_required"`
+			SortOrder      *int         `json:"sort_order"`
+			Faces          []deckFaceIn `json:"faces"`
 		}
 		if err := decode(r, &req); err != nil {
 			return err
@@ -542,10 +543,10 @@ func (a *App) adminPutCopy(w http.ResponseWriter, r *http.Request) error {
 			return biz("牌面编码不正确")
 		}
 		var curName, curThumb, curBack, curDesc, curTags string
-		var curEnabled bool
+		var curEnabled, curUnlock bool
 		var curSort int
-		err := a.Store.QueryRow(r.Context(), `SELECT name, thumbnail, back_url, enabled, sort_order, description, tags FROM decks WHERE code=$1`, code).
-			Scan(&curName, &curThumb, &curBack, &curEnabled, &curSort, &curDesc, &curTags)
+		err := a.Store.QueryRow(r.Context(), `SELECT name, thumbnail, back_url, enabled, sort_order, description, tags, unlock_required FROM decks WHERE code=$1`, code).
+			Scan(&curName, &curThumb, &curBack, &curEnabled, &curSort, &curDesc, &curTags, &curUnlock)
 		exists := err == nil
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -600,6 +601,13 @@ func (a *App) adminPutCopy(w http.ResponseWriter, r *http.Request) error {
 		if req.SortOrder != nil {
 			sortOrder = *req.SortOrder
 		}
+		unlockRequired := false
+		if exists {
+			unlockRequired = curUnlock
+		}
+		if req.UnlockRequired != nil {
+			unlockRequired = *req.UnlockRequired
+		}
 		if !enabled {
 			var n int
 			if err := a.Store.QueryRow(r.Context(), `SELECT count(*) FROM decks WHERE enabled=true AND code<>$1`, code).Scan(&n); err != nil {
@@ -610,13 +618,13 @@ func (a *App) adminPutCopy(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		if exists {
-			if _, err := a.Store.Exec(r.Context(), `UPDATE decks SET name=$1, thumbnail=$2, back_url=$3, enabled=$4, sort_order=$5, description=$6, tags=$7, updated_at=now() WHERE code=$8`,
-				name, thumb, back, enabled, sortOrder, desc, tagJSON, code); err != nil {
+			if _, err := a.Store.Exec(r.Context(), `UPDATE decks SET name=$1, thumbnail=$2, back_url=$3, enabled=$4, sort_order=$5, description=$6, tags=$7, unlock_required=$8, updated_at=now() WHERE code=$9`,
+				name, thumb, back, enabled, sortOrder, desc, tagJSON, unlockRequired, code); err != nil {
 				return err
 			}
 		} else {
-			if _, err := a.Store.Exec(r.Context(), `INSERT INTO decks(code, name, thumbnail, back_url, enabled, sort_order, description, tags) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-				code, name, thumb, back, enabled, sortOrder, desc, tagJSON); err != nil {
+			if _, err := a.Store.Exec(r.Context(), `INSERT INTO decks(code, name, thumbnail, back_url, enabled, sort_order, description, tags, unlock_required) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+				code, name, thumb, back, enabled, sortOrder, desc, tagJSON, unlockRequired); err != nil {
 				return err
 			}
 		}

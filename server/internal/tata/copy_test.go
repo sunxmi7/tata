@@ -337,6 +337,26 @@ func TestDeckCatalogConfigurable(t *testing.T) {
 	if adminRow["face_count"].(float64) != 2 {
 		t.Fatalf("admin face_count: %#v", adminRow)
 	}
+	if adminRow["unlock_required"] != false {
+		t.Fatalf("new deck is free: %#v", adminRow["unlock_required"])
+	}
+	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/decks", map[string]any{
+		"code": "test-deck", "unlock_required": true,
+	})
+	locked := copyDeckByCode(listOne(t, ts, admin.access, "/api/admin/v1/copy/decks")["items"], "test-deck")
+	if locked["unlock_required"] != true {
+		t.Fatalf("unlock flag: %#v", locked["unlock_required"])
+	}
+	lockedPref := listOne(t, ts, token, "/api/app/v1/deck-preference")
+	for _, raw := range lockedPref["available"].([]any) {
+		row := raw.(map[string]any)
+		if row["code"] == "test-deck" && (row["available"] != false || row["access"] != "locked") {
+			t.Fatalf("paid deck mark: %#v", row)
+		}
+	}
+	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/decks", map[string]any{
+		"code": "test-deck", "unlock_required": false,
+	})
 	cardsView = listOne(t, ts, token, "/api/app/v1/cards?deck=test-deck")
 	deckMeta, _ := cardsView["deck"].(map[string]any)
 	if deckMeta["back_url"] != "https://cdn.example.test/deck-back.png" || deckMeta["uploaded_count"].(float64) != 2 {

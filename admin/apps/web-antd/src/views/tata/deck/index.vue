@@ -28,6 +28,7 @@ type DeckRow = {
   face_previews?: string[];
   faces?: FaceRow[];
   enabled?: boolean;
+  unlock_required?: boolean;
   description?: string;
 };
 
@@ -80,6 +81,7 @@ onMounted(loadDecks);
         { title: '卡背', dataIndex: 'back', width: 88 },
         { title: '卡面进度', dataIndex: 'faces', width: 110 },
         { title: '卡面预览', dataIndex: 'face_previews', width: 220 },
+        { title: '需要解锁', dataIndex: 'unlock_required', width: 100 },
         { title: '启用', dataIndex: 'enabled', width: 80 },
         { title: '操作', dataIndex: 'action', width: 80 },
       ]"
@@ -109,6 +111,11 @@ onMounted(loadDecks);
             />
             <span v-if="!(record.face_previews || []).length">—</span>
           </div>
+        </template>
+        <template v-else-if="column.dataIndex === 'unlock_required'">
+          <Tag :color="record.unlock_required ? 'orange' : 'green'">
+            {{ record.unlock_required ? '需解锁' : '免费' }}
+          </Tag>
         </template>
         <template v-else-if="column.dataIndex === 'enabled'">
           <Switch :checked="!!record.enabled" disabled />

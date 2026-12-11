@@ -117,6 +117,17 @@ const [Form, formApi] = useVbenForm({
     },
     {
       component: 'Switch',
+      componentProps: {
+        checkedChildren: '需解锁',
+        unCheckedChildren: '免费',
+      },
+      defaultValue: false,
+      fieldName: 'unlock_required',
+      help: '打开后，未购买且没有年卡权益的用户不能选用这套牌。',
+      label: '需要解锁',
+    },
+    {
+      component: 'Switch',
       defaultValue: true,
       fieldName: 'enabled',
       label: '启用',
@@ -163,6 +174,7 @@ const [Modal, modalApi] = useVbenModal<StyleFormData>({
         tags,
         back_url: fileListToURL(data.back_url),
         enabled: data.enabled,
+        unlock_required: !!data.unlock_required,
         sort_order: formData.value?.sort_order,
         faces: buildFacesPayload(),
       });
@@ -193,6 +205,7 @@ const [Modal, modalApi] = useVbenModal<StyleFormData>({
         description: typeof data.description === 'string' ? data.description : '',
         tags: normalizeTags(data.tags),
         enabled: data.enabled ?? true,
+        unlock_required: !!data.unlock_required,
         back_url: fileListFromURL(
           typeof data.back_url === 'string' ? data.back_url : '',
         ),
