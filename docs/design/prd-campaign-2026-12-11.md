@@ -17,7 +17,7 @@
 
 好友邀请不是活动。邀请页已经写好，App 按现有邀请规则展示，不从活动配置里读。后台活动里不配置它，`GET /campaigns` 也不返回它。库里原有的 `friend_invite` 只是旧种子，不再当作一条活动。
 
-首页弹窗就是现在的首页提示窗，只挂 `home_popup` 活动。图用活动图，点击和「查看活动」用同一套跳转。频率仍是「每次进入」或「每天一次」。
+首页弹窗就是现在的首页提示窗，只挂 `home_popup` 活动。图用活动图，点击和「查看活动」用同一套跳转。展示方式可以是每次进入都弹，也可以是每天弹指定次数。
 
 跳转类型 `jump_type` 只有两个值：
 
@@ -43,14 +43,14 @@
 | 能力 | 现网 |
 |---|---|
 | 活动上已有两个网址字段 | `ios_url`、`android_url`。本次改为跳转类型，不再沿用这两个字段 |
-| 提示窗频率 | `every_enter` 每次进入，`daily_once` 每天一次。由 App 按返回的 `frequency` 自行记住，服务端不计次 |
+| 提示窗展示方式 | `every_enter` 每次进入都弹。`daily_once` 时再看 `daily_times`，1 到 99，App 按自然日本地计数 |
 | 提示窗优先级 | `priority` 越大越靠前。接口按 priority、id 降序 |
 | 提示窗时间与启停 | `start_at`、`end_at`、`enabled`。公开接口只返回窗口内且启用的 |
 | 注册赠送 | 额度参数：发放间隔、有效天数、赠送数量（默认 1）、牌阵白名单。发到 `registration_gifts` |
 | 好友邀请 | `/invites` 的 `reward_amount`（现网为 3）、`invited_count`；`/quota` 的 `invite_count`、`max_invites`（现网上限 5） |
 | 邀请奖励记录 | `GET /campaigns/rewards` 只含邀请到账，`kind=friend_invite` |
 
-文档里的「每天弹几次」就是上面这两档，不新增「一天弹 N 次」，也不做展示回执。
+文档里的「每天弹几次」在 `frequency=daily_once` 时由 `daily_times` 下发，App 按自然日计数。`frequency=every_enter` 时每次进入都弹。服务端不记录展示。
 
 跳转按 `web_link` 和 `app_page` 区分，见第 1 节。
 
@@ -153,7 +153,7 @@ App 看到的活动卡只有这一条。会员体验这类写死页用 `app_page
 
 - 增加活动选择。选中后展示该活动的图和跳转配置，不可在这里改图、改跳转。
 - 文案拆成五种语言，简体必填。
-- 频率仍是每次进入、每天一次。优先级、启停保留。
+- 展示方式可以选每次进入，或每天按次数（1 到 99）。优先级、启停保留。
 - 挂了活动之后，开始和结束时间只读，跟活动走。
 
 活动页：
@@ -183,7 +183,7 @@ App 看到的活动卡只有这一条。会员体验这类写死页用 `app_page
 | `android_page` | `app_page` 的 Android 页面名。另一种类型或留空时为 null |
 | `image_url` | 活动图。挂了活动时不再用提示窗自己的图 |
 
-活动不可展示时，这条不返回。旧提示窗字段保持 `id`、`copy`、`start_at`、`end_at`、`priority`、`target`、`enabled`、`frequency`。
+活动不可展示时，这条不返回。旧提示窗字段保持 `id`、`copy`、`start_at`、`end_at`、`priority`、`target`、`enabled`、`image_url`、`daily_times`。
 
 ### `GET /api/app/v1/campaigns`
 
@@ -230,4 +230,4 @@ OpenAPI 与上述字段同时改。
 4. 活动列表最多一条，且 `placement=participation_slot`。未开始、已结束、已停用时仍返回这一条，`entry_enabled=false`，入口文案是「活动已结束」。进行中且在窗口内的是「查看活动」。已有占位时，不能把第二条再设为 `participation_slot`。`home_popup` 不出现在这个列表里。
 5. 四段文案留空时详情对应字段为 null。改文案不影响能不能打开。
 6. 已发放的注册赠送、次数类兑换、邀请到账都出现在奖励记录。未发放的注册赠送和会员类兑换不出现。
-7. 频率仍只能是每次进入或每天一次。`web_link` 拒绝非 http(s) 网址。`app_page` 拒绝写成网址的页面名。接口不再返回 `ios_url`、`android_url`。
+7. 展示方式可以是每次进入，或每天 1 到 99 次。`web_link` 拒绝非 http(s) 网址。`app_page` 拒绝写成网址的页面名。接口不再返回 `ios_url`、`android_url`。

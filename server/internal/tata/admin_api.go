@@ -768,7 +768,7 @@ func (a *App) adminListBanners(w http.ResponseWriter, r *http.Request) error {
 	}
 	rows, err := a.Store.Query(r.Context(), `SELECT b.id, b.copy, b.start_at, b.end_at, b.priority, b.target, b.enabled,
 		CASE WHEN b.campaign_id<>'' THEN COALESCE(c.image_url,'') ELSE COALESCE(b.image_url,'') END,
-		COALESCE(b.frequency,'every_enter'), COALESCE(b.campaign_id,''),
+		COALESCE(b.frequency,'every_enter'), COALESCE(b.daily_times,1), COALESCE(b.campaign_id,''),
 		COALESCE(b.button_zh_hant,''), COALESCE(b.button_en,''), COALESCE(b.button_ja,''), COALESCE(b.button_ko,''),
 		COALESCE(c.jump_type,''), COALESCE(c.web_url,''), COALESCE(c.ios_page,''), COALESCE(c.android_page,'')
 		FROM banners b
@@ -792,9 +792,9 @@ func (a *App) adminCreateBanner(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var id int64
-	err = a.Store.QueryRow(r.Context(), `INSERT INTO banners(copy, start_at, end_at, priority, target, enabled, image_url, frequency, campaign_id, button_zh_hant, button_en, button_ja, button_ko)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
-		b.copy, b.start, b.end, b.priority, b.target, b.enabled, b.imageURL, b.frequency, b.campaignID, b.zhHant, b.en, b.ja, b.ko).Scan(&id)
+	err = a.Store.QueryRow(r.Context(), `INSERT INTO banners(copy, start_at, end_at, priority, target, enabled, image_url, frequency, campaign_id, button_zh_hant, button_en, button_ja, button_ko, daily_times)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+		b.copy, b.start, b.end, b.priority, b.target, b.enabled, b.imageURL, b.frequency, b.campaignID, b.zhHant, b.en, b.ja, b.ko, b.dailyTimes).Scan(&id)
 	if err != nil {
 		return err
 	}
@@ -831,8 +831,8 @@ func (a *App) adminUpdateBanner(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	tag, err := a.Store.Exec(r.Context(), `UPDATE banners SET copy=$1, start_at=$2, end_at=$3, priority=$4, target=$5,
-		enabled=$6, image_url=$7, frequency=$8, campaign_id=$9, button_zh_hant=$10, button_en=$11, button_ja=$12, button_ko=$13 WHERE id=$14`,
-		b.copy, b.start, b.end, b.priority, b.target, b.enabled, b.imageURL, b.frequency, b.campaignID, b.zhHant, b.en, b.ja, b.ko, id)
+		enabled=$6, image_url=$7, frequency=$8, campaign_id=$9, button_zh_hant=$10, button_en=$11, button_ja=$12, button_ko=$13, daily_times=$14 WHERE id=$15`,
+		b.copy, b.start, b.end, b.priority, b.target, b.enabled, b.imageURL, b.frequency, b.campaignID, b.zhHant, b.en, b.ja, b.ko, b.dailyTimes, id)
 	if err != nil {
 		return err
 	}
@@ -853,6 +853,7 @@ type bannerIn struct {
 	enabled    bool
 	imageURL   string
 	frequency  string
+	dailyTimes int
 	push       bool
 	pushTitle  string
 	campaignID string
@@ -872,6 +873,7 @@ func (a *App) readBanner(r *http.Request) (bannerIn, error) {
 		Enabled      *bool  `json:"enabled"`
 		ImageURL     string `json:"image_url"`
 		Frequency    string `json:"frequency"`
+		DailyTimes   *int   `json:"daily_times"`
 		Push         bool   `json:"push"`
 		PushTitle    string `json:"push_title"`
 		CampaignID   string `json:"campaign_id"`
@@ -901,6 +903,16 @@ func (a *App) readBanner(r *http.Request) (bannerIn, error) {
 	}
 	if freq != "every_enter" && freq != "daily_once" {
 		return bannerIn{}, biz("展示频率不正确")
+	}
+	times := 1
+	if req.DailyTimes != nil {
+		times = *req.DailyTimes
+	}
+	if freq == "daily_once" && (times < 1 || times > 99) {
+		return bannerIn{}, biz("每天弹出次数不正确")
+	}
+	if times < 1 || times > 99 {
+		times = 1
 	}
 	enabled := true
 	if req.Enabled != nil {
@@ -951,7 +963,7 @@ func (a *App) readBanner(r *http.Request) (bannerIn, error) {
 	}
 	return bannerIn{
 		copy: req.Copy, start: start, end: end, priority: req.Priority, target: strings.TrimSpace(req.Target),
-		enabled: enabled, imageURL: imageURL, frequency: freq,
+		enabled: enabled, imageURL: imageURL, frequency: freq, dailyTimes: times,
 		push: req.Push, pushTitle: strings.TrimSpace(req.PushTitle),
 		campaignID: campaignID, zhHant: strings.TrimSpace(req.ButtonZhHant), en: strings.TrimSpace(req.ButtonEn),
 		ja: strings.TrimSpace(req.ButtonJa), ko: strings.TrimSpace(req.ButtonKo),
@@ -984,10 +996,11 @@ func scanBanners(r *http.Request, rows interface {
 	for rows.Next() {
 		var id int64
 		var copy, target, imageURL, frequency, campaignID, zhHant, en, ja, ko, jumpType, webURL, iosPage, androidPage string
+		var dailyTimes int
 		var start, end time.Time
 		var priority int
 		var enabled bool
-		if err := rows.Scan(&id, &copy, &start, &end, &priority, &target, &enabled, &imageURL, &frequency, &campaignID, &zhHant, &en, &ja, &ko, &jumpType, &webURL, &iosPage, &androidPage); err != nil {
+		if err := rows.Scan(&id, &copy, &start, &end, &priority, &target, &enabled, &imageURL, &frequency, &dailyTimes, &campaignID, &zhHant, &en, &ja, &ko, &jumpType, &webURL, &iosPage, &androidPage); err != nil {
 			return list
 		}
 		if frequency == "" {
@@ -995,7 +1008,7 @@ func scanBanners(r *http.Request, rows interface {
 		}
 		item := map[string]any{
 			"id": id, "copy": copy, "start_at": start, "end_at": end, "priority": priority, "target": target,
-			"enabled": enabled, "image_url": emptyAsNil(absoluteAssetURL(r, imageURL)), "frequency": frequency,
+			"enabled": enabled, "image_url": emptyAsNil(absoluteAssetURL(r, imageURL)), "frequency": frequency, "daily_times": dailyTimes,
 			"campaign_id":    emptyAsNil(campaignID),
 			"button_text":    bannerButtonText(AppLanguageFromContext(r.Context()), copy, zhHant, en, ja, ko),
 			"button_zh_hant": zhHant, "button_en": en, "button_ja": ja, "button_ko": ko,

@@ -1104,9 +1104,26 @@ paths:
       operationId: appListBanners
       summary: 首页提示窗
       description: |
-        公开，不需要登录。只返回启用中且 start_at <= now < end_at 的提示窗，按 priority、id 降序。
-        挂了活动时，活动必须是首页提示窗、启用、进行中，且在活动时间窗口内；图和跳转用活动上的，button_text 按语言取按钮文案，空则回退 copy。
-        没挂活动的旧提示窗仍用自己的图、文案和 target。
+        公开，不需要登录。未登录也会返回。服务端不记录某台设备已经看过几次，也没有展示回执接口。是否弹出、每天弹几次、多条时先弹哪条，都由本接口的字段和数组顺序决定，客户端在本机执行。
+
+        返回条件：enabled=true，且 start_at <= 服务端当前时间 < end_at。挂了活动时，活动还必须是首页提示窗（placement=home_popup）、启用、进行中，且处于活动自己的时间窗口。任一条件不满足，这条不出现在数组里。时间窗口用服务端时间，不用设备本地时间。
+
+        数组顺序就是弹出顺序：priority 从大到小，priority 相同则 id 从大到小。同一次进入首页只弹一条，从数组开头找第一条当前还允许展示的。
+
+        frequency 只有两个值：
+        - every_enter：每次进入首页都展示。不看 daily_times，也不累计「今天已展示次数」。关掉后再进入首页，仍然展示这一条。
+        - daily_once：按每天次数展示。次数是 daily_times，整数 1 到 99。客户端用「提示窗 id + 设备本地日期」计数。弹出并展示成功后加 1；已展示次数达到 daily_times 后，当天不再展示这一条。设备本地日期变化后，这一条从 0 重新计。关闭按钮本身不再额外计数。
+
+        多条同时有效时：先看第一条。它是 every_enter，就弹它。它是 daily_once 且今天还没到 daily_times，就弹它。它今天已经弹满，就看下一条，规则相同。全部弹满或没有数据时，这次不弹。
+
+        daily_times 在 every_enter 时仍会返回，常见值是 1。客户端必须忽略，不能拿它去限制每次进入。
+
+        图片在 image_url。挂了活动时是活动图；没挂活动时是提示窗自己的图。没有图时为 null。以 /uploads 开头的路径会改成当前主机的绝对地址。
+
+        挂了活动时才返回 jump_type、web_url、ios_page、android_page，点击和按钮都用这套，不用 target。button_text 按 Accept-Language 或 X-Language 取对应语言的按钮文案，该语言为空则回退 copy。语言是 zh-Hans、zh-Hant、en、ja、ko。
+        android_page、ios_page 是后台手填的页面名，不是服务端枚举，取值只含字母、数字、下划线、点、斜杠和连字符。没挂活动的旧提示窗不返回跳转字段，仍用自己的图、文案和 target。
+
+        示例：daily_times 为 3 的提示窗，本机今天已展示 3 次后，当天再进首页不再弹它；若它排在前面且已弹满，则改弹后面第一条还允许展示的。
       responses:
         '200':
           description: data 为提示窗数组。
@@ -5314,6 +5331,28 @@ components:
         target:
           type: string
           description: 点击跳转目标，可空。没挂活动时用这个。
+        enabled:
+          type: boolean
+          description: 启停。本接口只返回 enabled=true 的提示窗。
+        image_url:
+          type: string
+          nullable: true
+          description: 提示窗图片。挂了活动时是活动图，否则是提示窗自己的图。空为 null。/uploads 路径返回当前主机的绝对地址。
+        frequency:
+          type: string
+          enum: [every_enter, daily_once]
+          description: |
+            展示方式，由管理端选择，本接口原样返回。
+            every_enter：每次进入首页都展示。不读 daily_times，不累计当天次数。关掉后再次进入首页仍展示。
+            daily_once：每个设备本地自然日最多展示 daily_times 次。用「本条 id + 设备本地日期」在本机计数，展示成功后加 1，达到 daily_times 后当天不再展示，本地日期变化后从 0 重新计。
+        daily_times:
+          type: integer
+          minimum: 1
+          maximum: 99
+          description: |
+            只在 frequency=daily_once 时生效，表示每个设备本地自然日最多展示次数。管理端填写，范围 1 到 99，本接口原样返回。
+            frequency=every_enter 时这个数字仍会返回，客户端必须忽略。
+            服务端不统计已展示次数。多条同时有效时，按数组顺序取第一条还允许展示的。
         campaign_id:
           type: string
           nullable: true
@@ -5342,6 +5381,7 @@ components:
         android_page:
           type: string
           nullable: true
+          description: 仅挂了活动且 jump_type=app_page 时有值。值是后台填写的 Android 页面名，服务端不提供可选列表。
     TarotistPublic:
       type: object
       properties:

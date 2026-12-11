@@ -1157,6 +1157,7 @@ ALTER TABLE app_users ADD COLUMN IF NOT EXISTS region_status TEXT NOT NULL DEFAU
 ALTER TABLE banners ADD COLUMN IF NOT EXISTS enabled BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE banners ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE banners ADD COLUMN IF NOT EXISTS frequency TEXT NOT NULL DEFAULT 'every_enter';
+ALTER TABLE banners ADD COLUMN IF NOT EXISTS daily_times INT NOT NULL DEFAULT 1;
 ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS start_at TIMESTAMPTZ;
 ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS end_at TIMESTAMPTZ;
 ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
@@ -1257,7 +1258,8 @@ COMMENT ON TABLE bindings IS '任务到供应商+模型的绑定。task=detect/r
 COMMENT ON TABLE banners IS '运营 Banner。对应 GET /banners 与管理端 /admin/v1/banners。可触发个推。';
 COMMENT ON COLUMN banners.enabled IS 'false 时 App 不展示。';
 COMMENT ON COLUMN banners.image_url IS '可选素材图 /uploads/... 或 CDN。';
-COMMENT ON COLUMN banners.frequency IS 'every_enter 每次进入；daily_once 每天一次。';
+COMMENT ON COLUMN banners.frequency IS 'every_enter 每次进入；daily_once 按 daily_times 每天展示。';
+COMMENT ON COLUMN banners.daily_times IS 'frequency=daily_once 时每个自然日最多展示次数，1 到 99。客户端计数。';
 COMMENT ON TABLE campaigns IS '探索「参与活动」。对应 GET /campaigns；detail_status=pending 时正文未定稿。';
 COMMENT ON COLUMN campaigns.start_at IS '投放开始，空表示不限制。';
 COMMENT ON COLUMN campaigns.end_at IS '投放结束，空表示不限制。';

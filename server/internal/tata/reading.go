@@ -538,7 +538,7 @@ func (a *App) appBanners(w http.ResponseWriter, r *http.Request) error {
 	now := time.Now()
 	rows, err := a.Store.Query(r.Context(), `SELECT b.id, b.copy, b.start_at, b.end_at, b.priority, b.target, b.enabled,
 		CASE WHEN b.campaign_id<>'' THEN COALESCE(c.image_url,'') ELSE COALESCE(b.image_url,'') END,
-		COALESCE(b.frequency,'every_enter'), COALESCE(b.campaign_id,''),
+		COALESCE(b.frequency,'every_enter'), COALESCE(b.daily_times,1), COALESCE(b.campaign_id,''),
 		COALESCE(b.button_zh_hant,''), COALESCE(b.button_en,''), COALESCE(b.button_ja,''), COALESCE(b.button_ko,''),
 		COALESCE(c.jump_type,''), COALESCE(c.web_url,''), COALESCE(c.ios_page,''), COALESCE(c.android_page,'')
 		FROM banners b

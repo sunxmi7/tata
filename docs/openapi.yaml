@@ -1279,7 +1279,16 @@ components:
         frequency:
           type: string
           enum: [every_enter, daily_once]
-          description: 展示频率。每次进入 / 每天一次。由客户端执行，服务端不计展示次数。
+          description: |
+            every_enter：每次进入首页都展示，客户端不读 daily_times。
+            daily_once：每个设备本地自然日最多展示 daily_times 次。用「本条 id + 设备本地日期」在本机计数，展示成功后加 1，达到次数后当天不再展示，本地日期变化后从 0 重新计。
+        daily_times:
+          type: integer
+          minimum: 1
+          maximum: 99
+          description: |
+            只在 frequency=daily_once 时生效，范围 1 到 99。管理端填写。
+            every_enter 时仍会返回，客户端必须忽略。服务端不统计已展示次数。
         campaign_id:
           type: string
           nullable: true
@@ -1339,7 +1348,17 @@ components:
         frequency:
           type: string
           enum: [every_enter, daily_once]
-          description: 默认 every_enter。
+          description: |
+            every_enter：每次进入首页都弹。不传时按这个值保存。
+            daily_once：按 daily_times 每个设备本地自然日弹这么多次。
+            其它值时 HTTP 200、code=1、message 为「展示频率不正确」。
+        daily_times:
+          type: integer
+          minimum: 1
+          maximum: 99
+          description: |
+            frequency=daily_once 时的每天最多次数。不传按 1 保存。小于 1 或大于 99 时 HTTP 200、code=1、message 为「每天弹出次数不正确」。
+            frequency=every_enter 时可以不传；传了也会保存，但 App 不使用。更新接口若不传，会把已保存的次数改回 1。
         campaign_id:
           type: string
           description: 可选。必须是已有的首页提示窗活动，且活动已上传图片。一条活动只能挂一个提示窗。挂上后图和时间以活动为准。
@@ -6502,9 +6521,13 @@ paths:
       operationId: appListBanners
       summary: 当前首页提示窗
       description: |
-        公开，不需要登录。只返回启用中且 start_at <= now < end_at 的提示窗，按 priority、id 降序。
-        挂了活动时，活动必须是首页提示窗、启用、进行中，且在活动时间窗口内；图和跳转用活动上的，button_text 按语言取按钮文案，空则回退 copy。
-        没挂活动的旧提示窗仍用自己的图、文案和 target。
+        公开，不需要登录。未登录也会返回。服务端不记录已展示次数，也没有展示回执接口。
+        只返回 enabled=true 且 start_at <= 服务端当前时间 < end_at 的提示窗。挂了活动时，活动还必须是首页提示窗、启用、进行中，且在活动时间窗口内。
+        数组顺序就是弹出顺序：priority 从大到小，priority 相同则 id 从大到小。同一次进入首页只弹一条，从数组开头找第一条还允许展示的。
+        frequency=every_enter：每次进入首页都弹，不看 daily_times，关掉后再次进入仍弹。
+        frequency=daily_once：每天最多弹 daily_times 次，1 到 99。客户端用「提示窗 id + 设备本地日期」计数，展示成功后加 1，达到次数后当天不再弹，本地日期变化后从 0 重新计。这条今天已弹满时，改弹后面第一条还允许展示的。
+        every_enter 时 daily_times 仍会返回，客户端必须忽略。
+        挂了活动时，图和跳转用活动上的，button_text 按语言取按钮文案，空则回退 copy。没挂活动的旧提示窗仍用自己的图、文案和 target。
       responses:
         "200":
           description: data 为提示窗数组。
@@ -10074,7 +10097,9 @@ paths:
       summary: 提示窗列表
       parameters:
         - $ref: "#/components/parameters/Authorization"
-      description: 全部记录，按 priority、id 降序，不按当前时间过滤。
+      description: |
+        全部记录，按 priority、id 降序，不按当前时间过滤。含已下架和已过期。
+        每条都返回 frequency 和 daily_times。every_enter 表示每次进入首页都弹；daily_once 表示按 daily_times 每个设备本地自然日最多弹这么多次。App 只使用其中启用且在时间窗口内的记录，规则见 GET /api/app/v1/banners。
       responses:
         "200":
           description: data 为 Banner 数组。
@@ -10095,6 +10120,11 @@ paths:
       tags: [管理端内容]
       operationId: adminCreateBanner
       summary: 新建提示窗
+      description: |
+        新建一条首页提示窗。成功时 data 为新建 id。业务错误是 HTTP 200、code=1。
+        frequency 不传则保存 every_enter。传 daily_once 时，每天最多次数看 daily_times，不传则保存 1，小于 1 或大于 99 时 message 为「每天弹出次数不正确」。frequency 不是 every_enter 或 daily_once 时 message 为「展示频率不正确」。
+        请求体会整份校验。copy 为空时「文案必填」。start_at、end_at 必须是 RFC3339，且结束晚于开始，否则「展示时间不正确」。
+        挂 campaign_id 时，活动必须已存在、类型是首页提示窗、并且已经上传活动图。一条活动只能挂一个提示窗。挂上后图片和时间改用活动上的，请求里的 image_url、start_at、end_at 不再生效。
       parameters:
         - $ref: "#/components/parameters/Authorization"
       requestBody:
@@ -10158,7 +10188,10 @@ paths:
       tags: [管理端内容]
       operationId: adminUpdateBanner
       summary: 更新提示窗
-      description: 没有删除接口。
+      description: |
+        整份更新，没有删除接口。要停用就把 enabled 设为 false。提示窗不存在时「提示窗不存在」。
+        这是覆盖保存。frequency 不传会改成 every_enter，daily_times 不传会改成 1。启停开关也必须把当前的 frequency 和 daily_times 一并提交，否则次数和展示方式会被重置。
+        daily_once 时 daily_times 小于 1 或大于 99，message 为「每天弹出次数不正确」。frequency 不是 every_enter 或 daily_once 时，message 为「展示频率不正确」。业务错误是 HTTP 200、code=1。成功时 data=true。
       parameters:
         - $ref: "#/components/parameters/Authorization"
         - $ref: "#/components/parameters/PathId"

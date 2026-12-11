@@ -62,15 +62,33 @@ func TestAdminBannerEnabledFilter(t *testing.T) {
 	must(t, ts, admin.access, http.MethodPut, fmt.Sprintf("/api/admin/v1/banners/%d", id), map[string]any{
 		"copy": "关闭弹窗", "start_at": now.Add(-time.Hour).Format(time.RFC3339),
 		"end_at": now.Add(time.Hour).Format(time.RFC3339), "priority": 9, "target": "",
-		"enabled": true, "frequency": "daily_once",
+		"enabled": true, "frequency": "daily_once", "daily_times": 3,
 	})
 	appList = list(t, ts, "", "/api/app/v1/banners")
 	ok := false
 	for _, b := range appList {
 		if int64(b["id"].(float64)) == id {
 			ok = true
-			if b["frequency"] != "daily_once" {
-				t.Fatalf("frequency: %#v", b)
+			if b["frequency"] != "daily_once" || b["daily_times"] != float64(3) {
+				t.Fatalf("daily times: %#v", b)
+			}
+		}
+	}
+	if !ok {
+		t.Fatalf("enabled banner missing: %#v", appList)
+	}
+	must(t, ts, admin.access, http.MethodPut, fmt.Sprintf("/api/admin/v1/banners/%d", id), map[string]any{
+		"copy": "关闭弹窗", "start_at": now.Add(-time.Hour).Format(time.RFC3339),
+		"end_at": now.Add(time.Hour).Format(time.RFC3339), "priority": 9, "target": "",
+		"enabled": true, "frequency": "every_enter",
+	})
+	appList = list(t, ts, "", "/api/app/v1/banners")
+	ok = false
+	for _, b := range appList {
+		if int64(b["id"].(float64)) == id {
+			ok = true
+			if b["frequency"] != "every_enter" {
+				t.Fatalf("every enter: %#v", b)
 			}
 		}
 	}

@@ -39,6 +39,7 @@ const form = ref({
   enabled: true,
   image_url: '',
   frequency: 'every_enter',
+  daily_times: 1,
   campaign_id: '',
   button_zh_hant: '',
   button_en: '',
@@ -70,6 +71,7 @@ function openCreate() {
     enabled: true,
     image_url: '',
     frequency: 'every_enter',
+    daily_times: 1,
     campaign_id: '',
     button_zh_hant: '',
     button_en: '',
@@ -90,7 +92,8 @@ function openEdit(row: Banner) {
     target: row.target || '',
     enabled: row.enabled !== false,
     image_url: row.image_url || '',
-    frequency: row.frequency || 'every_enter',
+    frequency: row.frequency === 'daily_once' ? 'daily_once' : 'every_enter',
+    daily_times: row.daily_times || 1,
     campaign_id: row.campaign_id || '',
     button_zh_hant: row.button_zh_hant || '',
     button_en: row.button_en || '',
@@ -110,7 +113,17 @@ async function save() {
     message.error('图片上传失败，请重新上传');
     return;
   }
-  const body = { ...form.value, image_url: fileListToURL(imageFiles.value) };
+  const times = Number(form.value.daily_times);
+  if (form.value.frequency === 'daily_once' && (!Number.isInteger(times) || times < 1 || times > 99)) {
+    message.warning('每天弹出次数请填 1 到 99');
+    return;
+  }
+  const body = {
+    ...form.value,
+    frequency: form.value.frequency === 'daily_once' ? 'daily_once' : 'every_enter',
+    daily_times: form.value.frequency === 'daily_once' ? times : 1,
+    image_url: fileListToURL(imageFiles.value),
+  };
   if (editingId.value) {
     await updateBanner(editingId.value, body);
   } else {
@@ -129,7 +142,8 @@ async function toggleEnabled(row: Banner, enabled: boolean) {
     priority: row.priority,
     target: row.target || '',
     image_url: row.image_url || '',
-    frequency: row.frequency || 'every_enter',
+    frequency: row.frequency === 'daily_once' ? 'daily_once' : 'every_enter',
+    daily_times: row.daily_times || 1,
     campaign_id: row.campaign_id || '',
     button_zh_hant: row.button_zh_hant || '',
     button_en: row.button_en || '',
@@ -146,7 +160,7 @@ onMounted(load);
 
 <template>
   <Page
-    description="挂上首页提示窗活动后，图片、跳转和时间跟活动走。按钮文案按语言填写，没填的语言用简体。频率仍是每次进入或每天一次。"
+    description="挂上首页提示窗活动后，图片、跳转和时间跟活动走。按钮文案按语言填写，没填的语言用简体。可以每次进入都弹，也可以改成每天弹指定次数。"
     title="首页提示窗"
   >
     <template #extra>
@@ -155,7 +169,7 @@ onMounted(load);
     <Table
       :columns="[
         { title: '文案', dataIndex: 'copy' },
-        { title: '频率', dataIndex: 'frequency', width: 120 },
+        { title: '展示', dataIndex: 'frequency', width: 120 },
         { title: '优先级', dataIndex: 'priority', width: 90 },
         { title: '开始', dataIndex: 'start_at', width: 200 },
         { title: '结束', dataIndex: 'end_at', width: 200 },
@@ -168,7 +182,7 @@ onMounted(load);
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.dataIndex === 'frequency'">
-          {{ record.frequency === 'daily_once' ? '每天一次' : '每次进入' }}
+          {{ record.frequency === 'daily_once' ? `每天 ${record.daily_times || 1} 次` : '每次进入' }}
         </template>
         <template v-else-if="column.dataIndex === 'enabled'">
           <Switch
@@ -219,14 +233,17 @@ onMounted(load);
             上传
           </Upload>
         </Form.Item>
-        <Form.Item label="展示频率">
+        <Form.Item label="展示方式">
           <Select
             v-model:value="form.frequency"
             :options="[
               { value: 'every_enter', label: '每次进入' },
-              { value: 'daily_once', label: '每天一次' },
+              { value: 'daily_once', label: '每天按次数' },
             ]"
           />
+        </Form.Item>
+        <Form.Item v-if="form.frequency === 'daily_once'" label="每天弹出次数">
+          <InputNumber v-model:value="form.daily_times" :min="1" :max="99" :precision="0" />
         </Form.Item>
         <Form.Item label="启用"><Switch v-model:checked="form.enabled" /></Form.Item>
       </Form>
