@@ -102,11 +102,17 @@ func TestUINewScreensAPIs(t *testing.T) {
 
 	rewards := listOne(t, ts, inviter, "/api/app/v1/campaigns/rewards")
 	items, _ := rewards["items"].([]any)
-	if len(items) != 1 || rewards["fields_confirmed"] != true {
+	if rewards["fields_confirmed"] != true {
 		t.Fatalf("reward items: %#v", rewards)
 	}
-	row := items[0].(map[string]any)
-	if row["kind"] != "friend_invite" || row["amount"] != float64(3) || row["amount_label"] != "+3 次" {
+	var row map[string]any
+	for _, raw := range items {
+		item := raw.(map[string]any)
+		if item["kind"] == "friend_invite" {
+			row = item
+		}
+	}
+	if row == nil || row["amount"] != float64(3) || row["amount_label"] != "+3 次" {
 		t.Fatalf("reward row: %#v", row)
 	}
 	if row["title"] != fmt.Sprintf("好友 %s 通过你的邀请加入了塔塔", inviteeNick) {

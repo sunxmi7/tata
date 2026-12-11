@@ -1,6 +1,7 @@
 package tata
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"testing"
@@ -97,6 +98,76 @@ func TestAdminCampaignTimeWindow(t *testing.T) {
 	}
 	if msg, _ := call(t, ts, "", http.MethodGet, "/api/app/v1/campaigns/"+id, nil); msg != "活动不存在" {
 		t.Fatalf("detail outside window: %s", msg)
+	}
+	must(t, ts, admin.access, http.MethodDelete, "/api/admin/v1/copy/campaigns/"+id, nil)
+	adminList := listOne(t, ts, admin.access, "/api/admin/v1/copy/campaigns")
+	for _, raw := range adminList["items"].([]any) {
+		item := raw.(map[string]any)
+		if item["campaign_id"] == id {
+			t.Fatalf("deleted campaign still listed: %#v", item)
+		}
+	}
+	if msg, _ := call(t, ts, admin.access, http.MethodDelete, "/api/admin/v1/copy/campaigns/"+id, nil); msg != "活动不存在" {
+		t.Fatalf("delete missing: %s", msg)
+	}
+}
+
+func TestAdminCampaignPlatformLinks(t *testing.T) {
+	store, ts := newMergeServer(t)
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	restoreSlot := func() {
+		_, _ = store.Exec(context.Background(), `UPDATE campaigns SET placement='home_popup' WHERE placement='participation_slot' AND campaign_id<>'membership_benefit'`)
+		_, _ = store.Exec(context.Background(), `UPDATE campaigns SET placement='participation_slot', status='ongoing', enabled=true WHERE campaign_id='membership_benefit'`)
+	}
+	restoreSlot()
+	t.Cleanup(restoreSlot)
+	id := fmt.Sprintf("ops_link_%d", time.Now().UnixNano())
+	if msg, _ := call(t, ts, admin.access, http.MethodPost, "/api/admin/v1/copy/campaigns", map[string]any{
+		"campaign_id": id, "title": "跳转活动", "detail_title": "跳转活动", "detail_body": "正文",
+		"status": "ongoing", "enabled": true, "placement": "participation_slot",
+		"jump_type": "web_link", "web_url": "https://example.com/campaign",
+	}); msg != "参与活动位已有活动" {
+		t.Fatalf("second slot: %s", msg)
+	}
+	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/campaigns", map[string]any{
+		"campaign_id": "membership_benefit", "placement": "home_popup",
+	})
+	must(t, ts, admin.access, http.MethodPost, "/api/admin/v1/copy/campaigns", map[string]any{
+		"campaign_id": id, "title": "跳转活动", "detail_title": "跳转活动", "detail_body": "正文",
+		"status": "ongoing", "enabled": true, "placement": "participation_slot",
+		"jump_type": "web_link", "web_url": "https://example.com/campaign",
+	})
+	listBody := listOne(t, ts, "", "/api/app/v1/campaigns")
+	var card map[string]any
+	for _, raw := range listBody["items"].([]any) {
+		item := raw.(map[string]any)
+		if item["id"] == id {
+			card = item
+		}
+	}
+	if card == nil || card["jump_type"] != "web_link" || card["web_url"] != "https://example.com/campaign" || card["ios_page"] != nil {
+		t.Fatalf("list links: %#v", card)
+	}
+	detail := listOne(t, ts, "", "/api/app/v1/campaigns/"+id)
+	if detail["web_url"] != card["web_url"] || detail["participation_method"] != nil {
+		t.Fatalf("detail links: %#v", detail)
+	}
+	if msg, _ := call(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/campaigns", map[string]any{
+		"campaign_id": id, "title": "跳转活动", "jump_type": "web_link", "web_url": "javascript:alert(1)",
+	}); msg != "跳转链接不正确" {
+		t.Fatalf("bad link: %s", msg)
+	}
+	if msg, _ := call(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/campaigns", map[string]any{
+		"campaign_id": id, "jump_type": "app_page", "ios_page": "https://example.com",
+	}); msg != "页面名不正确" {
+		t.Fatalf("page name: %s", msg)
+	}
+	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/campaigns", map[string]any{
+		"campaign_id": id, "title": "跳转活动", "jump_type": "app_page", "ios_page": "MembershipDetail", "android_page": "membership_detail",
+	})
+	detail = listOne(t, ts, "", "/api/app/v1/campaigns/"+id)
+	if detail["jump_type"] != "app_page" || detail["web_url"] != nil || detail["ios_page"] != "MembershipDetail" {
+		t.Fatalf("app page: %#v", detail)
 	}
 }
 

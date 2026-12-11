@@ -207,7 +207,6 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/app/v1/messages/{id}/read", a.h(a.appReadMessage))
 	mux.HandleFunc("GET /api/app/v1/redeem/records", a.h(a.appRedeemRecords))
 	mux.HandleFunc("GET /api/app/v1/campaigns", a.h(a.appCampaigns))
-	mux.HandleFunc("GET /api/app/v1/campaigns/participations", a.h(a.appCampaignParticipations))
 	mux.HandleFunc("GET /api/app/v1/campaigns/rewards", a.h(a.appCampaignRewards))
 	mux.HandleFunc("GET /api/app/v1/campaigns/{id}", a.h(a.appCampaign))
 	mux.HandleFunc("GET /api/app/v1/help/categories", a.h(a.appHelpCategories))

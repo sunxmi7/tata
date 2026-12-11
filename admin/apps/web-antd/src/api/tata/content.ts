@@ -59,6 +59,11 @@ export interface Banner {
   enabled?: boolean;
   image_url?: string | null;
   frequency?: 'every_enter' | 'daily_once' | string;
+  campaign_id?: string | null;
+  button_zh_hant?: string;
+  button_en?: string;
+  button_ja?: string;
+  button_ko?: string;
 }
 
 export interface TataCard {

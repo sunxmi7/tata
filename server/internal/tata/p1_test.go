@@ -72,48 +72,35 @@ func TestAppP1RedeemRecordsCampaignsHelp(t *testing.T) {
 	}
 
 	t.Cleanup(func() {
-		_, _ = store.Exec(context.Background(), `UPDATE campaigns SET status='ongoing', enabled=true WHERE campaign_id IN ('friend_invite','membership_benefit')`)
+		_, _ = store.Exec(context.Background(), `UPDATE campaigns SET status='ongoing', enabled=true WHERE campaign_id='membership_benefit'`)
 	})
 
 	list := listOne(t, ts, "", "/api/app/v1/campaigns")
 	cards, _ := list["items"].([]any)
-	if len(cards) < 2 || list["empty_title"] != "暂时没有可参与的活动" || list["footnote"] != "活动规则与奖励以活动详情页为准" {
+	if len(cards) != 1 || list["empty_title"] != "暂时没有可参与的活动" || list["footnote"] != "活动规则与奖励以活动详情页为准" {
 		t.Fatalf("campaign list: %#v", list)
 	}
 	first := cards[0].(map[string]any)
-	second := cards[1].(map[string]any)
-	if first["id"] != "friend_invite" || first["title"] != "邀请好友，一起探索" || first["subtitle"] != "分享塔塔，查看邀请进度与奖励" {
-		t.Fatalf("invite card: %#v", first)
+	if first["id"] != "membership_benefit" || first["placement"] != "participation_slot" || first["title"] != "参与活动，领取会员体验" || first["entry_label"] != "查看活动" || first["entry_enabled"] != true {
+		t.Fatalf("membership card: %#v", first)
 	}
-	if first["status"] != "ongoing" || first["badge"] != "好友邀请" || first["entry_label"] != "查看活动" || first["entry_enabled"] != true {
-		t.Fatalf("invite entry: %#v", first)
-	}
-	if second["id"] != "membership_benefit" || second["title"] != "参与活动，领取会员体验" || second["badge"] != "" || second["entry_label"] != "查看活动" {
-		t.Fatalf("membership card: %#v", second)
+	if msg, _ := call(t, ts, "", http.MethodGet, "/api/app/v1/campaigns/friend_invite", nil); msg != "活动不存在" {
+		t.Fatalf("invite is not a campaign: %s", msg)
 	}
 
-	if _, err := store.Exec(t.Context(), `UPDATE campaigns SET status='ended' WHERE campaign_id='friend_invite'`); err != nil {
+	if _, err := store.Exec(t.Context(), `UPDATE campaigns SET status='ended' WHERE campaign_id='membership_benefit'`); err != nil {
 		t.Fatal(err)
 	}
 	list = listOne(t, ts, token, "/api/app/v1/campaigns")
 	cards, _ = list["items"].([]any)
 	first = cards[0].(map[string]any)
-	second = cards[1].(map[string]any)
 	if first["status"] != "ended" || first["badge"] != "已结束" || first["entry_label"] != "活动已结束" || first["entry_enabled"] != false {
 		t.Fatalf("ended card: %#v", first)
 	}
-	if second["status"] != "ongoing" || second["entry_label"] != "查看活动" {
-		t.Fatalf("live card after one ended: %#v", second)
+	if _, err := store.Exec(t.Context(), `UPDATE campaigns SET status='ongoing' WHERE campaign_id='membership_benefit'`); err != nil {
+		t.Fatal(err)
 	}
 
-	detail := listOne(t, ts, "", "/api/app/v1/campaigns/friend_invite")
-	if detail["title"] != "好友邀请" || detail["body_status"] != "pending" || detail["detail_delivered"] != false {
-		t.Fatalf("invite detail: %#v", detail)
-	}
-	body := fmt.Sprint(detail["body"])
-	if body != "详情页不在本次交付范围。奖励、条件与有效期以活动配置为准。" {
-		t.Fatalf("invite body: %s", body)
-	}
 	member := listOne(t, ts, token, "/api/app/v1/campaigns/membership_benefit")
 	if member["title"] != "会员福利" || member["body"] != "详情页不在本次交付范围。不预写未确认的会员时长或领取门槛。" {
 		t.Fatalf("membership detail: %#v", member)
@@ -125,33 +112,31 @@ func TestAppP1RedeemRecordsCampaignsHelp(t *testing.T) {
 		t.Fatalf("missing campaign: %s", msg)
 	}
 
-	if _, err := store.Exec(t.Context(), `UPDATE campaigns SET enabled=false`); err != nil {
+	if _, err := store.Exec(t.Context(), `UPDATE campaigns SET enabled=false WHERE campaign_id='membership_benefit'`); err != nil {
 		t.Fatal(err)
 	}
 	list = listOne(t, ts, token, "/api/app/v1/campaigns")
 	cards, _ = list["items"].([]any)
-	if len(cards) != 0 || list["empty_title"] != "暂时没有可参与的活动" || list["empty_hint"] != "稍后再来看看" {
-		t.Fatalf("empty campaigns: %#v", list)
+	if len(cards) != 1 || cards[0].(map[string]any)["entry_enabled"] != false || list["empty_hint"] != "稍后再来看看" {
+		t.Fatalf("disabled slot still listed: %#v", list)
 	}
-	if msg, _ := call(t, ts, token, http.MethodGet, "/api/app/v1/campaigns/friend_invite", nil); msg != "活动不存在" {
+	if msg, _ := call(t, ts, token, http.MethodGet, "/api/app/v1/campaigns/membership_benefit", nil); msg != "活动不存在" {
 		t.Fatalf("disabled campaign: %s", msg)
 	}
 
-	if msg, _ := call(t, ts, "", http.MethodGet, "/api/app/v1/campaigns/participations", nil); msg != "401" {
-		t.Fatalf("anon participations: %s", msg)
-	}
-	part := listOne(t, ts, token, "/api/app/v1/campaigns/participations")
-	partItems, _ := part["items"].([]any)
-	if len(partItems) != 0 || part["fields_confirmed"] != false || part["empty_title"] != "暂无参与记录" {
-		t.Fatalf("participations: %#v", part)
-	}
-	if !strings.Contains(fmt.Sprint(part["placeholder_note"]), "不展示伪造记录") {
-		t.Fatalf("participation note: %#v", part)
-	}
 	rewards := listOne(t, ts, token, "/api/app/v1/campaigns/rewards")
 	rewardItems, _ := rewards["items"].([]any)
-	if len(rewardItems) != 0 || rewards["empty_title"] != "暂无奖励记录" || rewards["fields_confirmed"] != true {
+	if rewards["fields_confirmed"] != true || rewards["empty_title"] != "暂无奖励记录" || len(rewardItems) != 3 {
 		t.Fatalf("rewards: %#v", rewards)
+	}
+	if rewardItems[0].(map[string]any)["kind"] != "campaign" || rewardItems[0].(map[string]any)["title"] != "二次额度礼" || rewardItems[0].(map[string]any)["amount"] != float64(10) {
+		t.Fatalf("newest reward: %#v", rewardItems[0])
+	}
+	if rewardItems[1].(map[string]any)["kind"] != "campaign" || rewardItems[1].(map[string]any)["title"] != "新春钻石礼" || rewardItems[1].(map[string]any)["amount"] != float64(60) {
+		t.Fatalf("older campaign reward: %#v", rewardItems[1])
+	}
+	if rewardItems[2].(map[string]any)["kind"] != "newbie" || rewardItems[2].(map[string]any)["title"] != "新人体验" {
+		t.Fatalf("newbie reward: %#v", rewardItems[2])
 	}
 	if strings.Contains(fmt.Sprint(rewards["placeholder_note"]), "28.8") {
 		t.Fatalf("reward promise: %#v", rewards)
@@ -241,7 +226,7 @@ func TestPublicCatalogNoToken(t *testing.T) {
 		"/api/app/v1/banners",
 		"/api/app/v1/tarotists",
 		"/api/app/v1/campaigns",
-		"/api/app/v1/campaigns/friend_invite",
+		"/api/app/v1/campaigns/membership_benefit",
 		"/api/app/v1/help/categories",
 		"/api/app/v1/help/articles",
 		"/api/app/v1/help/articles/how_to_start",

@@ -10,7 +10,7 @@
 
 2026-10-28 起 App P0 壳层路径包括：`GET/PUT /api/app/v1/profile`（name/bio/avatar_url、account_display）、`GET /api/app/v1/explore/topics`（11 个探索主题、22 套牌阵）、`POST /api/app/v1/redeem`、`GET /api/app/v1/wallet/ledger`、`POST /api/app/v1/uploads`、`POST /api/app/v1/wishlist`、`POST /api/app/v1/feedback`、`GET/PUT /api/app/v1/notification-preferences`。额度账本的 UI 展示名为「额度」（`display_label`）。
 
-同日 App P1：`GET /api/app/v1/redeem/records`、`GET /api/app/v1/campaigns`、`GET /api/app/v1/campaigns/{id}`、`GET /api/app/v1/campaigns/participations`、`GET /api/app/v1/campaigns/rewards`、`GET /api/app/v1/help/categories`、`GET /api/app/v1/help/articles`（`category`、`q`）、`GET /api/app/v1/help/articles/{id}`。兑换记录、活动详情、参与记录、奖励记录仍是占位：列表可为空，不编造记录。帮助中心按文字稿只保留「使用与占卜」「账号与设置」两类，正文已写入。
+同日 App P1：`GET /api/app/v1/redeem/records`、`GET /api/app/v1/campaigns`、`GET /api/app/v1/campaigns/{id}`、`GET /api/app/v1/campaigns/rewards`、`GET /api/app/v1/help/categories`、`GET /api/app/v1/help/articles`（`category`、`q`）、`GET /api/app/v1/help/articles/{id}`。兑换记录、活动详情、奖励记录仍是占位：列表可为空，不编造记录。帮助中心按文字稿只保留「使用与占卜」「账号与设置」两类，正文已写入。
 
 2026-11-06 重启推送（Q-B1 作废）：新增 `POST /api/app/v1/push/register`（上报个推 CID）、`GET /api/app/v1/messages`（消息中心/站内信）、`POST /api/app/v1/messages/{id}/read`，以及管理端 `POST /api/admin/v1/push/broadcast`（群发）。今日/明日抽牌仍走 App 本地通知；优惠/活动走个推（GeTui）服务端下发，只推给 `messages_enabled=true` 的设备。个推凭证在 `server/manifest/config/config.yaml` 的 `getui`（`enabled=false` 时只落站内信、不真连）。
 
@@ -60,7 +60,7 @@ App 路由现为 **76** 条（含公开 `GET /uploads/{name}`）、完整契约 
 2026-11-16 对照新 UI 补接口：
 - **个人档案**：`PUT /profile` 性别入库为女性 / 男性 / 其他 / 不愿透露；另接受「女」「男」。新增 `explore_preferences`（八项多选）。
 - **用户协议**：公开 `GET /legal`，正文读仓库 `server/internal/tata/legal/*.md`（五语），按语言头返回；管理端只读 `GET /copy/legal`，不可写。
-- **好友邀请**：`GET /invites` 返回 public_id；登录可带 `invite_code`，或 `POST /invites/accept`。成功给邀请人 +3 次。`GET /campaigns/rewards` 返回真实到账，fields_confirmed=true。参与记录仍占位。
+- **好友邀请**：`GET /invites` 返回 public_id；登录可带 `invite_code`，或 `POST /invites/accept`。成功给邀请人 +3 次。`GET /campaigns/rewards` 返回真实到账，fields_confirmed=true。
 - **78 张牌**：`GET /cards?deck=` 对应「查看全部 78 张」。
 - **自定义塔罗牌**：`GET/POST /custom-decks`、`GET/PUT /custom-decks/{id}`、`POST .../use`。图片 `POST /uploads?folder=custom`。
 - **年运分享**：`GET /yearly-reports/{id}/share` 给分享图品牌/标题/昵称/报告正文，不编造关键词。

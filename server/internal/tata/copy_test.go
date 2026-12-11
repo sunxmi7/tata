@@ -21,7 +21,7 @@ func TestAdminCopyConfigurable(t *testing.T) {
 		_, _ = store.Exec(context.Background(), `DELETE FROM deck_faces WHERE deck_code='rider-waite' AND card_id IN (0,1)`)
 		_ = store.seedCards(context.Background())
 		_, _ = store.Exec(context.Background(), `UPDATE help_articles SET body='待确认', body_status='pending' WHERE article_id='how_to_start'`)
-		_, _ = store.Exec(context.Background(), `UPDATE campaigns SET detail_body='详情页不在本次交付范围。奖励、条件与有效期以活动配置为准。', detail_status='pending', enabled=true WHERE campaign_id='friend_invite'`)
+		_, _ = store.Exec(context.Background(), `UPDATE campaigns SET detail_body='详情页不在本次交付范围。不预写未确认的会员时长或领取门槛。', detail_status='pending', enabled=true, status='ongoing' WHERE campaign_id='membership_benefit'`)
 	})
 
 	var yearID int64
@@ -200,9 +200,9 @@ func TestAdminCopyConfigurable(t *testing.T) {
 	}
 
 	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/campaigns", map[string]any{
-		"campaign_id": "friend_invite", "detail_body": "邀请一位朋友即可查看进度。",
+		"campaign_id": "membership_benefit", "detail_body": "邀请一位朋友即可查看进度。",
 	})
-	detail := listOne(t, ts, token, "/api/app/v1/campaigns/friend_invite")
+	detail := listOne(t, ts, token, "/api/app/v1/campaigns/membership_benefit")
 	if detail["body_status"] != "ready" || detail["detail_delivered"] != true || detail["body"] != "邀请一位朋友即可查看进度。" {
 		t.Fatalf("campaign copy: %#v", detail)
 	}

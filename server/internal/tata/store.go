@@ -630,8 +630,7 @@ CREATE TABLE IF NOT EXISTS app_message_reads (
 	if err != nil {
 		return err
 	}
-	// App UI P1. Campaign detail and FAQ bodies stay pending; row fields for
-	// participations and rewards are not created until the placeholder screens confirm them.
+	// App UI P1. Campaign detail and FAQ bodies stay pending until copy is confirmed.
 	_, err = s.Exec(ctx, `
 CREATE TABLE IF NOT EXISTS campaigns (
   campaign_id TEXT PRIMARY KEY,
@@ -1161,6 +1160,24 @@ ALTER TABLE banners ADD COLUMN IF NOT EXISTS frequency TEXT NOT NULL DEFAULT 'ev
 ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS start_at TIMESTAMPTZ;
 ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS end_at TIMESTAMPTZ;
 ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS ios_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS android_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS placement TEXT NOT NULL DEFAULT 'home_popup';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS jump_type TEXT NOT NULL DEFAULT 'web_link';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS web_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS ios_page TEXT NOT NULL DEFAULT '';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS android_page TEXT NOT NULL DEFAULT '';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS participation_method TEXT NOT NULL DEFAULT '';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS participation_condition TEXT NOT NULL DEFAULT '';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS reward_text TEXT NOT NULL DEFAULT '';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS validity_text TEXT NOT NULL DEFAULT '';
+ALTER TABLE banners ADD COLUMN IF NOT EXISTS campaign_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE banners ADD COLUMN IF NOT EXISTS button_zh_hant TEXT NOT NULL DEFAULT '';
+ALTER TABLE banners ADD COLUMN IF NOT EXISTS button_en TEXT NOT NULL DEFAULT '';
+ALTER TABLE banners ADD COLUMN IF NOT EXISTS button_ja TEXT NOT NULL DEFAULT '';
+ALTER TABLE banners ADD COLUMN IF NOT EXISTS button_ko TEXT NOT NULL DEFAULT '';
+UPDATE campaigns SET placement='participation_slot' WHERE campaign_id='membership_benefit';
+DELETE FROM campaigns WHERE campaign_id='friend_invite';
 ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS price_amount_minor BIGINT;
 ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS price_currency TEXT NOT NULL DEFAULT '';
 ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS deck_code TEXT NOT NULL DEFAULT '';
@@ -1176,7 +1193,17 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'banners_frequency_chk') THEN
     ALTER TABLE banners ADD CONSTRAINT banners_frequency_chk CHECK (frequency IN ('every_enter','daily_once'));
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'campaigns_placement_chk') THEN
+    ALTER TABLE campaigns ADD CONSTRAINT campaigns_placement_chk CHECK (placement IN ('home_popup','participation_slot'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'campaigns_jump_type_chk') THEN
+    ALTER TABLE campaigns ADD CONSTRAINT campaigns_jump_type_chk CHECK (jump_type IN ('web_link','app_page'));
+  END IF;
 END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS campaigns_one_participation_slot
+  ON campaigns ((true)) WHERE placement = 'participation_slot';
+CREATE UNIQUE INDEX IF NOT EXISTS banners_one_campaign
+  ON banners (campaign_id) WHERE campaign_id <> '';
 `); err != nil {
 		return err
 	}
@@ -1234,7 +1261,21 @@ COMMENT ON COLUMN banners.frequency IS 'every_enter 每次进入；daily_once �
 COMMENT ON TABLE campaigns IS '探索「参与活动」。对应 GET /campaigns；detail_status=pending 时正文未定稿。';
 COMMENT ON COLUMN campaigns.start_at IS '投放开始，空表示不限制。';
 COMMENT ON COLUMN campaigns.end_at IS '投放结束，空表示不限制。';
-COMMENT ON COLUMN campaigns.image_url IS '列表/详情素材图。';
+COMMENT ON COLUMN campaigns.image_url IS '列表/详情素材图。首页提示窗挂上这条活动时也用这张图。';
+COMMENT ON COLUMN campaigns.placement IS 'home_popup 首页提示窗，可多条；participation_slot 参与活动页那一张，同时只有一条。';
+COMMENT ON COLUMN campaigns.jump_type IS 'web_link 两端共用一个网页；app_page 打开 App 内页面，两端页面名分开填。';
+COMMENT ON COLUMN campaigns.web_url IS 'jump_type=web_link 时的共用网址。';
+COMMENT ON COLUMN campaigns.ios_page IS 'jump_type=app_page 时的 iOS 页面名。';
+COMMENT ON COLUMN campaigns.android_page IS 'jump_type=app_page 时的 Android 页面名。';
+COMMENT ON COLUMN campaigns.participation_method IS '参与方式，只展示。';
+COMMENT ON COLUMN campaigns.participation_condition IS '参与条件，只展示。';
+COMMENT ON COLUMN campaigns.reward_text IS '奖励文案，只展示。';
+COMMENT ON COLUMN campaigns.validity_text IS '有效期文案，只展示。';
+COMMENT ON COLUMN banners.campaign_id IS '挂上的首页提示窗活动。空表示旧提示窗，仍用自己的图和 target。';
+COMMENT ON COLUMN banners.button_zh_hant IS '按钮繁体。空则用 copy。';
+COMMENT ON COLUMN banners.button_en IS '按钮英语。空则用 copy。';
+COMMENT ON COLUMN banners.button_ja IS '按钮日语。空则用 copy。';
+COMMENT ON COLUMN banners.button_ko IS '按钮韩语。空则用 copy。';
 COMMENT ON TABLE readings IS '一次解读。对应 /readings*。type=normal/tarotist/explore/daily。';
 COMMENT ON COLUMN readings.type IS 'normal 普通、tarotist 占卜师、explore 探索、daily 今日一牌。';
 COMMENT ON COLUMN readings.theme_key IS '探索主题键。创建时可写；选阵后若为空则从 spreads.theme_key 回填。yes_or_no/either_or 为此刻抉择，其余为主题占卜。';
@@ -1540,19 +1581,17 @@ func (s *Store) seed(ctx context.Context) error {
 }
 
 func (s *Store) seedCampaigns(ctx context.Context) error {
+	var n int
+	if err := s.QueryRow(ctx, `SELECT count(*) FROM campaigns`).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
 	campaigns := []struct {
 		id, title, subtitle, badge, detailTitle, detailBody string
 		order                                               int
 	}{
-		{
-			"friend_invite",
-			"邀请好友，一起探索",
-			"分享塔塔，查看邀请进度与奖励",
-			"好友邀请",
-			"好友邀请",
-			"详情页不在本次交付范围。奖励、条件与有效期以活动配置为准。",
-			1,
-		},
 		{
 			"membership_benefit",
 			"参与活动，领取会员体验",
@@ -1564,8 +1603,8 @@ func (s *Store) seedCampaigns(ctx context.Context) error {
 		},
 	}
 	for _, c := range campaigns {
-		if _, err := s.Exec(ctx, `INSERT INTO campaigns(campaign_id, title, subtitle, badge, detail_title, detail_body, detail_status, status, sort_order, enabled)
-			VALUES ($1,$2,$3,$4,$5,$6,'pending','ongoing',$7,true)
+		if _, err := s.Exec(ctx, `INSERT INTO campaigns(campaign_id, title, subtitle, badge, detail_title, detail_body, detail_status, status, sort_order, enabled, placement)
+			VALUES ($1,$2,$3,$4,$5,$6,'pending','ongoing',$7,true,'participation_slot')
 			ON CONFLICT (campaign_id) DO NOTHING`,
 			c.id, c.title, c.subtitle, c.badge, c.detailTitle, c.detailBody, c.order); err != nil {
 			return err

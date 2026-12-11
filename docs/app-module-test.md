@@ -376,12 +376,11 @@
 
 ## 13. 参与活动
 
-列表/详情公开。参与记录、奖励记录必须登录。
+列表/详情公开。奖励记录必须登录。没有参与记录接口。
 
-- [ ] `GET /api/app/v1/campaigns`：种子两条 friend_invite、membership_benefit；不带 token 也能过
-- [ ] `GET /api/app/v1/campaigns/friend_invite`：详情 detail_status=pending，不要期望完整规则
-- [ ] `GET /api/app/v1/campaigns/participations`：空列表 + 占位说明
-- [ ] `GET /api/app/v1/campaigns/rewards`：空列表 + 占位说明
+- [ ] `GET /api/app/v1/campaigns`：只返回当前参与活动位；不带 token 也能过
+- [ ] `GET /api/app/v1/campaigns/membership_benefit`：可打开时返回详情
+- [ ] `GET /api/app/v1/campaigns/rewards`：登录后返回好友邀请、新人体验、额度兑换码
 
 ---
 

@@ -61,7 +61,7 @@ info:
 
     也可以先 `POST /api/app/v1/iap/orders`，`channel` 显式传 `alipay`，拿到 `order_uuid` 后再 prepay。直接 prepay 传 `sku_code` 会自己建单。`/iap/orders` 不返回 `order_str`。省略 `channel` 时建单默认为 `apple_iap`（App Store 内购）。
     - 恢复购买受 `iap_settings.restore_hook_enabled` 控制（种子默认 true）。`restore_required_first_pack` 只回传，当前 handler 不据此拦截。
-    - App P1 占位：兑换记录行字段、活动详情、参与记录、奖励记录均未定稿。列表为空数组，不编造记录。帮助中心按文字稿只保留「使用与占卜」「账号与设置」两类，正文已写入。**Q-B1 已拍砍（2026-11-02）**：不注册 `POST /api/app/v1/push/register`；通知仅 `notification-preferences` + 客户端本地/OS 提醒。
+    - App P1 占位：兑换记录行字段、活动详情、奖励记录均未定稿。列表为空数组，不编造记录。帮助中心按文字稿只保留「使用与占卜」「账号与设置」两类，正文已写入。**Q-B1 已拍砍（2026-11-02）**：不注册 `POST /api/app/v1/push/register`；通知仅 `notification-preferences` + 客户端本地/OS 提醒。
     - 活动列表与帮助中心的「加载失败，请重试」是客户端在请求失败后的状态，重试同一 GET。服务端沿用现有 `code=1` 包络，不另开错误体。
 servers:
   - url: http://127.0.0.1:8080
@@ -86,7 +86,7 @@ tags:
   - name: 钱包兑换
     description: 兑换码核销、兑换记录与额度流水。兑换码可绑 iap_skus（会员/额度包/年运/牌组）或裸额度。兑换记录行字段仍待确认。
   - name: 活动
-    description: 参与活动列表。详情、参与记录、奖励记录在设计包里仍是占位，不编造奖励承诺。
+    description: 参与活动列表、详情与奖励记录。没有参与记录接口。
   - name: 帮助
     description: 帮助中心分类、搜索与问题详情。当前是使用与占卜、账号与设置两类，正文已写入。
   - name: 反馈心愿
@@ -1279,7 +1279,39 @@ components:
         frequency:
           type: string
           enum: [every_enter, daily_once]
-          description: 展示频率。每次进入 / 每天一次。
+          description: 展示频率。每次进入 / 每天一次。由客户端执行，服务端不计展示次数。
+        campaign_id:
+          type: string
+          nullable: true
+          description: 挂上的首页提示窗活动。空为 null，表示旧提示窗。
+        button_text:
+          type: string
+          description: 按 Accept-Language / X-Language 解析出的按钮文案。对应语言为空时回退 copy。
+        button_zh_hant:
+          type: string
+          description: 繁体按钮文案。
+        button_en:
+          type: string
+          description: 英文按钮文案。
+        button_ja:
+          type: string
+          description: 日文按钮文案。
+        button_ko:
+          type: string
+          description: 韩文按钮文案。
+        jump_type:
+          type: string
+          enum: [web_link, app_page]
+          description: 仅挂了活动时返回。跳转以活动为准，不用 target。
+        web_url:
+          type: string
+          nullable: true
+        ios_page:
+          type: string
+          nullable: true
+        android_page:
+          type: string
+          nullable: true
     BannerBody:
       type: object
       additionalProperties: false
@@ -1308,6 +1340,17 @@ components:
           type: string
           enum: [every_enter, daily_once]
           description: 默认 every_enter。
+        campaign_id:
+          type: string
+          description: 可选。必须是已有的首页提示窗活动，且活动已上传图片。一条活动只能挂一个提示窗。挂上后图和时间以活动为准。
+        button_zh_hant:
+          type: string
+        button_en:
+          type: string
+        button_ja:
+          type: string
+        button_ko:
+          type: string
         push:
           type: boolean
           description: 仅新建时生效。true 时额外落一条广播站内信并按配置下发个推。
@@ -5237,7 +5280,7 @@ components:
       properties:
         items:
           type: array
-          description: 无启用活动时为空数组。已结束的活动仍在列表中，用 status=ended 区分。
+          description: 最多一条，即当前参与活动位。没有占位时为空数组。未开始、停用、已结束仍返回这一条，用 entry_enabled=false 区分。
           items:
             $ref: "#/components/schemas/CampaignCard"
         empty_title:
@@ -5257,7 +5300,7 @@ components:
       properties:
         id:
           type: string
-          example: friend_invite
+          example: membership_benefit
           description: 活动 id。
         title:
           type: string
@@ -5271,13 +5314,37 @@ components:
           description: ongoing 进行中，ended 已结束。
         badge:
           type: string
-          description: 进行中用活动角标，可为空。已结束固定为「已结束」。
+          description: 可打开时用活动角标，可为空。不可打开且角标为空时为「已结束」。
         entry_label:
           type: string
           description: 进行中为「查看活动」，已结束为「活动已结束」。
         entry_enabled:
           type: boolean
-          description: 是否可点进详情。已结束为 false。
+          description: 可打开时为 true。未开始、停用、已结束为 false，按钮仍可点，客户端只提示活动已结束。
+        placement:
+          type: string
+          enum: [participation_slot]
+          description: 参与活动页那一张。首页提示窗活动不出现在这个列表。
+        jump_type:
+          type: string
+          enum: [web_link, app_page]
+          description: web_link 是两端共用的网页。app_page 是 App 内页面，两端页面名分开。
+        web_url:
+          type: string
+          nullable: true
+          description: web_link 的共用网址。app_page 时为 null。
+        ios_page:
+          type: string
+          nullable: true
+          description: app_page 的 iOS 页面名。空或另一种类型时为 null。
+        android_page:
+          type: string
+          nullable: true
+          description: app_page 的 Android 页面名。空或另一种类型时为 null。
+        image_url:
+          type: string
+          nullable: true
+          description: 活动图。空为 null。
     CampaignDetail:
       type: object
       description: 详情屏仍是占位。body 只复述占位文案，不含奖励数额、会员时长或领取门槛。
@@ -5308,29 +5375,51 @@ components:
         detail_delivered:
           type: boolean
           description: 详情未交付时为 false。
-    PlaceholderList:
-      type: object
-      description: 参与记录占位。字段未确认，items 恒为空数组。
-      properties:
-        items:
-          type: array
-          maxItems: 0
-          description: 恒为空数组，不编造参与记录。
-          items:
-            type: object
-        empty_title:
+        jump_type:
           type: string
-          description: 空列表标题。
-        placeholder_note:
+          enum: [web_link, app_page]
+        web_url:
           type: string
-          description: 占位说明。
-        fields_confirmed:
-          type: boolean
-          enum: [false]
-          description: 恒为 false。
+          nullable: true
+        ios_page:
+          type: string
+          nullable: true
+        android_page:
+          type: string
+          nullable: true
+        participation_method:
+          type: string
+          nullable: true
+          description: 参与方式。空为 null，只展示。
+        participation_condition:
+          type: string
+          nullable: true
+          description: 参与条件。空为 null，只展示。
+        reward_text:
+          type: string
+          nullable: true
+          description: 奖励文案。空为 null，只展示。
+        validity_text:
+          type: string
+          nullable: true
+          description: 有效期文案。空为 null，只展示。
+        image_url:
+          type: string
+          nullable: true
+          description: 活动图。空为 null。
+        start_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 开始时间。空为 null，表示不限制。
+        end_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 结束时间。空为 null，表示不限制。
     CampaignRewardList:
       type: object
-      description: 奖励记录。当前仅好友邀请到账，不编造未发生的邀请。
+      description: 奖励记录。合并好友邀请、新人体验和额度兑换码，按时间倒序，最多 100 条。
       properties:
         items:
           type: array
@@ -5352,18 +5441,21 @@ components:
           format: int64
         kind:
           type: string
-          enum: [friend_invite]
+          enum: [friend_invite, newbie, campaign]
+          description: friend_invite 好友邀请，newbie 新人体验，campaign 额度兑换码。
         title:
           type: string
-          description: 例如「好友 小星星 通过你的邀请加入了塔塔」。未填姓名时用「新朋友」。
+          description: 邀请为「好友 {name} 通过你的邀请加入了塔塔」。新人体验为「新人体验」。兑换码用权益名，空则「活动奖励」。
         friend_name:
           type: string
+          nullable: true
+          description: 仅好友邀请有姓名。其他类型为 null。
         avatar_url:
           type: string
           nullable: true
         amount:
           type: integer
-          description: 到账次数，邀请固定为 3。
+          description: 到账次数。邀请按该条奖励，新人体验为注册赠送次数，兑换码为额度数量。
         unit:
           type: string
           enum: [count]
@@ -6409,7 +6501,10 @@ paths:
       tags: [占卜解读]
       operationId: appListBanners
       summary: 当前首页提示窗
-      description: 公开，不需要登录。只返回 start_at <= now < end_at，按 priority、id 降序。
+      description: |
+        公开，不需要登录。只返回启用中且 start_at <= now < end_at 的提示窗，按 priority、id 降序。
+        挂了活动时，活动必须是首页提示窗、启用、进行中，且在活动时间窗口内；图和跳转用活动上的，button_text 按语言取按钮文案，空则回退 copy。
+        没挂活动的旧提示窗仍用自己的图、文案和 target。
       responses:
         "200":
           description: data 为提示窗数组。
@@ -8401,10 +8496,10 @@ paths:
       operationId: appCampaigns
       summary: 参与活动列表
       description: |
-        公开，不需要登录。条目含标题、副文、状态、角标和入口。
-        status=ongoing 时 entry_label=查看活动；status=ended 时角标为「已结束」、entry_label=活动已结束、entry_enabled=false。
-        无启用活动时 items 为空，empty_title=暂时没有可参与的活动。不返回奖励数额。
-        加载失败沿用 code=1，客户端展示「加载失败，请重试」并重试本接口。
+        公开，不需要登录。只返回当前参与活动位那一条，placement=participation_slot。首页提示窗不在这个列表。没有占位时 items 为空。
+        进行中且在时间窗口内：entry_label=查看活动，entry_enabled=true。未开始、停用、已结束仍返回这一条：entry_enabled=false，entry_label=活动已结束；角标为空时 badge=已结束。
+        跳转字段为 jump_type、web_url、ios_page、android_page。web_link 用 web_url，页面名为 null；app_page 用两个页面名，web_url 为 null。
+        不返回奖励数额。加载失败沿用 code=1，客户端展示「加载失败，请重试」并重试本接口。
       responses:
         "200":
           description: data 为 CampaignList。
@@ -8419,30 +8514,6 @@ paths:
                           data:
                             $ref: "#/components/schemas/CampaignList"
                   - $ref: "#/components/schemas/ErrorEnvelope"
-  /api/app/v1/campaigns/participations:
-    get:
-      tags: [活动]
-      operationId: appCampaignParticipations
-      summary: 参与记录
-      parameters:
-        - $ref: "#/components/parameters/Authorization"
-      description: 必须登录。占位屏。items 恒为空数组，fields_confirmed=false。不展示伪造记录。
-      responses:
-        "200":
-          description: data 为 PlaceholderList。
-          content:
-            application/json:
-              schema:
-                oneOf:
-                  - allOf:
-                      - $ref: "#/components/schemas/SuccessMeta"
-                      - type: object
-                        properties:
-                          data:
-                            $ref: "#/components/schemas/PlaceholderList"
-                  - $ref: "#/components/schemas/ErrorEnvelope"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
   /api/app/v1/campaigns/rewards:
     get:
       tags: [活动]
@@ -8451,8 +8522,8 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Authorization"
       description: |
-        必须登录。返回真实邀请到账，不编造。每条为「好友 {name} 通过你的邀请加入了塔塔」+3 次。
-        无记录时 items 为空数组，empty_title=暂无奖励记录，fields_confirmed=true。
+        必须登录。合并好友邀请、已发放的新人体验、额度兑换码，按时间倒序，最多 100 条。不编造未发生的记录。
+        无记录时 items 为空数组，empty_title=暂无奖励记录，fields_confirmed=true。页面上的「已获得 X 次」只加好友邀请，由客户端计算。
       responses:
         "200":
           description: data 为 CampaignRewardList。
@@ -8475,15 +8546,15 @@ paths:
       operationId: appCampaign
       summary: 活动详情
       description: |
-        公开，不需要登录。详情不在本次交付范围。body 为占位文案，detail_delivered=false。
-        不预写奖励、条件、有效期数字、会员时长或领取门槛。未知 id 的 message=活动不存在。
+        公开，不需要登录。只返回可打开的活动：启用、status=ongoing、且在开始结束时间内。未开始、停用、已结束、未知 id、friend_invite 都是 message=活动不存在。
+        跳转字段为 jump_type、web_url、ios_page、android_page。参与方式、条件、奖励、有效期只展示，空为 null。未定稿时 detail_delivered=false。
       parameters:
         - name: id
           in: path
           required: true
           schema:
             type: string
-          example: friend_invite
+          example: membership_benefit
       responses:
         "200":
           description: 成功为 CampaignDetail；不存在为 ErrorEnvelope。
@@ -9924,7 +9995,7 @@ paths:
       tags: [管理端内容]
       operationId: adminPutCopy
       summary: 保存运营文案
-      description: 需要 role=admin。yearly 写 app_config；cards 写 cards 表（yi/thumbnail）与模板/默认图；decks 写牌组风格（name/back_url/description/tags；cover_url|thumbnail 为可选残留，管理端 UI 不再上传封面）与可选 faces[{card_id,image_url}]（写入 deck_faces，至少保留一套启用）；help 可改分类名和排序，或改已有问题的标题、正文、排序；campaigns 更新已有表。contact 写 app_config 的 contact.wechat_qr，请求体 wechat_qr_url 为 /uploads/... 或 http(s) 图片地址，空字符串清空。legal 不可写（改仓库 md）。新建帮助问题用 POST /copy/help，删除用 DELETE /copy/help/{article_id}。
+      description: 需要 role=admin。yearly 写 app_config；cards 写 cards 表（yi/thumbnail）与模板/默认图；decks 写牌组风格（name/back_url/description/tags；cover_url|thumbnail 为可选残留，管理端 UI 不再上传封面）与可选 faces[{card_id,image_url}]（写入 deck_faces，至少保留一套启用）；help 可改分类名和排序，或改已有问题的标题、正文、排序；campaigns 更新已有表。contact 写 app_config 的 contact.wechat_qr，请求体 wechat_qr_url 为 /uploads/... 或 http(s) 图片地址，空字符串清空。legal 不可写（改仓库 md）。新建帮助问题用 POST /copy/help，删除用 DELETE /copy/help/{article_id}。删除活动用 DELETE /copy/campaigns/{campaign_id}，同时删掉挂在这条活动上的首页提示窗。
       parameters:
         - $ref: "#/components/parameters/Authorization"
         - name: kind
@@ -9943,6 +10014,45 @@ paths:
       responses:
         "200":
           description: 成功返回最新文案；非法为 ErrorEnvelope。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/SuccessMeta"
+                      - type: object
+                        properties:
+                          data:
+                            type: object
+                  - $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/admin/v1/copy/{kind}/{id}:
+    delete:
+      tags: [管理端内容]
+      operationId: adminDeleteCopy
+      summary: 删除帮助问题或活动
+      description: |
+        需要 role=admin。
+        kind=help 时 id 为 article_id，不存在时 message=问题不存在。
+        kind=campaigns 时 id 为 campaign_id，同时删除挂在这条活动上的首页提示窗。不存在时 message=活动不存在。
+        成功返回该 kind 的最新列表。
+      parameters:
+        - $ref: "#/components/parameters/Authorization"
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [help, campaigns]
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 成功返回最新列表；不存在为 ErrorEnvelope。
           content:
             application/json:
               schema:

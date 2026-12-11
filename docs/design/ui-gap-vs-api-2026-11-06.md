@@ -26,7 +26,7 @@
 | 今日一牌 | 首页 / `POST /daily` | `card_name` / `yi` / `card_thumbnail` / `short_text`；没配图出默认牌背 | 已确认 |
 | 塔塔币 / 会员 | `565:1904` / `593:1905` | `GET /iap/skus` 档位与权益结构已齐；价为种子/管理端值 | 已确认 |
 | 兑换码 | `565:2024` | `POST /redeem` `GET /redeem/records` | 已确认（记录行未定稿，可空） |
-| 参与活动 | `565:6104` | `GET /campaigns` `{id}` `participations` `rewards` | 已确认（详情占位） |
+| 参与活动 | `565:6104` | `GET /campaigns` `{id}` `rewards` | 已确认（详情占位） |
 | 月度报告 | `565:7013` | `GET /monthly-reports` `POST .../save` | 已确认 |
 | 年运解锁卖点 | `574:2376` / `574:2423` / `574:2469` | `GET /yearly-reports/{year}` `POST .../unlock`；年卡免费、单独解锁价取 SKU | 已确认 |
 | 年运四步（12+4） | `1034:13493` / `661:*` | `PUT .../profile`（出生日期/时间/地点）→ `POST .../rhythm`（十二宫 12）→ `POST .../domains`（四季 4：春夏秋冬）→ `POST .../generate` | 已确认 |

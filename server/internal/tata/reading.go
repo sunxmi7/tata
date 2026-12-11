@@ -536,8 +536,19 @@ func (a *App) appSpreads(w http.ResponseWriter, r *http.Request) error {
 
 func (a *App) appBanners(w http.ResponseWriter, r *http.Request) error {
 	now := time.Now()
-	rows, err := a.Store.Query(r.Context(), `SELECT id, copy, start_at, end_at, priority, target, enabled, COALESCE(image_url,''), COALESCE(frequency,'every_enter')
-		FROM banners WHERE enabled=true AND start_at<=$1 AND end_at>$1 ORDER BY priority DESC, id DESC`, now)
+	rows, err := a.Store.Query(r.Context(), `SELECT b.id, b.copy, b.start_at, b.end_at, b.priority, b.target, b.enabled,
+		CASE WHEN b.campaign_id<>'' THEN COALESCE(c.image_url,'') ELSE COALESCE(b.image_url,'') END,
+		COALESCE(b.frequency,'every_enter'), COALESCE(b.campaign_id,''),
+		COALESCE(b.button_zh_hant,''), COALESCE(b.button_en,''), COALESCE(b.button_ja,''), COALESCE(b.button_ko,''),
+		COALESCE(c.jump_type,''), COALESCE(c.web_url,''), COALESCE(c.ios_page,''), COALESCE(c.android_page,'')
+		FROM banners b
+		LEFT JOIN campaigns c ON c.campaign_id=b.campaign_id
+		WHERE b.enabled=true AND b.start_at<=$1 AND b.end_at>$1
+		AND (b.campaign_id='' OR (
+			c.placement='home_popup' AND c.enabled=true AND c.status='ongoing'
+			AND (c.start_at IS NULL OR c.start_at<=$1) AND (c.end_at IS NULL OR c.end_at>$1)
+		))
+		ORDER BY b.priority DESC, b.id DESC`, now)
 	if err != nil {
 		return err
 	}

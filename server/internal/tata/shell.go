@@ -809,6 +809,104 @@ func firstImageURL(single string, images []string) (string, error) {
 	return picked, nil
 }
 
+func optionalPageName(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	if utf8.RuneCountInString(raw) > 128 || strings.Contains(raw, "://") || strings.HasPrefix(strings.ToLower(raw), "http") {
+		return biz("页面名不正确")
+	}
+	for _, r := range raw {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_' || r == '-' || r == '.' || r == '/':
+		default:
+			return biz("页面名不正确")
+		}
+	}
+	return nil
+}
+
+func optionalCampaignCopy(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if utf8.RuneCountInString(raw) > 200 {
+		return "", biz("文案过长")
+	}
+	return raw, nil
+}
+
+type campaignJump struct {
+	jumpType    string
+	webURL      string
+	iosPage     string
+	androidPage string
+}
+
+func normalizeCampaignJump(jumpType, web, iosPage, androidPage string) (campaignJump, error) {
+	jumpType = strings.TrimSpace(jumpType)
+	if jumpType == "" {
+		jumpType = "web_link"
+	}
+	if jumpType != "web_link" && jumpType != "app_page" {
+		return campaignJump{}, biz("跳转类型不正确")
+	}
+	if jumpType == "web_link" {
+		web = strings.TrimSpace(web)
+		if err := optionalLinkURL(web); err != nil {
+			return campaignJump{}, err
+		}
+		return campaignJump{jumpType: jumpType, webURL: web}, nil
+	}
+	iosPage = strings.TrimSpace(iosPage)
+	androidPage = strings.TrimSpace(androidPage)
+	if err := optionalPageName(iosPage); err != nil {
+		return campaignJump{}, err
+	}
+	if err := optionalPageName(androidPage); err != nil {
+		return campaignJump{}, err
+	}
+	return campaignJump{jumpType: jumpType, iosPage: iosPage, androidPage: androidPage}, nil
+}
+
+func normalizePlacement(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "home_popup", nil
+	}
+	if raw != "home_popup" && raw != "participation_slot" {
+		return "", biz("活动类型不正确")
+	}
+	return raw, nil
+}
+
+func appJumpFields(jump campaignJump) map[string]any {
+	out := map[string]any{
+		"jump_type": jump.jumpType, "web_url": nil, "ios_page": nil, "android_page": nil,
+	}
+	if jump.jumpType == "app_page" {
+		out["ios_page"] = emptyAsNil(jump.iosPage)
+		out["android_page"] = emptyAsNil(jump.androidPage)
+		return out
+	}
+	out["web_url"] = emptyAsNil(jump.webURL)
+	return out
+}
+
+func optionalLinkURL(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	if utf8.RuneCountInString(raw) > 1024 {
+		return biz("跳转链接过长")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return biz("跳转链接不正确")
+	}
+	return nil
+}
+
 func optionalAssetURL(raw string) error {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
