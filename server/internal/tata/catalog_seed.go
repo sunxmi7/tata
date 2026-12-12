@@ -151,22 +151,6 @@ func (s *Store) seedOrdinarySpreads(ctx context.Context) error {
 }
 
 func (s *Store) seedDeckShop(ctx context.Context) error {
-	decks := []struct {
-		code, name, tags string
-		sort             int
-	}{
-		{"star-realm", "星辰之境", `["经典"]`, 10},
-		{"moon-journey", "月影之旅", `["治愈"]`, 20},
-		{"forest-song", "林风之歌", `["自然"]`, 30},
-		{"secret-flower", "秘境之花", `["梦幻"]`, 40},
-	}
-	for _, d := range decks {
-		if _, err := s.Exec(ctx, `INSERT INTO decks(code, name, enabled, sort_order, tags, unlock_required)
-			VALUES ($1,$2,true,$3,$4,true)
-			ON CONFLICT (code) DO NOTHING`, d.code, d.name, d.sort, d.tags); err != nil {
-			return err
-		}
-	}
 	four := `["star-realm","moon-journey","forest-song","secret-flower"]`
 	products := []struct {
 		code, kind, name, codes, note string
