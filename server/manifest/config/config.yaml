@@ -101,9 +101,11 @@ reports:
   demo: false
 
 # 图片上传。driver=local 写本机；driver=oss 传到阿里云 OSS。
+# publicBaseUrl：反代把 Host 改成 127.0.0.1 时，用这个公网根拼图片地址。正式环境填 https://prod.tarot.himoou.com
 upload:
   driver: local
   localDir: "./uploads"
+  publicBaseUrl: ""
   oss:
     endpoint: ""
     bucket: ""

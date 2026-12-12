@@ -6,6 +6,7 @@ import { Plus } from '@vben/icons';
 
 import { Button, Image, Switch, Table, Tag } from 'ant-design-vue';
 
+import { reachableAssetURL } from '#/api/core/upload';
 import { getCopy } from '#/api/tata';
 
 import { hasTataWrite } from '../access';
@@ -93,7 +94,7 @@ onMounted(loadDecks);
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.dataIndex === 'back'">
-          <Image v-if="record.back_url" :src="record.back_url as string" :width="48" />
+          <Image v-if="record.back_url" :src="reachableAssetURL(record.back_url as string)" :width="48" />
           <span v-else>—</span>
         </template>
         <template v-else-if="column.dataIndex === 'faces'">
@@ -106,7 +107,7 @@ onMounted(loadDecks);
             <Image
               v-for="(src, idx) in (record.face_previews || []).slice(0, 6)"
               :key="`${record.code}-${idx}`"
-              :src="src"
+              :src="reachableAssetURL(src)"
               :width="36"
             />
             <span v-if="!(record.face_previews || []).length">—</span>
@@ -135,7 +136,7 @@ onMounted(loadDecks);
               :key="face.card_id"
               class="flex flex-col items-center gap-1"
             >
-              <Image v-if="face.image_url" :src="face.image_url" :width="56" />
+              <Image v-if="face.image_url" :src="reachableAssetURL(face.image_url)" :width="56" />
               <div
                 v-else
                 class="flex h-14 w-14 items-center justify-center bg-gray-100 text-xs text-gray-400"

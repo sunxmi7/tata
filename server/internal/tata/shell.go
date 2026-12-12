@@ -551,6 +551,14 @@ func forwardedFirst(v string) string {
 	return v
 }
 
+// assetPublicBase 是图片的公网根，例如 https://prod.tarot.himoou.com。
+// 反代若把 Host 改成 127.0.0.1，请求地址不能拿来给浏览器当图片地址。
+var assetPublicBase string
+
+func SetAssetPublicBase(base string) {
+	assetPublicBase = strings.TrimRight(strings.TrimSpace(base), "/")
+}
+
 func requestBaseURL(r *http.Request) string {
 	scheme := "http"
 	host := ""
@@ -572,14 +580,53 @@ func requestBaseURL(r *http.Request) string {
 	return scheme + "://" + host
 }
 
+func isLoopbackHost(host string) bool {
+	switch strings.ToLower(strings.TrimSpace(host)) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	default:
+		return false
+	}
+}
+
+func assetBaseURL(r *http.Request) string {
+	base := requestBaseURL(r)
+	if assetPublicBase == "" {
+		return base
+	}
+	u, err := url.Parse(base)
+	if err != nil || !isLoopbackHost(u.Hostname()) {
+		return base
+	}
+	return assetPublicBase
+}
+
+func rewriteLoopbackAsset(raw string) string {
+	if assetPublicBase == "" {
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || !isLoopbackHost(u.Hostname()) {
+		return raw
+	}
+	base, err := url.Parse(assetPublicBase)
+	if err != nil || base.Host == "" {
+		return raw
+	}
+	u.Scheme = base.Scheme
+	u.Host = base.Host
+	return u.String()
+}
+
 // absoluteAssetURL 把 /uploads/... 拼成当前请求的完整地址；已经是 http(s) 的 CDN 地址原样返回。
+// 库里如果已经存了 http://127.0.0.1/...，且配置了公网根，读出来时改写成公网地址。
 func absoluteAssetURL(r *http.Request, raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
 	}
 	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
-		return raw
+		return rewriteLoopbackAsset(raw)
 	}
 	if r == nil {
 		return raw
@@ -587,7 +634,7 @@ func absoluteAssetURL(r *http.Request, raw string) string {
 	if !strings.HasPrefix(raw, "/") {
 		raw = "/" + raw
 	}
-	return requestBaseURL(r) + raw
+	return assetBaseURL(r) + raw
 }
 
 func absoluteAssetAny(r *http.Request, v any) any {

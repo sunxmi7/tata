@@ -19,6 +19,7 @@ var Main = gcmd.Command{
 			return err
 		}
 		app := &tata.App{Store: store, JWTSecret: []byte("tata-demo-jwt-secret-change-me")}
+		tata.SetAssetPublicBase(g.Cfg().MustGet(ctx, "upload.publicBaseUrl").String())
 		app.Upload = tata.NewUploader(tata.UploadConfig{
 			Driver:   g.Cfg().MustGet(ctx, "upload.driver").String(),
 			LocalDir: g.Cfg().MustGet(ctx, "upload.localDir").String(),

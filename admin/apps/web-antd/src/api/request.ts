@@ -27,6 +27,24 @@ declare global {
 
 const { apiURL } = useAppConfig(import.meta.env, import.meta.env.PROD);
 
+export function apiOrigin() {
+  const base = resolveApiURL();
+  if (!base) {
+    return '';
+  }
+  try {
+    if (/^https?:\/\//i.test(base)) {
+      return new URL(base).origin;
+    }
+    if (typeof window === 'undefined') {
+      return '';
+    }
+    return new URL(base, window.location.origin).origin;
+  } catch {
+    return '';
+  }
+}
+
 function resolveApiURL() {
   if (import.meta.env.DEV) {
     return apiURL;
