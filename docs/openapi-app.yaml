@@ -3492,7 +3492,7 @@ paths:
         JSON（filename/content_type/content_base64）或 multipart 字段 file。
         query folder：头像用 misc（缺省）；心愿/反馈用 feedback；spreads/decks/cards 给管理端图。
         成功把 data.url 写入 PUT /profile 的 avatar_url，或心愿/反馈的 image_url。
-        仅 jpg/png/webp/gif，最大 5MB。落地由 config.yaml 的 upload.driver 决定（local 或阿里云 OSS）。
+        仅 jpg/png/webp/gif。头像（folder 缺省或 misc）不限制大小；心愿/反馈及其余目录最大 10MB。落地由 config.yaml 的 upload.driver 决定（local 或阿里云 OSS）。
       parameters:
         - $ref: '#/components/parameters/Authorization'
         - name: folder

@@ -1,5 +1,7 @@
 server:
   address: ":8080"
+  # GoFrame 默认 8MB，会在业务判断前断开。头像不限大小，其余上传 10MB，这里留出余量。
+  clientMaxBodySize: "64MB"
   dumpRouterMap: false
   openapiPath: ""
 

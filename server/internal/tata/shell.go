@@ -23,7 +23,7 @@ const (
 	shellContentMax   = 500
 	redeemReason      = "redeem"
 	notifDefaultTime  = "08:00"
-	uploadMaxBytes    = 5 << 20
+	uploadMaxBytes    = 10 << 20
 	uploadNamePattern = 32
 )
 
@@ -326,18 +326,23 @@ func (a *App) appUploads(w http.ResponseWriter, r *http.Request) error {
 	if uid == 0 {
 		return biz("登录后才能上传")
 	}
-	return a.writeUpload(w, r)
+	return a.writeUpload(w, r, true)
 }
 
 func (a *App) adminUploads(w http.ResponseWriter, r *http.Request) error {
 	if _, err := a.adminActor(r, true); err != nil {
 		return err
 	}
-	return a.writeUpload(w, r)
+	return a.writeUpload(w, r, false)
 }
 
-func (a *App) writeUpload(w http.ResponseWriter, r *http.Request) error {
-	filename, contentType, data, err := readUpload(r)
+func (a *App) writeUpload(w http.ResponseWriter, r *http.Request, app bool) error {
+	// 头像走 App 上传且 folder 缺省或 misc，不设大小上限。其余目录和管理端仍是 10MB。
+	maxBytes := uploadMaxBytes
+	if app && avatarUploadQuery(r) {
+		maxBytes = 0
+	}
+	filename, contentType, data, err := readUpload(r, maxBytes)
 	if err != nil {
 		return err
 	}
@@ -348,14 +353,14 @@ func (a *App) writeUpload(w http.ResponseWriter, r *http.Request) error {
 	if len(data) == 0 {
 		return biz("请选择图片")
 	}
-	if len(data) > uploadMaxBytes {
-		return biz("图片过大")
-	}
-	name, err := randomHex(16)
+	folder, err := parseUploadFolder(r)
 	if err != nil {
 		return err
 	}
-	folder, err := parseUploadFolder(r)
+	if (folder != "misc" || !app) && len(data) > uploadMaxBytes {
+		return biz("图片过大")
+	}
+	name, err := randomHex(16)
 	if err != nil {
 		return err
 	}
@@ -393,10 +398,19 @@ func (a *App) uploadDir() string {
 	return a.Upload.localDir()
 }
 
-func readUpload(r *http.Request) (filename, contentType string, data []byte, err error) {
+func avatarUploadQuery(r *http.Request) bool {
+	raw := strings.TrimSpace(r.URL.Query().Get("folder"))
+	return raw == "" || raw == "misc"
+}
+
+func readUpload(r *http.Request, maxBytes int) (filename, contentType string, data []byte, err error) {
 	ct := r.Header.Get("Content-Type")
 	if strings.HasPrefix(ct, "multipart/form-data") {
-		if err := r.ParseMultipartForm(uploadMaxBytes); err != nil {
+		mem := int64(uploadMaxBytes)
+		if maxBytes <= 0 {
+			mem = 32 << 20
+		}
+		if err := r.ParseMultipartForm(mem); err != nil {
 			return "", "", nil, biz("文件过大或格式不正确")
 		}
 		f, hdr, err := r.FormFile("file")
@@ -404,7 +418,12 @@ func readUpload(r *http.Request) (filename, contentType string, data []byte, err
 			return "", "", nil, biz("请选择图片")
 		}
 		defer f.Close()
-		raw, err := io.ReadAll(io.LimitReader(f, uploadMaxBytes+1))
+		var raw []byte
+		if maxBytes <= 0 {
+			raw, err = io.ReadAll(f)
+		} else {
+			raw, err = io.ReadAll(io.LimitReader(f, int64(maxBytes)+1))
+		}
 		if err != nil {
 			return "", "", nil, biz("读取图片失败")
 		}

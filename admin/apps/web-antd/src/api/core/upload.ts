@@ -36,7 +36,7 @@ export function imageUploadProps(folder: string) {
     customRequest: (params: UploadFileParams) => upload_file({ ...params, folder }),
     listType: 'picture-card' as const,
     maxCount: 1,
-    maxSize: 5,
+    maxSize: 10,
     multiple: false,
     showUploadList: true,
   };
