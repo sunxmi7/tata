@@ -22,6 +22,11 @@ export async function upload_file({
 
     const query = folder ? `?folder=${encodeURIComponent(folder)}` : '';
     const data = await requestClient.upload(`/uploads${query}`, { file });
+    const url = typeof data?.url === 'string' ? data.url : '';
+    // 卡片缩略图只认 file.url / thumbUrl，不认 response.url。写到 File 上，组件成功回调会原样带过去。
+    if (url) {
+      Object.assign(file, { thumbUrl: url, url });
+    }
 
     onProgress?.({ percent: 100 });
     onSuccess?.(data, file);
