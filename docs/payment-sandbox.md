@@ -26,7 +26,7 @@
 | `bundleId` | 与客户端 Bundle ID 一致 |
 | `sharedSecret` / `excludeOldTransactions` | 旧 verifyReceipt 过渡（对齐 lumi）；主路径仍为 Server API |
 | `realVerify` | `true` 时 `app_store` 验单必须走 Server API；密钥未配齐时不会生效 |
-| `preferSandbox` | **沙箱联调改为 `true`**（优先 `api.storekit-sandbox.itunes.apple.com`） |
+| `preferSandbox` | 测试环境 `true`：优先沙箱，交易不存在再打正式。正式环境 `false`：只打 `api.storekit.itunes.apple.com`，不回落沙箱 |
 
 商品映射以 DB `iap_skus` 为准（**不搬** lumi `apple.iap.products` 列表示例）。
 
@@ -73,7 +73,7 @@
 ### iOS IAP
 
 1. App Store Connect 沙箱账号 + StoreKit 购买。  
-2. 服务端 `apple.iap.preferSandbox=true` 或客户端传 `environment=Sandbox`。  
+2. 服务端 `apple.iap.preferSandbox=true`。正式环境保持 `false`，只打正式地址。  
 3. `POST /iap/orders` → StoreKit → `POST /iap/apple/purchase`（带 `order_uuid` + `transaction_id`）。  
 4. 查 `GET /iap/entitlements`；同一 `transaction_id` 再验不双发。  
 5. ASN：在 Connect 配置通知 URL，可用 TEST / REFUND 验证可达与退款态。

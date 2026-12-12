@@ -53,7 +53,7 @@ type AppleIAPConfig struct {
 	SharedSecret           string // 旧 verifyReceipt shared secret
 	ExcludeOldTransactions bool
 	RealVerify             bool // true 时 app_store 必须走 Server API
-	PreferSandbox          bool // 联调优先打 sandbox host；否则 production 失败再回落 sandbox
+	PreferSandbox          bool // true：沙箱优先，交易不存在再打正式。false：只打正式地址
 }
 
 type appleStoreTxn struct {
@@ -151,16 +151,15 @@ func (c *AppleStoreClient) GetTransaction(ctx context.Context, transactionID, en
 }
 
 func appleStoreHosts(hint string, preferSandbox bool) []string {
+	if !preferSandbox {
+		return []string{appleStoreProdBase}
+	}
 	hint = strings.TrimSpace(hint)
 	switch {
-	case strings.EqualFold(hint, iapEnvSandbox) || strings.EqualFold(hint, "sandbox"):
-		return []string{appleStoreSandboxBase, appleStoreProdBase}
 	case strings.EqualFold(hint, iapEnvProduction) || strings.EqualFold(hint, "production"):
 		return []string{appleStoreProdBase, appleStoreSandboxBase}
-	case preferSandbox:
-		return []string{appleStoreSandboxBase, appleStoreProdBase}
 	default:
-		return []string{appleStoreProdBase, appleStoreSandboxBase}
+		return []string{appleStoreSandboxBase, appleStoreProdBase}
 	}
 }
 
