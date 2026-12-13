@@ -1387,8 +1387,8 @@ paths:
         返回当前有效会员权益摘要，与 GET /quota 的 is_member / membership 同源（loadActiveMembership）。
         兑换月卡/年卡或商店入账后，「我的」页应以此接口取 sku_kind、type_label、expires_at。请求失败时不要把用户当成非会员。
         非会员：is_member=false，membership / subscription 为 null，不返回额度余额。
-        会员：membership 与 subscription 为同一对象；含 sku_kind（month|year）、status=active、expires_at、type_label、auto_renew。
-        支付宝 query 的 order.credit_status=credited 之后刷新本接口。月卡 sku_kind=month、type_label=月度会员；年卡 sku_kind=year、type_label=年度会员。
+        会员：membership 与 subscription 为同一对象；含 sku_kind（month|year|trial）、status=active、expires_at、type_label、auto_renew。
+        支付宝 query 的 order.credit_status=credited 之后刷新本接口。月卡 sku_kind=month、type_label=月度会员；年卡 sku_kind=year、type_label=年度会员。三天体验兑换 sku_kind=trial、type_label=三天体验，到期为核销时刻加 72 小时。客户端不要因为 sku_kind 不是 month 或 year 就把 is_member=true 当成非会员。
         支付宝购买不写自动续费，auto_renew 为 null。quota_remaining 为入账后的统一额度（种子月卡赠送 100，入账前余额为 0 时见示例）。
       responses:
         '200':
@@ -3454,6 +3454,7 @@ paths:
         - $ref: '#/components/parameters/Authorization'
       description: |
         必须登录。SKU 兑换码按 iap_skus 履约（会员/额度包/年运/牌组）；裸额度码写入统一额度。
+        kind=trial_3d 开通三天体验：sku_kind=trial，从核销时刻起 72 小时，到账数量是生成码时写死的额度。已有生效会员返回「已是会员」，不核销。响应 expires_at 是会员结束时间。
         无效码 message=兑换码无效；已核销=兑换码已使用；过期=兑换码已过期。到账数量以账本为准。
       requestBody:
         required: true

@@ -217,6 +217,30 @@ func (a *App) appRedeem(w http.ResponseWriter, r *http.Request) error {
 		if lid != nil {
 			ledgerID = *lid
 		}
+	} else if kind == redeemKindTrial {
+		if amount <= 0 {
+			return biz("兑换码无效")
+		}
+		member, err := hasActiveMembership(r.Context(), tx, uid)
+		if err != nil {
+			return err
+		}
+		if member {
+			return biz("已是会员")
+		}
+		end := now.Add(trialMembershipDuration)
+		if err := insertTrialMembership(r.Context(), tx, uid, now, end); err != nil {
+			return err
+		}
+		id, err := creditRedeemQuota(r.Context(), tx, uid, amount, codeID)
+		if err != nil {
+			return err
+		}
+		ledgerID = id
+		out["amount"] = amount
+		out["unit"] = "quota"
+		out["kind"] = redeemKindTrial
+		out["expires_at"] = end
 	} else {
 		if kind != redeemKindBare || amount <= 0 {
 			return biz("兑换码无效")

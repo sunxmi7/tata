@@ -15,6 +15,17 @@ func grantsQuota(kind string) bool {
 	return kind == iapKindMonth || kind == iapKindYear || kind == iapKindQuotaPack
 }
 
+func membershipTypeLabel(kind string) string {
+	switch kind {
+	case "year":
+		return "年度会员"
+	case "trial":
+		return "三天体验"
+	default:
+		return "月度会员"
+	}
+}
+
 func iapPeriod(kind string) string {
 	switch kind {
 	case iapKindMonth:

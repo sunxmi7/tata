@@ -599,6 +599,10 @@ func (a *App) appQuota(w http.ResponseWriter, r *http.Request) error {
 		if err := a.Store.ensureRegistrationGift(r.Context(), uid); err != nil {
 			return err
 		}
+		// Drop leftover quota once membership has ended, including a trial that just passed 72 hours.
+		if err := expireQuotaLots(r.Context(), a.Store, uid); err != nil {
+			return err
+		}
 		memberKind, memberExp, memberAuto, member, err = loadActiveMembership(r.Context(), a.Store, uid)
 		if err != nil {
 			return err
@@ -640,13 +644,7 @@ func (a *App) appQuota(w http.ResponseWriter, r *http.Request) error {
 		out["registration_gift"] = gift
 	}
 	if member {
-		label := "月度会员"
-		if memberKind == "year" {
-			label = "年度会员"
-		}
-		if qerr := expireQuotaLots(r.Context(), a.Store, uid); qerr != nil {
-			return qerr
-		}
+		label := membershipTypeLabel(memberKind)
 		quota, total, qerr := loadQuotaProgress(r.Context(), a.Store, uid)
 		if qerr != nil {
 			return qerr

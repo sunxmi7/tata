@@ -50,6 +50,7 @@ const kindLabel: Record<string, string> = {
   deck_bundle: '牌组 · 打包',
   deck_single: '牌组 · 单套',
   deck_addon: '牌组 · 后续加购',
+  trial_3d: '三天体验',
 };
 
 const rows = ref<RedeemCode[]>([]);
@@ -61,6 +62,11 @@ const open = ref(false);
 const editing = ref<RedeemCode | null>(null);
 const form = ref(emptyForm());
 const canWrite = computed(() => hasTataWrite('pay'));
+const trialPreview = ref<{ available: boolean; month_quota: number | null; amount: number | null }>({
+  available: false,
+  month_quota: null,
+  amount: null,
+});
 
 const groupLabel: Record<string, string> = {
   month_subscription: '会员',
@@ -124,7 +130,7 @@ const boundDeckText = computed(() => {
 
 function emptyForm() {
   return {
-    mode: 'sku' as 'sku' | 'quota',
+    mode: 'sku' as 'sku' | 'quota' | 'trial',
     sku_code: undefined as string | undefined,
     addon_deck_code: undefined as string | undefined,
     kind: 'quota',
@@ -146,6 +152,7 @@ async function load() {
   const data = await listRedeemCodes();
   rows.value = data.items || [];
   note.value = data.permission_note || '';
+  trialPreview.value = data.trial_preview || { available: false, month_quota: null, amount: null };
 }
 
 async function loadCatalog() {
@@ -179,7 +186,7 @@ function showCreate() {
 function showEdit(row: RedeemCode) {
   editing.value = row;
   form.value = {
-    mode: row.sku_code ? 'sku' : 'quota',
+    mode: row.kind === 'trial_3d' ? 'trial' : row.sku_code ? 'sku' : 'quota',
     sku_code: row.sku_code || undefined,
     addon_deck_code: row.addon_deck_code || undefined,
     kind: String(row.kind || 'quota'),
@@ -234,6 +241,16 @@ async function save() {
         }
         body.addon_deck_code = addon;
       }
+      const benefit = form.value.benefit_name.trim();
+      if (benefit) {
+        body.benefit_name = benefit;
+      }
+    } else if (form.value.mode === 'trial') {
+      if (!trialPreview.value.available) {
+        message.error('月卡额度不足，无法生成三天体验码');
+        return;
+      }
+      body.kind = 'trial_3d';
       const benefit = form.value.benefit_name.trim();
       if (benefit) {
         body.benefit_name = benefit;
@@ -343,7 +360,18 @@ onMounted(async () => {
             <Radio.Group v-model:value="form.mode">
               <Radio.Button value="sku">IAP 商品</Radio.Button>
               <Radio.Button value="quota">裸额度</Radio.Button>
+              <Radio.Button value="trial">三天体验</Radio.Button>
             </Radio.Group>
+          </Form.Item>
+          <Form.Item v-if="form.mode === 'trial'" label="到账">
+            <Input
+              :value="
+                trialPreview.available
+                  ? `当前月卡额度 ${trialPreview.month_quota}，本码到账 ${trialPreview.amount}`
+                  : '月卡额度不足，无法生成三天体验码'
+              "
+              disabled
+            />
           </Form.Item>
           <Form.Item v-if="form.mode === 'sku'" label="商品（sku_code）" required>
             <Select
@@ -393,7 +421,13 @@ onMounted(async () => {
           </Form.Item>
         </template>
         <Form.Item
-          :label="form.mode === 'quota' && !editing ? '权益名称（必填）' : '权益名称（可空，SKU 默认用商品名）'"
+          :label="
+            form.mode === 'quota' && !editing
+              ? '权益名称（必填）'
+              : form.mode === 'trial'
+                ? '权益名称（可空，默认三天体验）'
+                : '权益名称（可空，SKU 默认用商品名）'
+          "
           :required="form.mode === 'quota' && !editing"
         >
           <Input v-model:value="form.benefit_name" placeholder="例如 新春礼" />

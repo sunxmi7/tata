@@ -58,7 +58,13 @@ func (a *App) adminListRedeemCodes(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	writeOK(w, redeemCodeMeta(a.operatorCanWriteModule(r.Context(), act, adminModulePay), items))
+	body := redeemCodeMeta(a.operatorCanWriteModule(r.Context(), act, adminModulePay), items)
+	preview, err := trialPreview(r.Context(), a.Store)
+	if err != nil {
+		return err
+	}
+	body["trial_preview"] = preview
+	writeOK(w, body)
 	return nil
 }
 
@@ -76,7 +82,18 @@ func (a *App) adminCreateRedeemCodes(w http.ResponseWriter, r *http.Request) err
 	var kind string
 	var amount int
 	benefit := strings.TrimSpace(req.BenefitName)
-	if skuCode != "" {
+	if skuCode == "" && strings.TrimSpace(req.Kind) == redeemKindTrial {
+		grant, err := monthQuotaGrant(r.Context(), a.Store)
+		if err != nil {
+			return err
+		}
+		kind = redeemKindTrial
+		amount = grant / 10
+		addon = ""
+		if benefit == "" {
+			benefit = trialBenefitDefault
+		}
+	} else if skuCode != "" {
 		sku, err := loadRedeemSKU(r.Context(), a.Store, skuCode)
 		if err != nil {
 			return err
@@ -205,7 +222,13 @@ func (a *App) adminCreateRedeemCodes(w http.ResponseWriter, r *http.Request) err
 	for _, item := range items {
 		a.Store.audit(r.Context(), act.id, "create", "redeem_code", fmtID(item["id"].(int64)), item["code"].(string))
 	}
-	writeOK(w, redeemCodeMeta(true, items))
+	body := redeemCodeMeta(true, items)
+	preview, err := trialPreview(r.Context(), a.Store)
+	if err != nil {
+		return err
+	}
+	body["trial_preview"] = preview
+	writeOK(w, body)
 	return nil
 }
 

@@ -354,6 +354,11 @@ export interface RedeemCodeList {
   items: RedeemCode[];
   can_write?: boolean;
   permission_note?: string;
+  trial_preview?: {
+    available: boolean;
+    month_quota: number | null;
+    amount: number | null;
+  };
 }
 
 export interface InviteRelation {
@@ -497,6 +502,35 @@ export function createRedeemCodes(data: {
   enabled?: boolean;
 }) {
   return requestClient.post<RedeemCodeList>('/redeem-codes', data);
+}
+
+export interface AndroidDownload {
+  enabled: boolean;
+  start_at: string | null;
+  end_at: string | null;
+  filename: string;
+  has_file: boolean;
+  downloadable: boolean;
+  status: string;
+  url: string;
+  updated_at?: string;
+  can_write?: boolean;
+}
+
+export function getAndroidDownload() {
+  return requestClient.get<AndroidDownload>('/android-download');
+}
+
+export function updateAndroidDownload(data: {
+  enabled: boolean;
+  start_at: string;
+  end_at: string;
+}) {
+  return requestClient.put<AndroidDownload>('/android-download', data);
+}
+
+export function uploadAndroidAPK(file: File) {
+  return requestClient.upload('/android-download/file', { file }) as Promise<AndroidDownload>;
 }
 
 export function updateRedeemCode(

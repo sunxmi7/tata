@@ -551,12 +551,13 @@ CREATE TABLE IF NOT EXISTS redeem_codes (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT redeem_codes_kind_chk CHECK (kind IN (
     'quota','month_subscription','year_subscription','quota_pack','yearly_unlock',
-    'deck_year','deck_bundle','deck_single','deck_addon'
+    'deck_year','deck_bundle','deck_single','deck_addon','trial_3d'
   )),
   CONSTRAINT redeem_codes_amount_chk CHECK (amount >= 0),
   CONSTRAINT redeem_codes_bare_or_sku_chk CHECK (
     (sku_code = '' AND kind = 'quota' AND amount > 0)
-    OR (sku_code <> '' AND kind <> 'quota')
+    OR (sku_code = '' AND kind = 'trial_3d' AND amount > 0)
+    OR (sku_code <> '' AND kind NOT IN ('quota', 'trial_3d'))
   )
 );
 CREATE TABLE IF NOT EXISTS redeem_redemptions (
@@ -1117,11 +1118,11 @@ DO $$
 DECLARE def text;
 BEGIN
   SELECT pg_get_constraintdef(oid) INTO def FROM pg_constraint WHERE conname = 'redeem_codes_kind_chk';
-  IF def IS NULL OR position('month_subscription' in def) = 0 OR position('free_count' in def) > 0 THEN
+  IF def IS NULL OR position('trial_3d' in def) = 0 OR position('free_count' in def) > 0 THEN
     ALTER TABLE redeem_codes DROP CONSTRAINT IF EXISTS redeem_codes_kind_chk;
     ALTER TABLE redeem_codes ADD CONSTRAINT redeem_codes_kind_chk CHECK (kind IN (
       'quota','month_subscription','year_subscription','quota_pack','yearly_unlock',
-      'deck_year','deck_bundle','deck_single','deck_addon'
+      'deck_year','deck_bundle','deck_single','deck_addon','trial_3d'
     ));
   END IF;
   SELECT pg_get_constraintdef(oid) INTO def FROM pg_constraint WHERE conname = 'redeem_codes_amount_chk';
@@ -1130,10 +1131,12 @@ BEGIN
     ALTER TABLE redeem_codes ADD CONSTRAINT redeem_codes_amount_chk CHECK (amount >= 0);
   END IF;
   SELECT pg_get_constraintdef(oid) INTO def FROM pg_constraint WHERE conname = 'redeem_codes_bare_or_sku_chk';
-  IF def IS NULL THEN
+  IF def IS NULL OR position('trial_3d' in def) = 0 THEN
+    ALTER TABLE redeem_codes DROP CONSTRAINT IF EXISTS redeem_codes_bare_or_sku_chk;
     ALTER TABLE redeem_codes ADD CONSTRAINT redeem_codes_bare_or_sku_chk CHECK (
       (sku_code = '' AND kind = 'quota' AND amount > 0)
-      OR (sku_code <> '' AND kind <> 'quota')
+      OR (sku_code = '' AND kind = 'trial_3d' AND amount > 0)
+      OR (sku_code <> '' AND kind NOT IN ('quota', 'trial_3d'))
     );
   END IF;
 END $$;
@@ -1205,6 +1208,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS campaigns_one_participation_slot
   ON campaigns ((true)) WHERE placement = 'participation_slot';
 CREATE UNIQUE INDEX IF NOT EXISTS banners_one_campaign
   ON banners (campaign_id) WHERE campaign_id <> '';
+`); err != nil {
+		return err
+	}
+	if _, err := s.Exec(ctx, `
+CREATE TABLE IF NOT EXISTS android_download (
+  id INT PRIMARY KEY,
+  enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  start_at TIMESTAMPTZ,
+  end_at TIMESTAMPTZ,
+  filename TEXT NOT NULL DEFAULT '',
+  stored_key TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT android_download_singleton CHECK (id = 1)
+);
+INSERT INTO android_download(id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 `); err != nil {
 		return err
 	}
@@ -1381,7 +1399,8 @@ COMMENT ON TABLE daily_free_uses IS '并账后每日免费消耗明细。';
 COMMENT ON TABLE ledger IS '次数扣减流水。管理端 GET /admin/v1/ledger；IAP 额度记在 quota_ledger。';
 
 COMMENT ON TABLE admin_grants IS '管理端人工补发。新记录只写 kind=quota，bucket 为 subscription 或 pack。历史 free_count 只保留查询。';
-COMMENT ON TABLE redeem_codes IS '兑换码。sku_code 绑 iap_skus 时按 SKU 履约（会员/额度包/年运/牌组）；空 sku_code 且 kind=quota 为运营裸额度。管理端 POST /redeem-codes，App POST /redeem。';
+COMMENT ON TABLE redeem_codes IS '兑换码。sku_code 绑 iap_skus 时按 SKU 履约（会员/额度包/年运/牌组）；空 sku_code 且 kind=quota 为运营裸额度；kind=trial_3d 为三天体验，amount 是生成时按月卡额度除以 10 写死的到账额度。管理端 POST /redeem-codes，App POST /redeem。';
+COMMENT ON TABLE android_download IS '安卓安装包下载。单行 id=1。公开地址 GET /dl/android 在开关打开且当前时间位于 start_at/end_at 内时直接返回文件。管理端 /android-download。';
 COMMENT ON COLUMN redeem_codes.sku_code IS '对应 iap_skus.code。空表示裸额度码。';
 COMMENT ON COLUMN redeem_codes.addon_deck_code IS '仅 deck_addon 使用，指定解锁的牌组 code。';
 COMMENT ON TABLE redeem_redemptions IS '兑换码核销记录。对应 GET /redeem/records。';

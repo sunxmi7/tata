@@ -10530,7 +10530,8 @@ paths:
         需要付费模块写权限。code 为空则自动生成 XXXX-XXXX（不含 0/O/1/I）。
         count 默认 1、上限 100。自定义码不能批量。
         优先传 sku_code 绑定 iap_skus（月/年会员、额度包、年运、牌组）；核销履约与 IAP 一致。
-        亦可 kind=quota+amount 生成运营裸额度码。生成后用户用 POST /api/app/v1/redeem 核销。
+        亦可 kind=quota+amount 生成运营裸额度码。kind=trial_3d 生成三天体验码：不读请求里的 amount，按已启用月卡 sub_month.quota_grant 除以 10 向零取整并写死；月卡未启用、额度未配置或取整小于 1 时拒绝。
+        生成后用户用 POST /api/app/v1/redeem 核销。列表 data.trial_preview 给出当前能否生成以及 month_quota、amount。
       parameters:
         - $ref: "#/components/parameters/Authorization"
       requestBody:

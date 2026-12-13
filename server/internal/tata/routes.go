@@ -93,6 +93,10 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/admin/v1/registration-gifts", a.h(a.adminListRegistrationGifts))
 	mux.HandleFunc("GET /api/admin/v1/quota-lots", a.h(a.adminListQuotaLots))
 	mux.HandleFunc("GET /api/admin/v1/yearly-qualifications", a.h(a.adminListYearlyQualifications))
+	mux.HandleFunc("GET /api/admin/v1/android-download", a.h(a.adminGetAndroidDownload))
+	mux.HandleFunc("PUT /api/admin/v1/android-download", a.h(a.adminPutAndroidDownload))
+	mux.HandleFunc("POST /api/admin/v1/android-download/file", a.h(a.adminUploadAndroidAPK))
+	mux.HandleFunc("GET /dl/android", a.publicAndroidDownload)
 	mux.HandleFunc("GET /api/admin/v1/redeem-codes", a.h(a.adminListRedeemCodes))
 	mux.HandleFunc("POST /api/admin/v1/redeem-codes", a.h(a.adminCreateRedeemCodes))
 	mux.HandleFunc("PUT /api/admin/v1/redeem-codes/{id}", a.h(a.adminUpdateRedeemCode))
@@ -232,6 +236,12 @@ func (a *App) Bind(s *ghttp.Server) {
 			r.Middleware.Next()
 		})
 		group.ALL("/*", func(r *ghttp.Request) {
+			// r.Get 会 ParseMultipartForm。安装包可能到 200MB，提前解析会在 clientMaxBodySize 处 panic 成 500，
+			// 到不了上传接口自己的「安装包过大」。这条路由没有 id/task，请求体留给业务解析。
+			if r.Request.Method == http.MethodPost && r.Request.URL.Path == "/api/admin/v1/android-download/file" {
+				a.Handler().ServeHTTP(r.Response.Writer, r.Request)
+				return
+			}
 			if id := r.Get("id").String(); id != "" {
 				r.Request.SetPathValue("id", id)
 			}

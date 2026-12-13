@@ -9,9 +9,14 @@ import (
 )
 
 const (
-	redeemPlatform     = "redeem"
-	redeemKindBare     = "quota"
-	redeemAddonDeckMax = 64
+	redeemPlatform          = "redeem"
+	redeemKindBare          = "quota"
+	redeemKindTrial         = "trial_3d"
+	trialSKUKind            = "trial"
+	trialBenefitDefault     = "三天体验"
+	trialMembershipDuration = 72 * time.Hour
+	trialMonthSKUCode       = "sub_month"
+	redeemAddonDeckMax      = 64
 )
 
 func redeemSKUKinds() map[string]struct{} {
@@ -76,6 +81,41 @@ func validateRedeemSKU(sku *redeemSKU, addon string) error {
 		return biz("入账额度无效")
 	}
 	return nil
+}
+
+func monthQuotaGrant(ctx context.Context, q rowQuery) (int, error) {
+	var grant sql.NullInt64
+	var enabled bool
+	err := q.QueryRow(ctx, `SELECT quota_grant, enabled FROM iap_skus WHERE code=$1 AND kind=$2`, trialMonthSKUCode, iapKindMonth).
+		Scan(&grant, &enabled)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (!enabled || !grant.Valid || grant.Int64/10 < 1)) {
+		return 0, biz("月卡额度不足，无法生成三天体验码")
+	}
+	if err != nil {
+		return 0, err
+	}
+	return int(grant.Int64), nil
+}
+
+func trialPreview(ctx context.Context, q rowQuery) (map[string]any, error) {
+	grant, err := monthQuotaGrant(ctx, q)
+	if err != nil {
+		var be *bizError
+		if errors.As(err, &be) {
+			return map[string]any{"available": false, "month_quota": nil, "amount": nil}, nil
+		}
+		return nil, err
+	}
+	return map[string]any{"available": true, "month_quota": grant, "amount": grant / 10}, nil
+}
+
+func insertTrialMembership(ctx context.Context, tx Tx, uid int64, start, end time.Time) error {
+	txn := "trial:" + fmtID(uid) + ":" + start.UTC().Format(time.RFC3339Nano)
+	_, err := tx.Exec(ctx, `INSERT INTO subscriptions(
+		user_id, sku_kind, status, starts_at, expires_at, platform, store_original_transaction_id)
+		VALUES ($1,$2,'active',$3,$4,$5,$6)`,
+		uid, trialSKUKind, start, end, redeemPlatform, txn)
+	return err
 }
 
 func redeemMembershipEnd(sku *redeemSKU, from time.Time) (time.Time, error) {

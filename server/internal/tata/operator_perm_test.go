@@ -18,6 +18,8 @@ func TestAdminModuleOf(t *testing.T) {
 		"/api/admin/v1/card-settings":         adminModuleContent,
 		"/api/admin/v1/copy/help":             adminModuleContent,
 		"/api/admin/v1/push/broadcast":        adminModuleContent,
+		"/api/admin/v1/android-download":      adminModuleContent,
+		"/api/admin/v1/android-download/file": adminModuleContent,
 		"/api/admin/v1/vendors":               adminModuleAI,
 		"/api/admin/v1/vendors/1/prices":      adminModuleAI,
 		"/api/admin/v1/bindings/interpret":    adminModuleAI,

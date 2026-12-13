@@ -217,6 +217,9 @@ func (a *App) appIAPEntitlements(w http.ResponseWriter, r *http.Request) error {
 	if uid == 0 {
 		return biz("登录后才能查看权益")
 	}
+	if err := expireQuotaLots(r.Context(), a.Store, uid); err != nil {
+		return err
+	}
 	out, err := quotaView(r.Context(), a.Store, uid)
 	if err != nil {
 		return err
@@ -1697,10 +1700,7 @@ func quotaView(ctx context.Context, q rowQuery, uid int64) (map[string]any, erro
 		return nil, err
 	}
 	if member {
-		label := "月度会员"
-		if kind == "year" {
-			label = "年度会员"
-		}
+		label := membershipTypeLabel(kind)
 		sub := map[string]any{
 			"sku_kind": kind, "status": "active", "expires_at": exp, "auto_renew": nullBool(auto),
 			"type_label": label,
