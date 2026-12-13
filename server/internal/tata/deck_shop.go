@@ -142,7 +142,18 @@ func (a *App) loadDeckUnlocks(ctx context.Context, uid int64) (deckUnlockState, 
 		}
 		state.codes[code] = true
 	}
-	return state, rows.Err()
+	if err := rows.Err(); err != nil {
+		return state, err
+	}
+	// 兑换和后台开通的年会员没有 * 这条解锁记录，仍按有效年卡放开需解锁的牌组。
+	year, err := hasActiveYearMembership(ctx, a.Store, uid)
+	if err != nil {
+		return state, err
+	}
+	if year {
+		state.year = true
+	}
+	return state, nil
 }
 
 func (a *App) deckPreferenceView(ctx context.Context, uid int64, r *http.Request) (map[string]any, error) {
@@ -262,7 +273,33 @@ func (a *App) loadDeckRightRows(ctx context.Context, uid int64) (map[string]deck
 		usable := !ends.Valid || ends.Time.After(now)
 		out[code] = deckRightRow{source: source, ends: ends, usable: usable}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := overlayYearMembership(ctx, a.Store, uid, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// overlayYearMembership opens the year deck pass from a live year subscription.
+// The * unlock row is written on store purchases. Redeem and admin grants used
+// to skip it, so those year members still saw the paid decks as locked.
+func overlayYearMembership(ctx context.Context, q rowQuery, uid int64, rows map[string]deckRightRow) error {
+	kind, exp, _, ok, err := loadActiveMembership(ctx, q, uid)
+	if err != nil || !ok || kind != "year" {
+		return err
+	}
+	cur, exists := rows[deckYearUnlockCode]
+	if exists && cur.usable && (!cur.ends.Valid || !cur.ends.Time.Before(exp)) {
+		return nil
+	}
+	rows[deckYearUnlockCode] = deckRightRow{
+		source: "year_subscription",
+		ends:   sql.NullTime{Time: exp, Valid: true},
+		usable: true,
+	}
+	return nil
 }
 
 func (a *App) accountBoughtBundle(ctx context.Context, uid int64) (bool, error) {

@@ -424,3 +424,93 @@ func TestPurchaseReadyBlocksAppleAndRestoreOutcomes(t *testing.T) {
 		t.Fatalf("cross account: %#v", crossRow)
 	}
 }
+
+func TestYearMembershipUnlocksPaidDecksWithoutUnlockRow(t *testing.T) {
+	store, ts := newMergeServer(t)
+	code := fmt.Sprintf("year-deck-%d", time.Now().UnixNano())
+	if _, err := store.Exec(t.Context(), `INSERT INTO decks(code, name, enabled, unlock_required) VALUES ($1,'年卡测试牌',true,true)`, code); err != nil {
+		t.Fatal(err)
+	}
+
+	token, uid := registerUser(t, ts, store, "yearnode")
+	setMember(t, store, uid, "year")
+	var rows int
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM user_deck_unlocks WHERE user_id=$1`, uid).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 0 {
+		t.Fatalf("year member setup wrote unlock rows: %d", rows)
+	}
+	assertPaidDeckAccess(t, ts, token, code, true, "year_card")
+	if !shopDeckUnlocked(t, ts, token, code) {
+		t.Fatal("year member shop still asks to buy")
+	}
+	must(t, ts, token, http.MethodPut, "/api/app/v1/deck-preference", map[string]any{"code": code})
+
+	monthToken, monthUID := registerUser(t, ts, store, "monthnode")
+	setMember(t, store, monthUID, "month")
+	assertPaidDeckAccess(t, ts, monthToken, code, false, "locked")
+	if shopDeckUnlocked(t, ts, monthToken, code) {
+		t.Fatal("month member should still buy the deck")
+	}
+
+	if _, err := store.Exec(t.Context(), `UPDATE subscriptions SET expires_at=now() - interval '1 minute' WHERE user_id=$1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	assertPaidDeckAccess(t, ts, token, code, false, "locked")
+
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	_, grantedUID := registerUser(t, ts, store, "grantedyear")
+	create(t, ts, admin.access, "/api/admin/v1/memberships", map[string]any{
+		"user_id": grantedUID, "sku_kind": "year", "note": "开通年卡应带上牌组",
+	})
+	var star int
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM user_deck_unlocks WHERE user_id=$1 AND deck_code='*' AND source='year_subscription'`, grantedUID).Scan(&star); err != nil || star != 1 {
+		t.Fatalf("admin year pass rows=%d err=%v", star, err)
+	}
+
+	redeemTok, redeemUID := registerUser(t, ts, store, "redeemyear")
+	redeemed := create(t, ts, admin.access, "/api/admin/v1/redeem-codes", map[string]any{
+		"sku_code": "sub_year", "max_redemptions": 1,
+	})
+	redeemCode := redeemed["items"].([]any)[0].(map[string]any)["code"].(string)
+	create(t, ts, redeemTok, "/api/app/v1/redeem", map[string]any{"code": redeemCode})
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM user_deck_unlocks WHERE user_id=$1 AND deck_code='*' AND source='year_subscription'`, redeemUID).Scan(&star); err != nil || star != 1 {
+		t.Fatalf("redeem year pass rows=%d err=%v", star, err)
+	}
+	assertPaidDeckAccess(t, ts, redeemTok, code, true, "year_card")
+}
+
+func assertPaidDeckAccess(t *testing.T, ts *httptest.Server, token, code string, available bool, access string) {
+	t.Helper()
+	pref := listOne(t, ts, token, "/api/app/v1/deck-preference")
+	for _, raw := range pref["available"].([]any) {
+		item := raw.(map[string]any)
+		if item["code"] != code {
+			continue
+		}
+		if item["available"] != available || item["access"] != access {
+			t.Fatalf("deck access available=%v access=%s: %#v", available, access, item)
+		}
+		pass, _ := pref["year_pass"].(map[string]any)
+		if available && pass["active"] != true {
+			t.Fatalf("year pass: %#v", pass)
+		}
+		return
+	}
+	t.Fatalf("deck %s missing from %#v", code, pref["available"])
+}
+
+func shopDeckUnlocked(t *testing.T, ts *httptest.Server, token, code string) bool {
+	t.Helper()
+	shop := listOne(t, ts, token, "/api/app/v1/deck-shop")
+	for _, raw := range shop["decks"].([]any) {
+		item := raw.(map[string]any)
+		if item["code"] == code {
+			unlocked, _ := item["unlocked"].(bool)
+			return unlocked
+		}
+	}
+	t.Fatalf("shop missing %s: %#v", code, shop["decks"])
+	return false
+}

@@ -119,6 +119,11 @@ func fulfillRedeemSKU(ctx context.Context, tx Tx, uid int64, codeID int64, sku *
 		}
 		out["membership_held"] = held
 		out["expires_at"] = end
+		if sku.Kind == iapKindYear && !held {
+			if err := syncYearDeckPass(ctx, tx, uid, end); err != nil {
+				return nil, nil, err
+			}
+		}
 		// Credit now even when the extra period is stacked. Parking the grant in
 		// pending_quota left an active member with an empty pool on the pack paywall.
 		if sku.Grant.Valid && sku.Grant.Int64 > 0 {

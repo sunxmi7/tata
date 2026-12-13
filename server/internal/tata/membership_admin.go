@@ -112,6 +112,13 @@ func (a *App) adminGrantMembership(w http.ResponseWriter, r *http.Request) error
 	return nil
 }
 
+func syncAdminYearDeckPass(ctx context.Context, tx Tx, uid int64, kind string, expires time.Time) error {
+	if kind != membershipKindYear {
+		return nil
+	}
+	return syncYearDeckPass(ctx, tx, uid, expires)
+}
+
 func membershipDays(kind string) (int, error) {
 	switch kind {
 	case membershipKindMonth:
@@ -161,6 +168,9 @@ func upsertAdminMembership(ctx context.Context, tx Tx, uid int64, kind string, d
 		if err != nil {
 			return nil, false, err
 		}
+		if err := syncAdminYearDeckPass(ctx, tx, uid, kind, expires); err != nil {
+			return nil, false, err
+		}
 		return membershipView(id, uid, kind, "active", membershipPlatform, now, expires, true), false, nil
 	}
 	nextKind := currentKind
@@ -173,6 +183,9 @@ func upsertAdminMembership(ctx context.Context, tx Tx, uid int64, kind string, d
 	}
 	nextExp := base.AddDate(0, 0, days)
 	if _, err := tx.Exec(ctx, `UPDATE subscriptions SET sku_kind=$1, expires_at=$2 WHERE id=$3`, nextKind, nextExp, id); err != nil {
+		return nil, false, err
+	}
+	if err := syncAdminYearDeckPass(ctx, tx, uid, nextKind, nextExp); err != nil {
 		return nil, false, err
 	}
 	var platform string
