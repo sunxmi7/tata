@@ -191,11 +191,37 @@ func (a *App) adminGetUser(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
+	followups := []map[string]any{}
+	frows, err := a.Store.Query(r.Context(), `SELECT m.id, m.reading_id, m.content, m.created_at
+		FROM reading_messages m
+		JOIN readings rd ON rd.id = m.reading_id
+		WHERE rd.user_id=$1 AND m.role='user'
+		ORDER BY m.id DESC LIMIT 20`, id)
+	if err != nil {
+		return err
+	}
+	defer frows.Close()
+	for frows.Next() {
+		var mid, readingID int64
+		var content string
+		var created time.Time
+		if err := frows.Scan(&mid, &readingID, &content, &created); err != nil {
+			return err
+		}
+		followups = append(followups, map[string]any{
+			"id": mid, "reading_id": readingID, "content": clipText(content, 120), "created_at": created,
+		})
+	}
+	if err := frows.Err(); err != nil {
+		return err
+	}
+
 	writeOK(w, map[string]any{
-		"user":            user,
-		"recent_readings": readings,
-		"recent_orders":   orders,
-		"notes":           []string{"会员/额度/赠送/邀请/年运请用现有权益接口按 user_id 查询", "功能使用仅含业务单据，不含点击轨迹"},
+		"user":             user,
+		"recent_readings":  readings,
+		"recent_followups": followups,
+		"recent_orders":    orders,
+		"notes":            []string{"会员/额度/赠送/邀请/年运请用现有权益接口按 user_id 查询", "功能使用仅含占卜和追问，不含点击轨迹", "活动没有参与或领奖流水"},
 	})
 	return nil
 }
@@ -238,6 +264,18 @@ func buildAdminUserListFilter(r *http.Request) (where string, args []any, err er
 		} else {
 			conds = append(conds, "merged_into IS NULL")
 		}
+	}
+	from, to, terr := inclusiveAdminTimeRange(r)
+	if terr != nil {
+		return "", nil, terr
+	}
+	if from != nil {
+		args = append(args, *from)
+		conds = append(conds, fmt.Sprintf("created_at>=$%d", len(args)))
+	}
+	if to != nil {
+		args = append(args, *to)
+		conds = append(conds, fmt.Sprintf("created_at<=$%d", len(args)))
 	}
 	return strings.Join(conds, " AND "), args, nil
 }
@@ -394,7 +432,7 @@ func adminAuditFilter(r *http.Request) (where string, args []any, err error) {
 		args = append(args, v)
 		conds = append(conds, fmt.Sprintf("object_type=$%d", len(args)))
 	}
-	from, to, terr := parseTimeRange(r, "from", "to")
+	from, to, terr := inclusiveAdminTimeRange(r)
 	if terr != nil {
 		return "", nil, terr
 	}
@@ -413,7 +451,7 @@ func (a *App) adminIAPRevenue(w http.ResponseWriter, r *http.Request) error {
 	if _, err := a.adminActor(r, false); err != nil {
 		return err
 	}
-	from, to, err := parseTimeRange(r, "from", "to")
+	from, to, err := inclusiveAdminTimeRange(r)
 	if err != nil {
 		return err
 	}

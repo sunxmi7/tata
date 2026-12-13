@@ -1900,7 +1900,7 @@ func buildIAPOrderFilter(r *http.Request) (iapOrderListFilter, error) {
 			return iapOrderListFilter{}, biz("支付渠道不正确")
 		}
 	}
-	from, to, err := parseTimeRange(r, "from", "to")
+	from, to, err := inclusiveAdminTimeRange(r)
 	if err != nil {
 		return iapOrderListFilter{}, err
 	}

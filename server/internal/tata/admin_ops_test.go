@@ -41,6 +41,9 @@ func TestAdminUsersPageAndSearch(t *testing.T) {
 	if user["is_member"] != true {
 		t.Fatalf("user detail is_member: %#v", user)
 	}
+	if _, ok := detail["recent_followups"].([]any); !ok {
+		t.Fatalf("recent_followups: %#v", detail["recent_followups"])
+	}
 }
 
 func TestAdminBannerEnabledFilter(t *testing.T) {
@@ -198,9 +201,31 @@ func TestAdminUserStatsDailyAndRegion(t *testing.T) {
 	if len(daily) != 7 {
 		t.Fatalf("daily_new len=%d %#v", len(daily), stats["daily_new"])
 	}
-	if stats["region"] == nil {
-		t.Fatalf("missing region: %#v", stats)
+	if stats["region"] == nil || stats["grain"] != "day" {
+		t.Fatalf("missing region or grain: %#v", stats)
 	}
+	week := listOne(t, ts, admin.access, "/api/admin/v1/users/stats?days=7&grain=week")
+	month := listOne(t, ts, admin.access, "/api/admin/v1/users/stats?days=7&grain=month")
+	if week["grain"] != "week" || month["grain"] != "month" {
+		t.Fatalf("grain: week=%v month=%v", week["grain"], month["grain"])
+	}
+	if sumStatCounts(daily) != sumStatCounts(week["daily_new"].([]any)) || sumStatCounts(daily) != sumStatCounts(month["daily_new"].([]any)) {
+		t.Fatalf("period totals day=%d week=%v month=%v", sumStatCounts(daily), week["daily_new"], month["daily_new"])
+	}
+	if len(week["daily_new"].([]any)) == 0 || len(week["daily_new"].([]any)) > 2 {
+		t.Fatalf("week buckets: %#v", week["daily_new"])
+	}
+	if msg, _ := call(t, ts, admin.access, http.MethodGet, "/api/admin/v1/users/stats?grain=year", nil); msg != "统计粒度不正确" {
+		t.Fatalf("bad grain: %s", msg)
+	}
+}
+
+func sumStatCounts(raw []any) int {
+	n := 0
+	for _, item := range raw {
+		n += int(item.(map[string]any)["count"].(float64))
+	}
+	return n
 }
 
 func TestPrivateIPRegionUnknown(t *testing.T) {

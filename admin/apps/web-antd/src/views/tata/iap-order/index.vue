@@ -5,7 +5,8 @@ import { onMounted, ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
 
-import { Button, Input, Select, Space, Table, message } from 'ant-design-vue';
+import { Button, DatePicker, Input, Select, Space, Table, message } from 'ant-design-vue';
+import dayjs from 'dayjs';
 
 import { downloadAdminCSV, getIAPQuota, listIAPOrders, listIAPSkus } from '#/api/tata';
 
@@ -15,6 +16,7 @@ const userId = ref('');
 const verifyStatus = ref<string | undefined>(undefined);
 const platform = ref<string | undefined>(undefined);
 const skuCode = ref('');
+const range = ref<[dayjs.Dayjs, dayjs.Dayjs] | undefined>(undefined);
 const page = ref(1);
 const pageSize = ref(20);
 const total = ref(0);
@@ -27,11 +29,14 @@ const { loadLookups, userLabel } = useTataLookups();
 const filterUserLabel = ref('');
 
 function queryParams() {
+  const [from, to] = range.value ?? [];
   return {
     user_id: userId.value.trim() || undefined,
     verify_status: verifyStatus.value,
     platform: platform.value,
     sku_code: skuCode.value.trim() || undefined,
+    from: from?.format('YYYY-MM-DD'),
+    to: to?.format('YYYY-MM-DD'),
     limit: pageSize.value,
     offset: (page.value - 1) * pageSize.value,
   };
@@ -107,6 +112,7 @@ onMounted(async () => {
         ]"
       />
       <Input v-model:value="skuCode" placeholder="SKU code" style="max-width: 160px" />
+      <DatePicker.RangePicker v-model:value="range" />
       <Space>
         <Button
           type="primary"

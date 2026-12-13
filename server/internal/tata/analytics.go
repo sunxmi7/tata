@@ -9,15 +9,15 @@ func (a *App) adminExportUserStats(w http.ResponseWriter, r *http.Request) error
 	if _, err := a.adminActor(r, false); err != nil {
 		return err
 	}
-	start, end, days, err := parseStatsRange(r)
+	start, end, _, err := parseStatsRange(r)
 	if err != nil {
 		return err
 	}
-	dailyNew, err := a.userDailySeries(r.Context(), start, days, `
-		SELECT to_char((created_at AT TIME ZONE 'Asia/Shanghai')::date, 'YYYY-MM-DD') AS d, count(*)::int
-		FROM app_users
-		WHERE merged_into IS NULL AND created_at >= $1 AND created_at < $2
-		GROUP BY 1`, end)
+	grain, err := statsGrain(r)
+	if err != nil {
+		return err
+	}
+	dailyNew, err := a.newUserSeries(r.Context(), start, end, grain)
 	if err != nil {
 		return err
 	}
@@ -31,7 +31,7 @@ func (a *App) adminExportUserStats(w http.ResponseWriter, r *http.Request) error
 	q := r.URL.Query()
 	q.Set("format", "xlsx")
 	r.URL.RawQuery = q.Encode()
-	return writeTable(w, r, "user_stats.csv", []string{"日期", "新增"}, rows)
+	return writeTable(w, r, "user_stats.csv", []string{"周期", "新增"}, rows)
 }
 
 func itoa(n int) string {

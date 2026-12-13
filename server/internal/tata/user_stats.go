@@ -90,7 +90,11 @@ func (a *App) adminUserStats(w http.ResponseWriter, r *http.Request) error {
 	if _, err := a.adminActor(r, false); err != nil {
 		return err
 	}
-	start, end, days, err := parseStatsRange(r)
+	start, end, _, err := parseStatsRange(r)
+	if err != nil {
+		return err
+	}
+	grain, err := statsGrain(r)
 	if err != nil {
 		return err
 	}
@@ -139,11 +143,7 @@ func (a *App) adminUserStats(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	dailyNew, err := a.userDailySeries(r.Context(), start, days, `
-		SELECT to_char((created_at AT TIME ZONE 'Asia/Shanghai')::date, 'YYYY-MM-DD') AS d, count(*)::int
-		FROM app_users
-		WHERE merged_into IS NULL AND created_at >= $1 AND created_at < $2
-		GROUP BY 1`, end)
+	dailyNew, err := a.newUserSeries(r.Context(), start, end, grain)
 	if err != nil {
 		return err
 	}
@@ -165,12 +165,13 @@ func (a *App) adminUserStats(w http.ResponseWriter, r *http.Request) error {
 		"explore":     map[string]any{"total": exploreTotal, "items": statItems(exploreOrder, exploreCounts, exploreTotal)},
 		"region":      map[string]any{"total": totalUsers, "items": statItems(regionOrder, regionCounts, totalUsers)},
 		"daily_new":   dailyNew,
+		"grain":       grain,
 		"from":        start.Format("2006-01-02"),
 		"to":          end.AddDate(0, 0, -1).Format("2006-01-02"),
 		"updated_at":  now.Format(time.RFC3339),
 		"notes": []string{
 			"画像统计未注销用户（含历史已合并账号）",
-			"日新增按 Asia/Shanghai 的 created_at，且未合并",
+			"新增按 Asia/Shanghai 的 created_at，且未合并；可按日、周、月。周从周一开始，不足一整周或整月只计所选日期内",
 			"注册地区按 IP 回填省份，失败归「未知」",
 			"日活、留存、渠道包看友盟",
 		},
@@ -223,8 +224,25 @@ func parseStatsRange(r *http.Request) (start, end time.Time, days int, err error
 	return start, today.AddDate(0, 0, 1), days, nil
 }
 
-func (a *App) userDailySeries(ctx context.Context, start time.Time, days int, query string, end time.Time) ([]map[string]any, error) {
-	rows, err := a.Store.Query(ctx, query, start, end)
+func statsGrain(r *http.Request) (string, error) {
+	grain := strings.TrimSpace(r.URL.Query().Get("grain"))
+	if grain == "" {
+		grain = "day"
+	}
+	switch grain {
+	case "day", "week", "month":
+		return grain, nil
+	default:
+		return "", biz("统计粒度不正确")
+	}
+}
+
+func (a *App) newUserSeries(ctx context.Context, start, end time.Time, grain string) ([]map[string]any, error) {
+	rows, err := a.Store.Query(ctx, `
+		SELECT to_char(date_trunc($3, created_at AT TIME ZONE 'Asia/Shanghai'), 'YYYY-MM-DD') AS d, count(*)::int
+		FROM app_users
+		WHERE merged_into IS NULL AND created_at >= $1 AND created_at < $2
+		GROUP BY 1`, start, end, grain)
 	if err != nil {
 		return nil, err
 	}
@@ -241,10 +259,41 @@ func (a *App) userDailySeries(ctx context.Context, start time.Time, days int, qu
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	out := make([]map[string]any, 0, days)
-	for i := 0; i < days; i++ {
-		day := start.AddDate(0, 0, i).Format("2006-01-02")
-		out = append(out, map[string]any{"date": day, "count": byDate[day]})
+	out := []map[string]any{}
+	for cursor := statsBucketStart(start, grain); cursor.Before(end); cursor = statsNextBucket(cursor, grain) {
+		key := cursor.Format("2006-01-02")
+		out = append(out, map[string]any{"date": key, "count": byDate[key]})
+		if len(out) > 400 {
+			break
+		}
 	}
 	return out, nil
+}
+
+func statsBucketStart(t time.Time, grain string) time.Time {
+	loc := t.Location()
+	t = time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc)
+	switch grain {
+	case "month":
+		return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, loc)
+	case "week":
+		wd := int(t.Weekday())
+		if wd == 0 {
+			wd = 7
+		}
+		return t.AddDate(0, 0, 1-wd)
+	default:
+		return t
+	}
+}
+
+func statsNextBucket(t time.Time, grain string) time.Time {
+	switch grain {
+	case "month":
+		return t.AddDate(0, 1, 0)
+	case "week":
+		return t.AddDate(0, 0, 7)
+	default:
+		return t.AddDate(0, 0, 1)
+	}
 }

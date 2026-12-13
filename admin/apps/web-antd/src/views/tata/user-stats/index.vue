@@ -2,7 +2,7 @@
 import type { EchartsUIType } from '@vben/plugins/echarts';
 import type { UserDailyNew, UserStatGroup, UserStatItem } from '#/api/tata';
 
-import { defineComponent, h, onMounted, ref, watch } from 'vue';
+import { computed, defineComponent, h, onMounted, ref, watch } from 'vue';
 
 import { Page } from '@vben/common-ui';
 import { EchartsUI, useEcharts } from '@vben/plugins/echarts';
@@ -12,7 +12,13 @@ import dayjs from 'dayjs';
 
 import { getUserStats } from '#/api/tata';
 
-const props = defineProps<{ embedded?: boolean; from?: string; to?: string }>();
+const props = defineProps<{ embedded?: boolean; from?: string; grain?: 'day' | 'week' | 'month'; to?: string }>();
+
+const trendTitle = computed(() => {
+  if (props.grain === 'week') return '周新增';
+  if (props.grain === 'month') return '月新增';
+  return '日新增';
+});
 
 const total = ref(0);
 const updatedAt = ref('');
@@ -50,6 +56,7 @@ function clock(value: string) {
 }
 
 function dayLabel(date: string) {
+  if (props.grain === 'month') return date.slice(0, 7);
   return date.slice(5);
 }
 
@@ -132,7 +139,11 @@ function pieOption(title: string, items: UserStatItem[]) {
 }
 
 async function load() {
-  const stats = await getUserStats(props.from && props.to ? { from: props.from, to: props.to } : { days: 30 });
+  const stats = await getUserStats(
+    props.from && props.to
+      ? { from: props.from, grain: props.grain, to: props.to }
+      : { days: 30, grain: props.grain },
+  );
   total.value = stats.total_users ?? 0;
   updatedAt.value = stats.updated_at ? clock(stats.updated_at) : '';
   genderItems.value = filledItems(stats.gender);
@@ -145,7 +156,7 @@ async function load() {
     renderAge(pieOption('年龄', ageItems.value)),
     renderExplore(pieOption('探索偏好', exploreItems.value)),
     renderRegion(pieOption('注册地区', regionItems.value)),
-    renderDaily(lineOption('日新增', datesOf(daily), daily.map((row) => row.count))),
+    renderDaily(lineOption(trendTitle.value, datesOf(daily), daily.map((row) => row.count))),
   ]);
 }
 
@@ -154,7 +165,7 @@ function datesOf(rows: UserDailyNew[]) {
 }
 
 onMounted(load);
-watch(() => [props.from, props.to], load);
+watch(() => [props.from, props.to, props.grain], load);
 </script>
 
 <template>
@@ -171,10 +182,10 @@ watch(() => [props.from, props.to], load);
   >
     <div v-if="embedded" class="mb-1 text-base font-medium">用户（全部未注销 {{ total }} 人）</div>
     <p v-if="embedded" class="mb-4 text-sm text-gray-500">
-      这个人数不随上面的日期变化。折线才按所选日期。更新于 {{ updatedAt || '—' }}
+      这个人数不随上面的日期变化。折线按所选日期和周期。更新于 {{ updatedAt || '—' }}
     </p>
     <div class="mb-4">
-      <Card title="日新增">
+      <Card :title="trendTitle">
         <EchartsUI ref="dailyRef" height="280px" />
       </Card>
     </div>

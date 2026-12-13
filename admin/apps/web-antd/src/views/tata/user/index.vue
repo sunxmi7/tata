@@ -12,7 +12,8 @@ import { ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
 
-import { Button, Drawer, Image, Input, Select, Space, Table, Tag, message } from 'ant-design-vue';
+import { Button, DatePicker, Drawer, Image, Input, Select, Space, Table, Tag, message } from 'ant-design-vue';
+import dayjs from 'dayjs';
 
 import {
   downloadAdminCSV,
@@ -41,7 +42,9 @@ const invites = ref<InviteRelation[]>([]);
 const lots = ref<QuotaLot[]>([]);
 const years = ref<YearlyQualification[]>([]);
 const recentReadings = ref<Array<Record<string, unknown>>>([]);
+const recentFollowups = ref<Array<Record<string, unknown>>>([]);
 const recentOrders = ref<Array<Record<string, unknown>>>([]);
+const range = ref<[dayjs.Dayjs, dayjs.Dayjs] | undefined>(undefined);
 
 function prefs(row: AppUser) {
   return row.explore_preferences ?? [];
@@ -74,10 +77,13 @@ function yearSource(source: string) {
 }
 
 function queryParams() {
+  const [from, to] = range.value ?? [];
   return {
     q: q.value.trim() || undefined,
     cancelled: cancelled.value,
     merged: merged.value,
+    from: from?.format('YYYY-MM-DD'),
+    to: to?.format('YYYY-MM-DD'),
     limit: pageSize.value,
     offset: (page.value - 1) * pageSize.value,
   };
@@ -112,6 +118,7 @@ async function showEntitlements(row: AppUser) {
   lots.value = [];
   years.value = [];
   recentReadings.value = [];
+  recentFollowups.value = [];
   recentOrders.value = [];
   try {
     const [member, gift, invite, lot, year, detail] = await Promise.all([
@@ -128,6 +135,7 @@ async function showEntitlements(row: AppUser) {
     lots.value = lot.items || [];
     years.value = year.items || [];
     recentReadings.value = detail.recent_readings || [];
+    recentFollowups.value = detail.recent_followups || [];
     recentOrders.value = detail.recent_orders || [];
   } finally {
     loading.value = false;
@@ -139,7 +147,7 @@ load();
 
 <template>
   <Page
-    description="搜索、分页、详情聚合与导出。功能使用仅含业务单据（占卜/订单），不是点击轨迹。"
+    description="按关键词、注册日期、注销和合并状态筛选，可导出。详情里有占卜、追问、订单和权益。没有点击轨迹，也没有活动领奖记录。"
     title="全部用户"
   >
     <div class="mb-4 flex flex-wrap gap-2">
@@ -155,6 +163,7 @@ load();
           }
         "
       />
+      <DatePicker.RangePicker v-model:value="range" />
       <Select
         v-model:value="cancelled"
         allow-clear
@@ -262,6 +271,20 @@ load();
         :data-source="recentReadings"
         :loading="loading"
         :locale="{ emptyText: '没有占卜记录' }"
+        :pagination="false"
+        row-key="id"
+        size="small"
+      />
+      <h3 class="mb-2 mt-4 font-medium">最近追问</h3>
+      <Table
+        :columns="[
+          { title: '占卜', dataIndex: 'reading_id', width: 90 },
+          { title: '内容', dataIndex: 'content' },
+          { title: '时间', dataIndex: 'created_at', width: 180 },
+        ]"
+        :data-source="recentFollowups"
+        :loading="loading"
+        :locale="{ emptyText: '没有追问' }"
         :pagination="false"
         row-key="id"
         size="small"

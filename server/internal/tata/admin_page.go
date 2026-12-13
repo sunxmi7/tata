@@ -70,6 +70,19 @@ func parseTimeRange(r *http.Request, fromKey, toKey string) (from, to *time.Time
 	return from, to, nil
 }
 
+// inclusiveAdminTimeRange 与 parseTimeRange 相同。只传日期的结束日包含当天 23:59:59.999999999（上海时间）。
+func inclusiveAdminTimeRange(r *http.Request) (from, to *time.Time, err error) {
+	from, to, err = parseTimeRange(r, "from", "to")
+	if err != nil || to == nil {
+		return from, to, err
+	}
+	if len(strings.TrimSpace(r.URL.Query().Get("to"))) == 10 {
+		end := to.Add(24*time.Hour - time.Nanosecond)
+		to = &end
+	}
+	return from, to, nil
+}
+
 func parseAdminTime(raw string) (time.Time, error) {
 	raw = strings.TrimSpace(raw)
 	if t, err := time.Parse(time.RFC3339, raw); err == nil {

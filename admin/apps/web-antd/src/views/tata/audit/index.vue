@@ -5,7 +5,8 @@ import { onMounted, ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
 
-import { Button, Input, Space, Table, message } from 'ant-design-vue';
+import { Button, DatePicker, Input, Space, Table, message } from 'ant-design-vue';
+import dayjs from 'dayjs';
 
 import { downloadAdminCSV, listAudit } from '#/api/tata';
 
@@ -18,13 +19,17 @@ const pageSize = ref(20);
 const operatorId = ref('');
 const action = ref('');
 const objectType = ref('');
+const range = ref<[dayjs.Dayjs, dayjs.Dayjs] | undefined>(undefined);
 const { loadLookups, operatorLabel } = useTataLookups();
 
 function queryParams() {
+  const [from, to] = range.value ?? [];
   return {
     operator_id: operatorId.value.trim() || undefined,
     action: action.value.trim() || undefined,
     object_type: objectType.value.trim() || undefined,
+    from: from?.format('YYYY-MM-DD'),
+    to: to?.format('YYYY-MM-DD'),
     limit: pageSize.value,
     offset: (page.value - 1) * pageSize.value,
   };
@@ -58,6 +63,7 @@ onMounted(load);
       <Input v-model:value="operatorId" placeholder="操作员 ID" style="max-width: 140px" />
       <Input v-model:value="action" placeholder="动作" style="max-width: 140px" />
       <Input v-model:value="objectType" placeholder="对象类型" style="max-width: 160px" />
+      <DatePicker.RangePicker v-model:value="range" />
       <Space>
         <Button
           type="primary"

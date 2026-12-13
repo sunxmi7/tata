@@ -37,6 +37,8 @@ export interface UserListQuery {
   id?: number | string;
   cancelled?: boolean | string;
   merged?: boolean | string;
+  from?: string;
+  to?: string;
   limit?: number;
   offset?: number;
 }
@@ -64,6 +66,7 @@ export interface UserStats {
   explore: UserStatGroup;
   region?: UserStatGroup;
   daily_new?: UserDailyNew[];
+  grain?: 'day' | 'week' | 'month';
   from?: string;
   to?: string;
   updated_at?: string;
@@ -277,11 +280,12 @@ export function getUser(id: number) {
   return requestClient.get<{
     user: AppUser;
     recent_readings: Array<Record<string, unknown>>;
+    recent_followups: Array<Record<string, unknown>>;
     recent_orders: Array<Record<string, unknown>>;
     notes?: string[];
   }>(`/users/${id}`);
 }
-export function getUserStats(params?: { days?: number; from?: string; to?: string }) {
+export function getUserStats(params?: { days?: number; from?: string; to?: string; grain?: 'day' | 'week' | 'month' }) {
   return requestClient.get<UserStats>(`/users/stats${toQuery(params)}`);
 }
 export function listAudit(params?: {
