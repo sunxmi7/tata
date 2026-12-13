@@ -1354,7 +1354,7 @@ COMMENT ON COLUMN quota_balances.quota_balance IS '会员额度池合计，等�
 COMMENT ON TABLE rewards IS '免费次数账本。invite_remaining=邀请奖励；admin_grant_remaining=后台补发/兑换码。remaining 注册奖励已下线。';
 COMMENT ON COLUMN rewards.remaining IS '历史注册奖励，扣费不再读取。';
 COMMENT ON COLUMN rewards.admin_grant_remaining IS '历史人工/兑换免费次数余额。新兑换码不再写入；免费用户在邀请次数之后仍可扣存量。';
-COMMENT ON COLUMN rewards.invite_remaining IS '邀请奖励次数。不过日清，最多 15。与每日免费分开记账。';
+COMMENT ON COLUMN rewards.invite_remaining IS '邀请奖励次数。不过日清。单次数量与人数上限见配置 invite.rewardAmount、invite.maxPeople。与每日免费分开记账。';
 
 COMMENT ON TABLE quota_settings IS '计费参数。id=1。quota_cost 现为会员单次额度消耗，未配置为 null 不猜测。daily_free_count 默认 1。';
 COMMENT ON COLUMN quota_settings.followup_limit IS '每条解读追问上限。管理端 PUT /quota-params 可改；null 不限制。种子默认 5（设计稿）。';

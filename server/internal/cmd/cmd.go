@@ -19,6 +19,15 @@ var Main = gcmd.Command{
 			return err
 		}
 		app := &tata.App{Store: store, JWTSecret: []byte("tata-demo-jwt-secret-change-me")}
+		app.InviteRewardAmount = g.Cfg().MustGet(ctx, "invite.rewardAmount").Int()
+		if app.InviteRewardAmount <= 0 {
+			app.InviteRewardAmount = tata.DefaultInviteRewardAmount
+		}
+		app.InviteMaxPeople = g.Cfg().MustGet(ctx, "invite.maxPeople").Int()
+		if app.InviteMaxPeople <= 0 {
+			app.InviteMaxPeople = tata.DefaultInviteMaxPeople
+		}
+		g.Log().Infof(ctx, "invite reward amount=%d max people=%d", app.InviteRewardAmount, app.InviteMaxPeople)
 		tata.SetAssetPublicBase(g.Cfg().MustGet(ctx, "upload.publicBaseUrl").String())
 		app.Upload = tata.NewUploader(tata.UploadConfig{
 			Driver:   g.Cfg().MustGet(ctx, "upload.driver").String(),

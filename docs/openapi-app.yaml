@@ -579,7 +579,7 @@ paths:
       description: |
         必须登录。code 是当前用户 6 位 public_id，与 GET /profile 的 public_id 相同。
         只认这 6 位短码。纯数字账号 id 已作废，打开或绑定都会返回「邀请码不正确」。
-        每成功邀请一人，双方各 +3 次，上限 5 人。
+        每成功邀请一人，双方各加 invite.rewardAmount 次（默认 3），同一邀请人最多 invite.maxPeople 人（默认 5）。
       responses:
         '200':
           description: data 为 InviteInfo。
@@ -5464,7 +5464,7 @@ components:
           description: 邀请奖励剩余次数。不过日清。仅免费用户返回。已计入 daily_free_remaining。
         invite_count:
           type: integer
-          description: 已成功邀请人数。上限 5。
+          description: 已成功邀请人数。上限为配置 invite.maxPeople，默认 5。
         max_invites:
           type: integer
           example: 5

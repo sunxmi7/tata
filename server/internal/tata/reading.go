@@ -674,7 +674,7 @@ func (a *App) appQuota(w http.ResponseWriter, r *http.Request) error {
 		out["daily_free_remaining"] = dailyRemaining
 		out["invite_remaining"] = inviteRemaining
 		out["invite_count"] = invited
-		out["max_invites"] = inviteMaxPeople
+		out["max_invites"] = a.inviteMaxPeople()
 		out["admin_grant_free_remaining"] = adminGrantRemaining
 		out["priority"] = T(r.Context(), "注册赠送 → 邀请奖励 → 兑换免费次数")
 	}

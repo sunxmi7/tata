@@ -89,6 +89,9 @@ type App struct {
 	Alipay     alipayClient
 	Upload     *Uploader
 	Push       *Pusher
+	// 邀请奖励。启动时从 config invite 读入；0 表示未配置，按默认 3 次、5 人。
+	InviteRewardAmount int
+	InviteMaxPeople    int
 
 	jobsOnce sync.Once
 	jobsHub  *jobHub

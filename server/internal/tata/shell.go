@@ -140,7 +140,7 @@ func (a *App) appRedeem(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		writeOK(w, map[string]any{
-			"code": rawCode, "kind": "invite", "benefit_name": "邀请奖励", "amount": inviteRewardAmount,
+			"code": rawCode, "kind": "invite", "benefit_name": "邀请奖励", "amount": a.inviteRewardAmount(),
 			"unit": "count", "display_label": T(r.Context(), "次"),
 			"invite_remaining": remaining,
 		})
