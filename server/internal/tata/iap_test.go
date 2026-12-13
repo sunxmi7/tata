@@ -873,6 +873,72 @@ func TestAdminIAPSKUCreateByKindAndPrice(t *testing.T) {
 	}
 }
 
+func TestDeckSKUAndRedeemFollowPaidDecks(t *testing.T) {
+	store, ts := newMergeServer(t)
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	code := fmt.Sprintf("paiddeck%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		_, _ = store.Exec(context.Background(), `DELETE FROM iap_skus WHERE code=$1`, "single_"+code)
+		_, _ = store.Exec(context.Background(), `DELETE FROM redeem_codes WHERE addon_deck_code=$1`, code)
+		_, _ = store.Exec(context.Background(), `DELETE FROM decks WHERE code=$1`, code)
+	})
+	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/decks", map[string]any{
+		"code": code, "name": "付费测试牌", "unlock_required": true,
+	})
+	msg, _ := call(t, ts, admin.access, http.MethodPost, "/api/admin/v1/iap/skus", map[string]any{
+		"code": "single_" + code, "kind": "deck_single", "display_name": "单套测试",
+		"price_amount_minor": int64(660), "deck_codes": []string{"rider-waite"},
+	})
+	if !strings.Contains(msg, "不需要解锁") {
+		t.Fatalf("free deck: %s", msg)
+	}
+	sku := create(t, ts, admin.access, "/api/admin/v1/iap/skus", map[string]any{
+		"code": "single_" + code, "kind": "deck_single", "display_name": "单套测试",
+		"price_amount_minor": int64(660), "deck_codes": []string{code, code},
+	})
+	got, _ := sku["deck_codes"].([]any)
+	if sku["kind"] != "deck_single" || len(got) != 1 || got[0] != code {
+		t.Fatalf("bound deck: %#v", sku["deck_codes"])
+	}
+	id := asID(sku["id"])
+	must(t, ts, admin.access, http.MethodPut, fmt.Sprintf("/api/admin/v1/iap/skus/%d", id), map[string]any{
+		"display_name": "单套改名", "price_amount_minor": int64(660), "price_currency": "CNY", "enabled": true,
+	})
+	again := list(t, ts, admin.access, "/api/admin/v1/iap/skus?kind=deck_single")
+	kept := false
+	for _, row := range again {
+		if asID(row["id"]) == id {
+			kept = true
+			codes, _ := row["deck_codes"].([]any)
+			if row["display_name"] != "单套改名" || len(codes) != 1 || codes[0] != code {
+				t.Fatalf("binding wiped: %#v", row)
+			}
+		}
+	}
+	if !kept {
+		t.Fatal("updated deck sku missing")
+	}
+	msg, _ = call(t, ts, admin.access, http.MethodPost, "/api/admin/v1/redeem-codes", map[string]any{
+		"sku_code": "deck_addon", "addon_deck_code": "rider-waite",
+	})
+	if !strings.Contains(msg, "不需要解锁") {
+		t.Fatalf("free addon: %s", msg)
+	}
+	msg, _ = call(t, ts, admin.access, http.MethodPost, "/api/admin/v1/redeem-codes", map[string]any{
+		"sku_code": "deck_addon", "addon_deck_code": "missing-deck",
+	})
+	if msg != "牌组不存在" {
+		t.Fatalf("missing addon: %s", msg)
+	}
+	redeemed := create(t, ts, admin.access, "/api/admin/v1/redeem-codes", map[string]any{
+		"sku_code": "deck_addon", "addon_deck_code": code, "max_redemptions": 1,
+	})
+	item := redeemed["items"].([]any)[0].(map[string]any)
+	if item["addon_deck_code"] != code || item["kind"] != "deck_addon" {
+		t.Fatalf("addon redeem: %#v", item)
+	}
+}
+
 func TestIAPReadingPackCreditsFreeCounts(t *testing.T) {
 	store, ts := newMergeServer(t)
 	email := fmt.Sprintf("iap-times-%d@tata.local", time.Now().UnixNano())

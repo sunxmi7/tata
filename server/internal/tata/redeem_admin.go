@@ -84,6 +84,11 @@ func (a *App) adminCreateRedeemCodes(w http.ResponseWriter, r *http.Request) err
 		if err := validateRedeemSKU(sku, addon); err != nil {
 			return err
 		}
+		if sku.Kind == "deck_addon" {
+			if err := a.assertPaidDecks(r.Context(), []string{addon}); err != nil {
+				return err
+			}
+		}
 		kind = sku.Kind
 		skuCode = sku.Code
 		if kind == iapKindQuotaPack {

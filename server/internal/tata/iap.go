@@ -645,18 +645,20 @@ func (a *App) adminListIAPSKUs(w http.ResponseWriter, r *http.Request) error {
 }
 
 type iapSKUBody struct {
-	Code              string `json:"code"`
-	Kind              string `json:"kind"`
-	DisplayName       string `json:"display_name"`
-	AppStoreProductID string `json:"app_store_product_id"`
-	PlayProductID     string `json:"play_product_id"`
-	PriceAmountMinor  *int64 `json:"price_amount_minor"`
-	PriceCurrency     string `json:"price_currency"`
-	QuotaGrant        *int   `json:"quota_grant"`
-	PeriodCount       *int   `json:"period_count"`
-	Copy              string `json:"copy"`
-	IsRecommended     *bool  `json:"is_recommended"`
-	Enabled           *bool  `json:"enabled"`
+	Code              string    `json:"code"`
+	Kind              string    `json:"kind"`
+	DisplayName       string    `json:"display_name"`
+	AppStoreProductID string    `json:"app_store_product_id"`
+	PlayProductID     string    `json:"play_product_id"`
+	PriceAmountMinor  *int64    `json:"price_amount_minor"`
+	PriceCurrency     string    `json:"price_currency"`
+	QuotaGrant        *int      `json:"quota_grant"`
+	PeriodCount       *int      `json:"period_count"`
+	Copy              string    `json:"copy"`
+	DeckCodes         *[]string `json:"deck_codes"`
+	CoversFuture      *bool     `json:"covers_future"`
+	IsRecommended     *bool     `json:"is_recommended"`
+	Enabled           *bool     `json:"enabled"`
 }
 
 func (a *App) adminCreateIAPSKU(w http.ResponseWriter, r *http.Request) error {
@@ -672,13 +674,17 @@ func (a *App) adminCreateIAPSKU(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	deckCodes, coversFuture, err := a.resolveDeckBinding(r.Context(), row.kind, req.DeckCodes, req.CoversFuture, "[]", false)
+	if err != nil {
+		return err
+	}
 	var id int64
 	err = a.Store.QueryRow(r.Context(), `INSERT INTO iap_skus(
 		code, kind, display_name, app_store_product_id, play_product_id,
-		price_amount_minor, price_currency, quota_grant, period_unit, period_count, copy, is_recommended, enabled)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+		price_amount_minor, price_currency, quota_grant, period_unit, period_count, copy, deck_codes, covers_future, is_recommended, enabled)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
 		row.code, row.kind, row.name, row.appID, row.playID,
-		row.price, row.currency, row.grant, row.periodUnit, row.periodCount, row.copy, row.recommended, row.enabled).Scan(&id)
+		row.price, row.currency, row.grant, row.periodUnit, row.periodCount, row.copy, deckCodes, coversFuture, row.recommended, row.enabled).Scan(&id)
 	if err != nil {
 		return mapIAPSKUWriteErr(err)
 	}
@@ -704,8 +710,9 @@ func (a *App) adminUpdateIAPSKU(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(r, &req); err != nil {
 		return err
 	}
-	var existingKind string
-	err = a.Store.QueryRow(r.Context(), `SELECT kind FROM iap_skus WHERE id=$1`, id).Scan(&existingKind)
+	var existingKind, existingCodes string
+	var existingFuture bool
+	err = a.Store.QueryRow(r.Context(), `SELECT kind, deck_codes, covers_future FROM iap_skus WHERE id=$1`, id).Scan(&existingKind, &existingCodes, &existingFuture)
 	if errors.Is(err, sql.ErrNoRows) {
 		return biz("商品不存在")
 	}
@@ -720,12 +727,16 @@ func (a *App) adminUpdateIAPSKU(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	deckCodes, coversFuture, err := a.resolveDeckBinding(r.Context(), existingKind, req.DeckCodes, req.CoversFuture, existingCodes, existingFuture)
+	if err != nil {
+		return err
+	}
 	tag, err := a.Store.Exec(r.Context(), `UPDATE iap_skus SET
 		display_name=$1, app_store_product_id=$2, play_product_id=$3,
 		price_amount_minor=$4, price_currency=$5, quota_grant=$6,
-		period_count=$7, copy=$8, is_recommended=$9, enabled=$10, updated_at=now()
-		WHERE id=$11`,
-		row.name, row.appID, row.playID, row.price, row.currency, row.grant, row.periodCount, row.copy, row.recommended, row.enabled, id)
+		period_count=$7, copy=$8, deck_codes=$9, covers_future=$10, is_recommended=$11, enabled=$12, updated_at=now()
+		WHERE id=$13`,
+		row.name, row.appID, row.playID, row.price, row.currency, row.grant, row.periodCount, row.copy, deckCodes, coversFuture, row.recommended, row.enabled, id)
 	if err != nil {
 		return mapIAPSKUWriteErr(err)
 	}
@@ -1784,6 +1795,92 @@ func (a *App) listIAPSKUs(ctx context.Context, enabledOnly bool, kind string) ([
 		})
 	}
 	return list, rows.Err()
+}
+
+func (a *App) resolveDeckBinding(ctx context.Context, kind string, codes *[]string, future *bool, existingRaw string, existingFuture bool) (string, bool, error) {
+	if codes == nil && future == nil {
+		if existingRaw == "" {
+			existingRaw = "[]"
+		}
+		return existingRaw, existingFuture, nil
+	}
+	list := deckCodeList(existingRaw)
+	if codes != nil {
+		list = normalizeDeckCodes(*codes)
+	}
+	covers := existingFuture
+	if future != nil {
+		covers = *future
+	}
+	if !isDeckKind(kind) {
+		if len(list) > 0 {
+			return "", false, biz("这个商品不包含牌组")
+		}
+		if covers {
+			return "", false, biz("这个商品不包含以后的牌组")
+		}
+		return "[]", false, nil
+	}
+	if kind == "deck_addon" {
+		if len(list) > 0 || covers {
+			return "", false, biz("后续加购在兑换时指定牌组")
+		}
+		return "[]", false, nil
+	}
+	if kind == "deck_single" && len(list) > 1 {
+		return "", false, biz("单套商品只能包含一套牌")
+	}
+	if covers && kind != "deck_year" {
+		return "", false, biz("只有年度畅享可以包含以后的牌组")
+	}
+	if kind != "deck_year" {
+		covers = false
+	}
+	if err := a.assertPaidDecks(ctx, list); err != nil {
+		return "", false, err
+	}
+	raw, err := json.Marshal(list)
+	if err != nil {
+		return "", false, err
+	}
+	return string(raw), covers, nil
+}
+
+func normalizeDeckCodes(codes []string) []string {
+	seen := map[string]struct{}{}
+	out := make([]string, 0, len(codes))
+	for _, code := range codes {
+		code = strings.TrimSpace(code)
+		if code == "" {
+			continue
+		}
+		if _, ok := seen[code]; ok {
+			continue
+		}
+		seen[code] = struct{}{}
+		out = append(out, code)
+	}
+	return out
+}
+
+func (a *App) assertPaidDecks(ctx context.Context, codes []string) error {
+	for _, code := range codes {
+		var enabled, unlock bool
+		err := a.Store.QueryRow(ctx, `SELECT enabled, unlock_required FROM decks WHERE code=$1`, code).Scan(&enabled, &unlock)
+		if errors.Is(err, sql.ErrNoRows) {
+			return biz("牌组不存在")
+		}
+		if err != nil {
+			return err
+		}
+		if !enabled {
+			return biz("牌组未启用")
+		}
+		if !unlock {
+			return biz("这套牌组不需要解锁")
+		}
+	}
+	return nil
 }
 
 func deckCodeList(raw string) []string {

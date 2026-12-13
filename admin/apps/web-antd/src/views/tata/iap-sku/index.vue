@@ -17,7 +17,7 @@ import {
   message,
 } from 'ant-design-vue';
 
-import { createIAPSku, listIAPSkus, updateIAPSku } from '#/api/tata';
+import { createIAPSku, getCopy, listIAPSkus, updateIAPSku } from '#/api/tata';
 
 import { hasTataWrite } from '../access';
 
@@ -61,7 +61,11 @@ const kindLabel: Record<string, string> = {
 
 const quotaKinds = new Set(['month_subscription', 'year_subscription', 'quota_pack']);
 
+const deckKinds = new Set(['deck_year', 'deck_bundle', 'deck_single', 'deck_addon']);
+
 const rows = ref<IAPSku[]>([]);
+const deckOptions = ref<{ label: string; value: string }[]>([]);
+const deckNames = ref<Record<string, string>>({});
 const filterKind = ref<string | undefined>();
 const open = ref(false);
 const editing = ref<IAPSku | null>(null);
@@ -81,13 +85,38 @@ function emptyForm() {
     app_store_product_id: '',
     play_product_id: '',
     copy: '',
+    deck_codes: [] as string[],
+    covers_future: false,
     is_recommended: false,
     enabled: true,
   };
 }
 
+const bindsDecks = computed(
+  () => form.value.kind === 'deck_single' || form.value.kind === 'deck_bundle' || form.value.kind === 'deck_year',
+);
+
 async function load() {
   rows.value = await listIAPSkus(filterKind.value);
+}
+
+async function loadDecks() {
+  const data = await getCopy('decks').catch(() => ({ items: [] as unknown[] }));
+  const items = (data.items as { code?: string; name?: string; unlock_required?: boolean; enabled?: boolean }[]) || [];
+  const names: Record<string, string> = {};
+  const options: { label: string; value: string }[] = [];
+  for (const deck of items) {
+    if (!deck.code) continue;
+    names[deck.code] = deck.name || deck.code;
+    if (deck.unlock_required && deck.enabled !== false) {
+      options.push({
+        label: `${deck.name || deck.code}（${deck.code}）`,
+        value: deck.code,
+      });
+    }
+  }
+  deckNames.value = names;
+  deckOptions.value = options;
 }
 
 function showCreate() {
@@ -112,6 +141,8 @@ function showEdit(row: IAPSku) {
     app_store_product_id: String(row.app_store_product_id ?? ''),
     play_product_id: String(row.play_product_id ?? ''),
     copy: String(row.copy ?? ''),
+    deck_codes: [...(row.deck_codes || [])],
+    covers_future: row.covers_future === true,
     is_recommended: row.is_recommended === true,
     enabled: row.enabled !== false,
   };
@@ -125,9 +156,22 @@ function priceText(minor: unknown) {
   return `¥${(minor / 100).toFixed(2)}（${minor} 分）`;
 }
 
+function onDeckCodes(value: string | string[]) {
+  if (form.value.kind === 'deck_single') {
+    const code = Array.isArray(value) ? value[value.length - 1] : value;
+    form.value.deck_codes = code ? [code] : [];
+    return;
+  }
+  form.value.deck_codes = Array.isArray(value) ? value : value ? [value] : [];
+}
+
+function deckLabel(code: string) {
+  return deckNames.value[code] ? `${deckNames.value[code]}（${code}）` : code;
+}
+
 function noteText(row: IAPSku) {
-  const codes = row.deck_codes?.length ? row.deck_codes.join('、') : '';
-  const future = row.covers_future ? '含以后新牌组' : '';
+  const codes = row.deck_codes?.length ? row.deck_codes.map(deckLabel).join('、') : '';
+  const future = row.covers_future ? '含以后需解锁的牌组' : '';
   return [row.note, codes, future].filter(Boolean).join(' ');
 }
 
@@ -154,10 +198,22 @@ function payload() {
   if (form.value.period_count != null) {
     body.period_count = form.value.period_count;
   }
+  if (deckKinds.has(form.value.kind)) {
+    body.deck_codes = bindsDecks.value ? form.value.deck_codes : [];
+    body.covers_future = form.value.kind === 'deck_year' && form.value.covers_future;
+  }
   return body;
 }
 
 async function save() {
+  if (form.value.kind === 'deck_single' && form.value.deck_codes.length !== 1) {
+    message.error('单套请选择一套需要解锁的牌组');
+    return;
+  }
+  if (form.value.kind === 'deck_bundle' && form.value.deck_codes.length === 0) {
+    message.error('打包请选择需要解锁的牌组');
+    return;
+  }
   if (editing.value) {
     await updateIAPSku(Number(editing.value.id), payload());
   } else {
@@ -168,12 +224,14 @@ async function save() {
   await load();
 }
 
-onMounted(load);
+onMounted(async () => {
+  await Promise.all([load(), loadDecks()]);
+});
 </script>
 
 <template>
   <Page
-    description="全部商品售价都在这里：会员、额度补充包、年运、牌组商品。价格单位是分。牌组素材（卡背/卡面）在「内容 → 牌组」，不要和售价混在一起。"
+    description="全部商品售价都在这里：会员、额度补充包、年运、牌组商品。价格单位是分。牌组商品只绑定「需要解锁」的牌组，名单跟「内容 → 牌组」一致。卡背和卡面仍在牌组页维护。"
     title="价位"
   >
     <template #extra>
@@ -256,6 +314,25 @@ onMounted(load);
         </Form.Item>
         <Form.Item v-if="form.kind === 'month_subscription' || form.kind === 'year_subscription'" label="周期数量">
           <InputNumber v-model:value="form.period_count" :min="1" style="width: 100%" />
+        </Form.Item>
+        <Form.Item v-if="bindsDecks" label="包含的牌组" required>
+          <Select
+            :value="form.kind === 'deck_single' ? form.deck_codes[0] : form.deck_codes"
+            allow-clear
+            show-search
+            option-filter-prop="label"
+            :mode="form.kind === 'deck_single' ? undefined : 'multiple'"
+            placeholder="选择需要解锁的牌组"
+            :options="deckOptions"
+            style="width: 100%"
+            @change="onDeckCodes"
+          />
+        </Form.Item>
+        <Form.Item v-else-if="form.kind === 'deck_addon'" label="包含的牌组">
+          <Input value="兑换时再指定一套需要解锁的牌组" disabled />
+        </Form.Item>
+        <Form.Item v-if="form.kind === 'deck_year'" label="含以后新增的需解锁牌组">
+          <Switch v-model:checked="form.covers_future" />
         </Form.Item>
         <Form.Item label="App Store 商品号">
           <Input v-model:value="form.app_store_product_id" />
