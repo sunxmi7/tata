@@ -360,7 +360,7 @@ CREATE TABLE IF NOT EXISTS iap_skus (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS iap_skus_app_store_product_id
   ON iap_skus(app_store_product_id)
-  WHERE app_store_product_id IS NOT NULL AND app_store_product_id <> '' AND kind <> 'deck_single';
+  WHERE app_store_product_id IS NOT NULL AND app_store_product_id <> '' AND kind NOT IN ('deck_single', 'deck_year');
 CREATE UNIQUE INDEX IF NOT EXISTS iap_skus_play_product_id
   ON iap_skus(play_product_id) WHERE play_product_id IS NOT NULL AND play_product_id <> '';
 CREATE TABLE IF NOT EXISTS iap_settings (
@@ -1188,7 +1188,7 @@ ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS grant_result TEXT NOT NULL DEFAU
 DROP INDEX IF EXISTS iap_skus_app_store_product_id;
 CREATE UNIQUE INDEX IF NOT EXISTS iap_skus_app_store_product_id
   ON iap_skus(app_store_product_id)
-  WHERE app_store_product_id IS NOT NULL AND app_store_product_id <> '' AND kind <> 'deck_single';
+  WHERE app_store_product_id IS NOT NULL AND app_store_product_id <> '' AND kind NOT IN ('deck_single', 'deck_year');
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'banners_frequency_chk') THEN
@@ -1325,7 +1325,7 @@ COMMENT ON COLUMN iap_skus.quota_grant IS '入账额度，进 quota_balance。�
 COMMENT ON COLUMN iap_skus.deck_codes IS '牌组商品包含的牌组编码 JSON。年度畅享验单写成 *。';
 COMMENT ON COLUMN iap_skus.period_unit IS '月卡 month、年卡 year；其余空。';
 COMMENT ON COLUMN iap_skus.code IS '稳定编码。种子：sub_month/sub_year，pack_quota_20/60/100，unlock_yearly。';
-COMMENT ON COLUMN iap_skus.app_store_product_id IS 'App Store 商品 ID。验单按票据 product_id 映射本列。四套单牌共用 tarot.himoou.tarot.6.6，因此唯一索引排除 deck_single。年卡与年度畅享是同一个订阅商品。';
+COMMENT ON COLUMN iap_skus.app_store_product_id IS 'App Store 商品 ID。验单按票据 product_id 映射本列。四套单牌共用 tarot.himoou.tarot.6.8，年卡与年度畅享同为 tarot.himoou.member.year。唯一索引因此排除 deck_single 和 deck_year。票据里的年卡商品号认年卡，不认年度畅享。';
 
 COMMENT ON TABLE iap_settings IS 'IAP 开关单行表 id=1。restore_hook_enabled 控制恢复购买。';
 COMMENT ON TABLE iap_orders IS '支付订单中枢（演进自 IAP）。channel=apple_iap|alipay|play；一期真 IAP 走 App Store Server API。兑换码/补发不写入。对应 POST /iap/orders、/iap/verify、/iap/restore 与 ASN。';

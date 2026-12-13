@@ -181,6 +181,29 @@ func listSKUsByProduct(ctx context.Context, q skuQuery, platform, productID stri
 	return list, rows.Err()
 }
 
+// dropBundledDeckYear removes deck_year when the year card shares the same App Store product.
+// The year card is the purchasable row; deck_year is included with it and is not sold alone.
+func dropBundledDeckYear[T any](list []T, kind func(T) string) []T {
+	hasYear := false
+	for _, item := range list {
+		if kind(item) == iapKindYear {
+			hasYear = true
+			break
+		}
+	}
+	if !hasYear {
+		return list
+	}
+	kept := make([]T, 0, len(list))
+	for _, item := range list {
+		if kind(item) == "deck_year" {
+			continue
+		}
+		kept = append(kept, item)
+	}
+	return kept
+}
+
 func resolveVerifySKU(ctx context.Context, q skuQuery, platform, productID, orderSKU, deckCode string) (*iapSKU, error) {
 	if strings.TrimSpace(orderSKU) != "" {
 		sku, err := loadSKUByCode(ctx, q, orderSKU)
@@ -192,6 +215,7 @@ func resolveVerifySKU(ctx context.Context, q skuQuery, platform, productID, orde
 	if err != nil {
 		return nil, err
 	}
+	list = dropBundledDeckYear(list, func(sku *iapSKU) string { return sku.Kind })
 	if len(list) == 0 {
 		return nil, nil
 	}

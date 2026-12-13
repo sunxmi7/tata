@@ -424,6 +424,7 @@ func (a *App) resolveCreateSKU(ctx context.Context, req iapCreateOrderRequest, c
 		if err := rows.Err(); err != nil {
 			return nil, err
 		}
+		list = dropBundledDeckYear(list, func(c candidate) string { return c.sku.Kind })
 		if len(list) == 0 {
 			return nil, biz("商品未映射")
 		}

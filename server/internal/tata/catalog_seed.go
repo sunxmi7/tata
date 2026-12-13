@@ -177,5 +177,9 @@ func (s *Store) seedDeckShop(ctx context.Context) error {
 		  AND (price_amount_minor IS NULL OR btrim(COALESCE(note, ''))='')`); err != nil {
 		return err
 	}
+	if _, err := s.Exec(ctx, `UPDATE iap_skus SET app_store_product_id='tarot.himoou.member.year', updated_at=now()
+		WHERE code='deck_year' AND btrim(COALESCE(app_store_product_id, ''))=''`); err != nil {
+		return err
+	}
 	return nil
 }
