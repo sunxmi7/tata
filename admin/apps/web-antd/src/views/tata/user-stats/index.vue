@@ -21,6 +21,7 @@ const trendTitle = computed(() => {
 });
 
 const total = ref(0);
+const platform = ref({ ios: 0, android: 0, unknown: 0 });
 const updatedAt = ref('');
 const genderRef = ref<EchartsUIType>();
 const ageRef = ref<EchartsUIType>();
@@ -145,6 +146,11 @@ async function load() {
       : { days: 30, grain: props.grain },
   );
   total.value = stats.total_users ?? 0;
+  platform.value = {
+    ios: stats.platform_new?.ios ?? 0,
+    android: stats.platform_new?.android ?? 0,
+    unknown: stats.platform_new?.unknown ?? 0,
+  };
   updatedAt.value = stats.updated_at ? clock(stats.updated_at) : '';
   genderItems.value = filledItems(stats.gender);
   ageItems.value = filledItems(stats.age);
@@ -186,6 +192,11 @@ watch(() => [props.from, props.to, props.grain], load);
     </p>
     <div class="mb-4">
       <Card :title="trendTitle">
+        <div class="mb-3 grid grid-cols-3 gap-3 text-sm">
+          <div>iOS <span class="text-lg font-medium">{{ platform.ios }}</span></div>
+          <div>Android <span class="text-lg font-medium">{{ platform.android }}</span></div>
+          <div>未知 <span class="text-lg font-medium">{{ platform.unknown }}</span></div>
+        </div>
         <EchartsUI ref="dailyRef" height="280px" />
       </Card>
     </div>

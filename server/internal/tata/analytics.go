@@ -26,12 +26,15 @@ func (a *App) adminExportUserStats(w http.ResponseWriter, r *http.Request) error
 		rows = append(rows, []string{
 			dailyNew[i]["date"].(string),
 			itoa(dailyNew[i]["count"].(int)),
+			itoa(dailyNew[i]["ios"].(int)),
+			itoa(dailyNew[i]["android"].(int)),
+			itoa(dailyNew[i]["unknown"].(int)),
 		})
 	}
 	q := r.URL.Query()
 	q.Set("format", "xlsx")
 	r.URL.RawQuery = q.Encode()
-	return writeTable(w, r, "user_stats.csv", []string{"周期", "新增"}, rows)
+	return writeTable(w, r, "user_stats.csv", []string{"周期", "新增", "iOS", "Android", "未知"}, rows)
 }
 
 func itoa(n int) string {

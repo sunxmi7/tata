@@ -57,6 +57,15 @@ export interface UserStatGroup {
 export interface UserDailyNew {
   date: string;
   count: number;
+  ios?: number;
+  android?: number;
+  unknown?: number;
+}
+
+export interface PlatformNew {
+  ios: number;
+  android: number;
+  unknown: number;
 }
 
 export interface UserStats {
@@ -66,6 +75,7 @@ export interface UserStats {
   explore: UserStatGroup;
   region?: UserStatGroup;
   daily_new?: UserDailyNew[];
+  platform_new?: PlatformNew;
   grain?: 'day' | 'week' | 'month';
   from?: string;
   to?: string;

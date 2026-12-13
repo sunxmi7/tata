@@ -147,6 +147,7 @@ func (a *App) adminUserStats(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	platformNew := platformNewTotals(dailyNew)
 
 	regionOrder := make([]string, 0, len(regionCounts))
 	for label := range regionCounts {
@@ -159,20 +160,22 @@ func (a *App) adminUserStats(w http.ResponseWriter, r *http.Request) error {
 
 	exploreOrder := append(append([]string{}, explorePreferenceOptions...), statsUnselected)
 	writeOK(w, map[string]any{
-		"total_users": totalUsers,
-		"gender":      map[string]any{"total": totalUsers, "items": statItems(genderStatLabels, genderCounts, totalUsers)},
-		"age":         map[string]any{"total": totalUsers, "items": statItems(ageStatLabels, ageCounts, totalUsers)},
-		"explore":     map[string]any{"total": exploreTotal, "items": statItems(exploreOrder, exploreCounts, exploreTotal)},
-		"region":      map[string]any{"total": totalUsers, "items": statItems(regionOrder, regionCounts, totalUsers)},
-		"daily_new":   dailyNew,
-		"grain":       grain,
-		"from":        start.Format("2006-01-02"),
-		"to":          end.AddDate(0, 0, -1).Format("2006-01-02"),
-		"updated_at":  now.Format(time.RFC3339),
+		"total_users":  totalUsers,
+		"gender":       map[string]any{"total": totalUsers, "items": statItems(genderStatLabels, genderCounts, totalUsers)},
+		"age":          map[string]any{"total": totalUsers, "items": statItems(ageStatLabels, ageCounts, totalUsers)},
+		"explore":      map[string]any{"total": exploreTotal, "items": statItems(exploreOrder, exploreCounts, exploreTotal)},
+		"region":       map[string]any{"total": totalUsers, "items": statItems(regionOrder, regionCounts, totalUsers)},
+		"daily_new":    dailyNew,
+		"platform_new": platformNew,
+		"grain":        grain,
+		"from":         start.Format("2006-01-02"),
+		"to":           end.AddDate(0, 0, -1).Format("2006-01-02"),
+		"updated_at":   now.Format(time.RFC3339),
 		"notes": []string{
 			"画像统计未注销用户（含历史已合并账号）",
 			"新增按 Asia/Shanghai 的 created_at，且未合并；可按日、周、月。周从周一开始，不足一整周或整月只计所选日期内",
 			"注册地区按 IP 回填省份，失败归「未知」",
+			"iOS、Android 新增是注册成功的端；没传端算未知。不是友盟激活",
 			"日活、留存、渠道包看友盟",
 		},
 	})
@@ -239,7 +242,11 @@ func statsGrain(r *http.Request) (string, error) {
 
 func (a *App) newUserSeries(ctx context.Context, start, end time.Time, grain string) ([]map[string]any, error) {
 	rows, err := a.Store.Query(ctx, `
-		SELECT to_char(date_trunc($3, created_at AT TIME ZONE 'Asia/Shanghai'), 'YYYY-MM-DD') AS d, count(*)::int
+		SELECT to_char(date_trunc($3, created_at AT TIME ZONE 'Asia/Shanghai'), 'YYYY-MM-DD') AS d,
+			count(*)::int,
+			count(*) FILTER (WHERE register_platform='ios')::int,
+			count(*) FILTER (WHERE register_platform='android')::int,
+			count(*) FILTER (WHERE register_platform NOT IN ('ios','android'))::int
 		FROM app_users
 		WHERE merged_into IS NULL AND created_at >= $1 AND created_at < $2
 		GROUP BY 1`, start, end, grain)
@@ -247,14 +254,15 @@ func (a *App) newUserSeries(ctx context.Context, start, end time.Time, grain str
 		return nil, err
 	}
 	defer rows.Close()
-	byDate := map[string]int{}
+	type platformCounts struct{ total, ios, android, unknown int }
+	byDate := map[string]platformCounts{}
 	for rows.Next() {
 		var d string
-		var n int
-		if err := rows.Scan(&d, &n); err != nil {
+		var n, ios, android, unknown int
+		if err := rows.Scan(&d, &n, &ios, &android, &unknown); err != nil {
 			return nil, err
 		}
-		byDate[d] = n
+		byDate[d] = platformCounts{total: n, ios: ios, android: android, unknown: unknown}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -262,12 +270,25 @@ func (a *App) newUserSeries(ctx context.Context, start, end time.Time, grain str
 	out := []map[string]any{}
 	for cursor := statsBucketStart(start, grain); cursor.Before(end); cursor = statsNextBucket(cursor, grain) {
 		key := cursor.Format("2006-01-02")
-		out = append(out, map[string]any{"date": key, "count": byDate[key]})
+		item := byDate[key]
+		out = append(out, map[string]any{
+			"date": key, "count": item.total, "ios": item.ios, "android": item.android, "unknown": item.unknown,
+		})
 		if len(out) > 400 {
 			break
 		}
 	}
 	return out, nil
+}
+
+func platformNewTotals(series []map[string]any) map[string]any {
+	var ios, android, unknown int
+	for _, item := range series {
+		ios += item["ios"].(int)
+		android += item["android"].(int)
+		unknown += item["unknown"].(int)
+	}
+	return map[string]any{"ios": ios, "android": android, "unknown": unknown}
 }
 
 func statsBucketStart(t time.Time, grain string) time.Time {

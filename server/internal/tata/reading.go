@@ -252,6 +252,7 @@ func (a *App) appLogin(w http.ResponseWriter, r *http.Request) {
 		InviteCode   string `json:"invite_code"`
 		InviteSource string `json:"invite_source"`
 		DeviceID     string `json:"device_id"`
+		Platform     string `json:"platform"`
 	}
 	if err := decode(r, &req); err != nil {
 		writeErr(w, r, http.StatusOK, "请求字段不正确")
@@ -306,6 +307,7 @@ func (a *App) appLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.captureRegisterIP(r, id, created)
+	a.captureRegisterPlatform(r, id, created, req.Platform)
 	a.ensureProfileDefaults(r.Context(), id)
 	a.consumeEmailCode(r.Context(), "login", email)
 	a.attachDeviceReadings(r.Context(), id, req.DeviceID)

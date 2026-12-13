@@ -38,6 +38,36 @@ func ipRegionSearcher() (*xdb.Searcher, error) {
 	return ipRegionDB, ipRegionErr
 }
 
+func normalizeRegisterPlatform(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "ios", "iphone", "apple":
+		return "ios"
+	case "android":
+		return "android"
+	default:
+		return ""
+	}
+}
+
+func registerPlatformFrom(r *http.Request, body string) string {
+	if strings.TrimSpace(body) == "" && r != nil {
+		body = r.Header.Get("X-Platform")
+	}
+	return normalizeRegisterPlatform(body)
+}
+
+func (a *App) captureRegisterPlatform(r *http.Request, uid int64, created bool, body string) {
+	if !created || uid <= 0 || r == nil {
+		return
+	}
+	platform := registerPlatformFrom(r, body)
+	if platform == "" {
+		return
+	}
+	_, _ = a.Store.Exec(r.Context(), `UPDATE app_users SET register_platform=$1
+		WHERE id=$2 AND COALESCE(register_platform,'')=''`, platform, uid)
+}
+
 func (a *App) captureRegisterIP(r *http.Request, uid int64, created bool) {
 	if !created || uid <= 0 || r == nil {
 		return
