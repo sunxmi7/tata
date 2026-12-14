@@ -415,6 +415,13 @@ func (a *App) serveUpload(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if protectedCardAssetPath("/uploads/" + name) {
+		if !cardAssetAuthorized(r, name) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Cache-Control", "private, max-age=300")
+	}
 	http.ServeFile(w, r, filepath.Join(a.uploadDir(), filepath.FromSlash(name)))
 }
 
@@ -644,7 +651,12 @@ func rewriteLoopbackAsset(raw string) string {
 
 // absoluteAssetURL 把 /uploads/... 拼成当前请求的完整地址；已经是 http(s) 的 CDN 地址原样返回。
 // 库里如果已经存了 http://127.0.0.1/...，且配置了公网根，读出来时改写成公网地址。
+// 牌背和牌面再附上短时签名。
 func absoluteAssetURL(r *http.Request, raw string) string {
+	return signCardAssetURL(joinAssetURL(r, raw))
+}
+
+func joinAssetURL(r *http.Request, raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""

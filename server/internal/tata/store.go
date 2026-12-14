@@ -1504,7 +1504,7 @@ SET
     + LEAST(GREATEST(u.cached_tokens, 0), u.prompt_tokens)::numeric
       * COALESCE(p.cache_hit_per_mtok_minor, p.input_per_mtok_minor) / 1000000.0
     + u.completion_tokens::numeric * p.output_per_mtok_minor / 1000000.0
-  )::int,
+  )::bigint,
   price_currency = COALESCE(NULLIF(p.currency, ''), 'CNY'),
   vendor_id = COALESCE(u.vendor_id, p.vendor_id)
 FROM model_prices p

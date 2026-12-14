@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"strings"
 
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/os/gcmd"
@@ -19,6 +20,12 @@ var Main = gcmd.Command{
 			return err
 		}
 		app := &tata.App{Store: store, JWTSecret: []byte("tata-demo-jwt-secret-change-me")}
+		signSecret := strings.TrimSpace(g.Cfg().MustGet(ctx, "upload.cardSignSecret").String())
+		if signSecret == "" {
+			signSecret = string(app.JWTSecret)
+		}
+		signTTL := g.Cfg().MustGet(ctx, "upload.cardSignTTL").Duration()
+		tata.SetCardAssetSigner([]byte(signSecret), signTTL)
 		app.InviteRewardAmount = g.Cfg().MustGet(ctx, "invite.rewardAmount").Int()
 		if app.InviteRewardAmount <= 0 {
 			app.InviteRewardAmount = tata.DefaultInviteRewardAmount

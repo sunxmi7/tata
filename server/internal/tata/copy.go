@@ -564,12 +564,13 @@ func (a *App) adminPutCopy(w http.ResponseWriter, r *http.Request) error {
 		} else if req.Thumbnail != nil {
 			thumb = strings.TrimSpace(*req.Thumbnail)
 		}
+		thumb = canonicalStoredAsset(thumb)
 		if err := optionalAssetURL(thumb); err != nil {
 			return err
 		}
 		back := curBack
 		if req.BackURL != nil {
-			back = strings.TrimSpace(*req.BackURL)
+			back = canonicalStoredAsset(strings.TrimSpace(*req.BackURL))
 		}
 		if err := optionalAssetURL(back); err != nil {
 			return err

@@ -230,7 +230,7 @@ func (s *Store) patchCardAssets(ctx context.Context, name string, yi, thumb *str
 			y = strings.TrimSpace(*yi)
 		}
 		if thumb != nil {
-			t = strings.TrimSpace(*thumb)
+			t = canonicalStoredAsset(*thumb)
 		}
 		_, err = s.Exec(ctx, `INSERT INTO cards(id, name, arcana, suit, rank, yi, thumbnail, enabled, sort_order)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,true,$1)`, def.ID, def.Name, arcana, suit, rank, y, t)
@@ -245,7 +245,7 @@ func (s *Store) patchCardAssets(ctx context.Context, name string, yi, thumb *str
 		}
 	}
 	if thumb != nil {
-		if _, err := s.Exec(ctx, `UPDATE cards SET thumbnail=$1, updated_at=now() WHERE id=$2`, strings.TrimSpace(*thumb), id); err != nil {
+		if _, err := s.Exec(ctx, `UPDATE cards SET thumbnail=$1, updated_at=now() WHERE id=$2`, canonicalStoredAsset(*thumb), id); err != nil {
 			return err
 		}
 	}
@@ -548,7 +548,7 @@ func (a *App) adminUpdateCard(w http.ResponseWriter, r *http.Request) error {
 		reversedYi = strings.TrimSpace(*req.ReversedYi)
 	}
 	if req.Thumbnail != nil {
-		thumb = strings.TrimSpace(*req.Thumbnail)
+		thumb = canonicalStoredAsset(*req.Thumbnail)
 	}
 	enabled := cur.Enabled
 	if req.Enabled != nil {

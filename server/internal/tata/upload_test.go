@@ -111,10 +111,10 @@ func TestAbsoluteAssetURL(t *testing.T) {
 	t.Cleanup(func() { SetAssetPublicBase("") })
 	loop := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:443/api/admin/v1/uploads", nil)
 	loop.Host = "127.0.0.1:443"
-	if got := absoluteAssetURL(loop, "/uploads/decks/a.png"); got != "https://prod.tarot.himoou.com/uploads/decks/a.png" {
+	if got := absoluteAssetURL(loop, "/uploads/decks/a.png"); !signedCardAsset(got, "https://prod.tarot.himoou.com/uploads/decks/a.png") {
 		t.Fatalf("loopback relative: %s", got)
 	}
-	if got := absoluteAssetURL(loop, "http://127.0.0.1:443/uploads/decks/a.png"); got != "https://prod.tarot.himoou.com/uploads/decks/a.png" {
+	if got := absoluteAssetURL(loop, "http://127.0.0.1:443/uploads/decks/a.png"); !signedCardAsset(got, "https://prod.tarot.himoou.com/uploads/decks/a.png") {
 		t.Fatalf("loopback absolute: %s", got)
 	}
 	if got := absoluteAssetURL(loop, "https://dev.tarot.himoou.com/uploads/a.png"); got != "https://dev.tarot.himoou.com/uploads/a.png" {

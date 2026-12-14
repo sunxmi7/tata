@@ -252,7 +252,7 @@ func (a *App) normalizeCustomSources(ctx context.Context, uid int64, face, back,
 	}
 	url := ""
 	if backURL != nil {
-		url = strings.TrimSpace(*backURL)
+		url = canonicalStoredAsset(*backURL)
 	}
 	if err := a.validCustomSource(ctx, uid, fs); err != nil {
 		return "", "", "", err
@@ -305,7 +305,7 @@ func (a *App) replaceCustomFaces(ctx context.Context, deckID int64, faces []cust
 			return biz("牌序号不正确")
 		}
 		seen[f.CardID] = true
-		if err := optionalAssetURL(strings.TrimSpace(f.ImageURL)); err != nil {
+		if err := optionalAssetURL(canonicalStoredAsset(f.ImageURL)); err != nil {
 			return err
 		}
 	}
@@ -313,7 +313,7 @@ func (a *App) replaceCustomFaces(ctx context.Context, deckID int64, faces []cust
 		return err
 	}
 	for _, f := range faces {
-		url := strings.TrimSpace(f.ImageURL)
+		url := canonicalStoredAsset(f.ImageURL)
 		if url == "" {
 			continue
 		}

@@ -204,7 +204,7 @@ func (s *Store) replaceDeckFaces(ctx context.Context, code string, faces []deckF
 			return biz("牌序号不正确")
 		}
 		seen[f.CardID] = true
-		if err := optionalAssetURL(strings.TrimSpace(f.ImageURL)); err != nil {
+		if err := optionalAssetURL(canonicalStoredAsset(f.ImageURL)); err != nil {
 			return err
 		}
 	}
@@ -212,7 +212,7 @@ func (s *Store) replaceDeckFaces(ctx context.Context, code string, faces []deckF
 		return err
 	}
 	for _, f := range faces {
-		url := strings.TrimSpace(f.ImageURL)
+		url := canonicalStoredAsset(f.ImageURL)
 		if url == "" {
 			continue
 		}
