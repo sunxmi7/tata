@@ -839,6 +839,33 @@ func TestMembershipSixWays(t *testing.T) {
 			close(exp, first)
 			close(pendExp, second)
 		})
+		t.Run("过期年交易不覆盖有效月卡", func(t *testing.T) {
+			token, uid, original := user("ios-expired-year")
+			monthEnd := time.Now().Add(20 * 24 * time.Hour).UTC()
+			if buy(token, original, monthProduct, monthEnd)["credit_status"] != "credited" {
+				t.Fatal("month")
+			}
+			past := time.Now().Add(-6 * time.Hour).UTC()
+			out := buy(token, original, yearProduct, past)
+			if out["credit_status"] != "skipped_expired" || out["verify_status"] != "verified" {
+				t.Fatalf("expired year: %#v", out)
+			}
+			if err := expireQuotaLots(t.Context(), store, uid); err != nil {
+				t.Fatal(err)
+			}
+			if quotaOf(t, store, uid) != 100 {
+				t.Fatalf("quota wiped: %d", quotaOf(t, store, uid))
+			}
+			kind, pending, exp, _, ok := membershipOf(t, store, uid)
+			if kind != "month" || pending != "" || ok {
+				t.Fatalf("kind=%s pending=%s hasPending=%v", kind, pending, ok)
+			}
+			close(exp, monthEnd)
+			ent := listOne(t, ts, token, "/api/app/v1/iap/entitlements")
+			if ent["is_member"] != true {
+				t.Fatalf("entitlements: %#v", ent["membership"])
+			}
+		})
 		t.Run("月卡买年卡", func(t *testing.T) {
 			token, uid, original := user("ios-month-year")
 			monthEnd := time.Now().Add(20 * 24 * time.Hour).UTC()

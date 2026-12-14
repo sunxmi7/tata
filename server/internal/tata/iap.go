@@ -1534,6 +1534,12 @@ func upsertIAPSubscription(ctx context.Context, tx Tx, uid int64, sku *iapSKU, i
 	if err = tx.QueryRow(ctx, `SELECT status, expires_at FROM subscriptions WHERE id=$1`, id).Scan(&curStatus, &curExp); err != nil {
 		return 0, false, err
 	}
+	// A finished period in this subscription chain must not replace a term that
+	// is still running. An upgrade retry can resubmit an older, already-expired
+	// year transaction that shares the original transaction id.
+	if status != "active" && curStatus == "active" && curExp.After(now) {
+		return id, false, nil
+	}
 	if status == "active" && curStatus == "active" && curExp.After(now) && end.After(curExp) {
 		var pending any
 		if sku.Grant.Valid && sku.Grant.Int64 > 0 {
