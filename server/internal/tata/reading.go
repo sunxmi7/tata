@@ -1079,7 +1079,22 @@ func (a *App) appSelectSpread(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		if already {
-			return biz("抽牌方式已锁定")
+			// Heal drafts that were false-locked by rewrite/followup token billing
+			// marking quota_settled before any play charge existed.
+			var hasPlay, reward, daily bool
+			if err := a.Store.QueryRow(r.Context(), `SELECT
+				EXISTS(SELECT 1 FROM quota_charges WHERE reading_id=$1 AND charge_key=$2),
+				reward_consumed, quota_consumed
+				FROM readings WHERE id=$1`, id, chargeKeyPlay).Scan(&hasPlay, &reward, &daily); err != nil {
+				return err
+			}
+			if hasPlay || reward || daily {
+				return biz("抽牌方式已锁定")
+			}
+			if _, err := a.Store.Exec(r.Context(), `UPDATE readings SET quota_settled=false, updated_at=now()
+				WHERE id=$1 AND status='QUESTION_CREATED' AND deleted_at IS NULL`, id); err != nil {
+				return err
+			}
 		}
 	}
 	if kind == "normal" && resolved == "" && uid > 0 {

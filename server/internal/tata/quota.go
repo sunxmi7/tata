@@ -429,16 +429,21 @@ func recordCharge(ctx context.Context, tx Tx, opts chargeOpts, ent string, amoun
 			return err
 		}
 	}
-	reward := ent == entReward
-	daily := ent == entDaily
-	if _, err := tx.Exec(ctx, `UPDATE readings SET
-		quota_settled=true,
-		reward_consumed = reward_consumed OR $2,
-		quota_consumed = quota_consumed OR $3,
-		quota_cycle = CASE WHEN $3 THEN $4 ELSE quota_cycle END,
-		updated_at=now()
-		WHERE id=$1`, opts.ReadingID, reward, daily, opts.Cycle); err != nil {
-		return err
+	// Only the play charge owns reading settlement flags. Rewrite / followup /
+	// yearly token debits share recordCharge but must not flip quota_settled, or
+	// POST /spread rejects the first draw_mode with「抽牌方式已锁定」.
+	if opts.ChargeKey == chargeKeyPlay {
+		reward := ent == entReward
+		daily := ent == entDaily
+		if _, err := tx.Exec(ctx, `UPDATE readings SET
+			quota_settled=true,
+			reward_consumed = reward_consumed OR $2,
+			quota_consumed = quota_consumed OR $3,
+			quota_cycle = CASE WHEN $3 THEN $4 ELSE quota_cycle END,
+			updated_at=now()
+			WHERE id=$1`, opts.ReadingID, reward, daily, opts.Cycle); err != nil {
+			return err
+		}
 	}
 	return markPaywallResumed(ctx, tx, opts.ReadingID, opts.ChargeKey)
 }

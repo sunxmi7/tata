@@ -950,6 +950,90 @@ func TestTokenQuotaSettlesFromUsage(t *testing.T) {
 	}
 }
 
+func TestRewriteTokenDebitDoesNotLockDrawMode(t *testing.T) {
+	store, ts := newMergeServer(t)
+	t.Cleanup(func() {
+		_, _ = store.Exec(context.Background(), `UPDATE quota_settings SET tokens_per_quota=NULL WHERE id=1`)
+	})
+	if _, err := store.Exec(t.Context(), `UPDATE quota_settings SET tokens_per_quota=1000 WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	token, uid := registerUser(t, ts, store, "rewritelock")
+	setMember(t, store, uid, "month")
+	setQuota(t, store, uid, 20)
+
+	var rid int64
+	if err := store.QueryRow(t.Context(), `INSERT INTO readings(user_id, type, question, status, skip_detect, business_date)
+		VALUES ($1,'normal','我朋友明年的财运','QUESTION_CREATED',true,$2) RETURNING id`, uid, cycleOf(time.Now())).Scan(&rid); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Store: store}
+	app.settleTokenUsage(t.Context(), aiBill{
+		UserID: uid, ReadingID: rid, Kind: "rewrite",
+		ChargeKey: fmt.Sprintf("rewrite:%d:test", uid),
+	}, 1500, 500, 2000)
+
+	var settled bool
+	var rewriteCharges int
+	if err := store.QueryRow(t.Context(), `SELECT quota_settled,
+		(SELECT count(*) FROM quota_charges WHERE reading_id=$1 AND charge_key LIKE 'rewrite:%')
+		FROM readings WHERE id=$1`, rid).Scan(&settled, &rewriteCharges); err != nil {
+		t.Fatal(err)
+	}
+	if rewriteCharges != 1 {
+		t.Fatalf("rewrite charge rows=%d", rewriteCharges)
+	}
+	if settled {
+		t.Fatal("rewrite token debit must not mark reading quota_settled")
+	}
+
+	var spreadID int64
+	if err := store.QueryRow(t.Context(), `SELECT id FROM spreads WHERE theme_key='' AND enabled=true AND card_count=1 ORDER BY id LIMIT 1`).Scan(&spreadID); err != nil {
+		t.Fatal(err)
+	}
+	got := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/spread", rid), map[string]any{
+		"spread_id": spreadID, "draw_mode": "normal",
+	})
+	if got["draw_mode"] != "normal" || got["status"] != "SPREAD_SELECTED" {
+		t.Fatalf("select after rewrite: %#v", got)
+	}
+}
+
+func TestSelectSpreadHealsStaleRewriteSettlement(t *testing.T) {
+	store, ts := newMergeServer(t)
+	token, uid := registerUser(t, ts, store, "stalelock")
+	setMember(t, store, uid, "month")
+	setQuota(t, store, uid, 20)
+
+	var rid int64
+	if err := store.QueryRow(t.Context(), `INSERT INTO readings(user_id, type, question, status, skip_detect, business_date, quota_settled)
+		VALUES ($1,'normal','我朋友明年的财运','QUESTION_CREATED',true,$2,true) RETURNING id`, uid, cycleOf(time.Now())).Scan(&rid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Exec(t.Context(), `INSERT INTO quota_charges(user_id, reading_id, charge_key, entitlement, amount, bucket)
+		VALUES ($1,$2,$3,'member_quota',2,'quota')`, uid, rid, fmt.Sprintf("rewrite:%d:legacy", uid)); err != nil {
+		t.Fatal(err)
+	}
+
+	var spreadID int64
+	if err := store.QueryRow(t.Context(), `SELECT id FROM spreads WHERE theme_key='' AND enabled=true AND card_count=1 ORDER BY id LIMIT 1`).Scan(&spreadID); err != nil {
+		t.Fatal(err)
+	}
+	got := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/spread", rid), map[string]any{
+		"spread_id": spreadID, "draw_mode": "numerology",
+	})
+	if got["draw_mode"] != "numerology" || got["status"] != "SPREAD_SELECTED" {
+		t.Fatalf("heal stale lock: %#v", got)
+	}
+	var settled bool
+	if err := store.QueryRow(t.Context(), `SELECT quota_settled FROM readings WHERE id=$1`, rid).Scan(&settled); err != nil {
+		t.Fatal(err)
+	}
+	if settled {
+		t.Fatal("stale quota_settled should be cleared when no play charge exists")
+	}
+}
+
 func TestRegistrationGiftConfig(t *testing.T) {
 	store, ts := newMergeServer(t)
 	t.Cleanup(func() {
