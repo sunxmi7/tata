@@ -162,6 +162,16 @@ var Main = gcmd.Command{
 			}
 			g.Log().Infof(ctx, "region backfill resolved %d", n)
 		}()
+		go func() {
+			n, berr := app.ResumeYearlyJobs(context.Background())
+			if berr != nil {
+				g.Log().Warningf(ctx, "yearly job resume: %v", berr)
+				return
+			}
+			if n > 0 {
+				g.Log().Infof(ctx, "resumed %d yearly jobs", n)
+			}
+		}()
 		s := g.Server()
 		app.Bind(s)
 		g.Log().Info(ctx, "admin http://127.0.0.1:8080/admin  vben http://127.0.0.1:5666/")

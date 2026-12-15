@@ -404,6 +404,10 @@ func (a *App) attachYearlyFlow(ctx context.Context, r *http.Request, uid int64, 
 	if err != nil {
 		return err
 	}
+	// 查询只读库。进程重启后协程没了，超过供应商超时再加 15 秒没有新进展，就按已经写下的任务重新拉起来。
+	if row.reportStatus == "generating" {
+		_, _ = a.ensureYearlyJob(ctx, uid, year, row)
+	}
 	var userBirth, userTime, userPlace, userGender sql.NullString
 	_ = a.Store.QueryRow(ctx, `SELECT birth_date, birth_time, birth_place, gender FROM app_users WHERE id=$1`, uid).Scan(&userBirth, &userTime, &userPlace, &userGender)
 	birth := row.birthDate

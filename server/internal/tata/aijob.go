@@ -760,6 +760,39 @@ func (a *App) executeFollowup(readingID, uid, turn int64, text string) {
 }
 
 func (a *App) ensureYearlyJob(ctx context.Context, uid int64, year int, row yearlyRow) (*jobRun, error) {
+	return a.launchYearlyJob(ctx, uid, year, row, false)
+}
+
+// ResumeYearlyJobs relaunches yearly reports left generating by a dead process.
+// The ai_jobs row is only a record; the model call lives in this process.
+func (a *App) ResumeYearlyJobs(ctx context.Context) (int, error) {
+	rows, err := a.Store.Query(ctx, `SELECT user_id, year FROM yearly_reports WHERE report_status='generating'`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var uid int64
+		var year int
+		if err := rows.Scan(&uid, &year); err != nil {
+			return n, err
+		}
+		row, err := a.loadYearlyRow(ctx, uid, year)
+		if err != nil || row.reportStatus != "generating" {
+			continue
+		}
+		if _, err := a.launchYearlyJob(ctx, uid, year, row, true); err != nil {
+			continue
+		}
+		n++
+	}
+	return n, rows.Err()
+}
+
+// launchYearlyJob starts the in-process worker. force is only for process startup,
+// where no worker can still be alive. Other callers wait out the vendor timeout plus 15 seconds.
+func (a *App) launchYearlyJob(ctx context.Context, uid int64, year int, row yearlyRow, force bool) (*jobRun, error) {
 	if row.reportStatus == "ready" && strings.TrimSpace(row.report) != "" {
 		return finishedRun(nil, nil), nil
 	}
@@ -771,7 +804,7 @@ func (a *App) ensureYearlyJob(ctx context.Context, uid int64, year int, row year
 	if live := a.jobs().live(key); live != nil {
 		return live, nil
 	}
-	if row.reportStatus == "generating" && !generationStale(row.updatedAt, a.staleAfter(ctx, "interpret")) {
+	if !force && row.reportStatus == "generating" && !generationStale(row.updatedAt, a.staleAfter(ctx, "interpret")) {
 		return detachedRun(), nil
 	}
 	run, isNew := a.jobs().liveOrNew(key)

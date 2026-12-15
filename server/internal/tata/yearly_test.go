@@ -203,6 +203,85 @@ func TestYearlyPickSubmitsWholeSpread(t *testing.T) {
 	}
 }
 
+func TestYearlyDeadWorkerResumesFromJob(t *testing.T) {
+	store, app, ts := newMergeApp(t)
+	token, uid := registerUser(t, ts, store, "yearresume")
+	if _, err := store.Exec(t.Context(), `INSERT INTO subscriptions(user_id, sku_kind, status, starts_at, expires_at)
+		VALUES ($1,'year','active',now(), now() + interval '365 days')`, uid); err != nil {
+		t.Fatal(err)
+	}
+	drawYearlyRandomFull(t, ts, token)
+	if _, err := store.Exec(t.Context(), `UPDATE yearly_reports SET report_status='failed', fail_reason='test leftover' WHERE report_status='generating' AND user_id<>$1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Exec(t.Context(), `DELETE FROM bindings WHERE task='interpret'`); err != nil {
+		t.Fatal(err)
+	}
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	vendor := create(t, ts, admin.access, "/api/admin/v1/vendors", map[string]any{
+		"name": "年运续跑演示", "base_url": ts.URL + "/demo/openai/v1", "api_key": "k", "models": []string{"demo"}, "enabled": true,
+	})
+	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/bindings/interpret",
+		map[string]any{"vendor_id": vendor["id"], "model": "demo"})
+	if _, err := store.Exec(t.Context(), `UPDATE yearly_reports SET report_status='generating', report='', fail_reason=NULL, updated_at=now() WHERE user_id=$1 AND year=2026`, uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Exec(t.Context(), `INSERT INTO ai_jobs(kind, user_id, yearly_year, status, started_at) VALUES ('yearly',$1,2026,'running',now())`, uid); err != nil {
+		t.Fatal(err)
+	}
+	view := listOne(t, ts, token, "/api/app/v1/yearly-reports/2026")
+	if view["report_status"] != "generating" {
+		t.Fatalf("fresh get resumed: %#v", view["report_status"])
+	}
+	var jobs int
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM ai_jobs WHERE user_id=$1 AND kind='yearly' AND yearly_year=2026`, uid).Scan(&jobs); err != nil {
+		t.Fatal(err)
+	}
+	if jobs != 1 {
+		t.Fatalf("fresh get started another job: %d", jobs)
+	}
+	n, err := app.ResumeYearlyJobs(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("startup resume: %d", n)
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for view["report_status"] != "ready" && time.Now().Before(deadline) {
+		time.Sleep(30 * time.Millisecond)
+		view = listOne(t, ts, token, "/api/app/v1/yearly-reports/2026")
+	}
+	if view["report_status"] != "ready" {
+		t.Fatalf("startup resume did not finish: %#v", view["report_status"])
+	}
+	if _, err := store.Exec(t.Context(), `UPDATE yearly_reports SET report_status='generating', report='', fail_reason=NULL, updated_at=now()-interval '1 day' WHERE user_id=$1 AND year=2026`, uid); err != nil {
+		t.Fatal(err)
+	}
+	view = listOne(t, ts, token, "/api/app/v1/yearly-reports/2026")
+	deadline = time.Now().Add(8 * time.Second)
+	for view["report_status"] != "ready" && time.Now().Before(deadline) {
+		time.Sleep(30 * time.Millisecond)
+		view = listOne(t, ts, token, "/api/app/v1/yearly-reports/2026")
+	}
+	if view["report_status"] != "ready" {
+		t.Fatalf("stale get did not resume: %#v fail=%v", view["report_status"], view["fail_reason"])
+	}
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM ai_jobs WHERE user_id=$1 AND kind='yearly' AND yearly_year=2026`, uid).Scan(&jobs); err != nil {
+		t.Fatal(err)
+	}
+	if jobs != 3 {
+		t.Fatalf("jobs after startup and stale get: %d", jobs)
+	}
+	var interrupted int
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM ai_jobs WHERE user_id=$1 AND kind='yearly' AND status='failed' AND error_text='生成中断，可重试'`, uid).Scan(&interrupted); err != nil {
+		t.Fatal(err)
+	}
+	if interrupted < 1 {
+		t.Fatalf("interrupted jobs: %d", interrupted)
+	}
+}
+
 func TestYearlyRhythmRandomDraw(t *testing.T) {
 	store, ts := newMergeServer(t)
 	token, uid := registerUser(t, ts, store, "yearrand")
