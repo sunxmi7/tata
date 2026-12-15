@@ -1437,9 +1437,10 @@ func pageMessages(all []map[string]any, limit, offset int) ([]map[string]any, bo
 func (a *App) loadConversation(r *http.Request, id int64) ([]map[string]any, error) {
 	var question, cardsRaw, interpretation, readingType string
 	var spreadCount int
-	if err := a.Store.QueryRow(r.Context(), `SELECT type, question, COALESCE(cards,''), COALESCE(interpretation,''),
+	var deckCode string
+	if err := a.Store.QueryRow(r.Context(), `SELECT type, question, COALESCE(cards,''), COALESCE(interpretation,''), COALESCE(deck_code,''),
 		COALESCE((SELECT card_count FROM spreads WHERE id=readings.spread_id), 0)
-		FROM readings WHERE id=$1`, id).Scan(&readingType, &question, &cardsRaw, &interpretation, &spreadCount); err != nil {
+		FROM readings WHERE id=$1`, id).Scan(&readingType, &question, &cardsRaw, &interpretation, &deckCode, &spreadCount); err != nil {
 		return nil, err
 	}
 	rows, err := a.Store.Query(r.Context(), `SELECT turn_id, seq, role, kind, style, content FROM reading_messages WHERE reading_id=$1 ORDER BY turn_id, seq`, id)
@@ -1473,7 +1474,7 @@ func (a *App) loadConversation(r *http.Request, id int64) ([]map[string]any, err
 	if text := strings.TrimSpace(question); text != "" && readingType != "daily" {
 		messages = append(messages, labeledQuestion(r.Context(), text))
 	}
-	cards := a.conversationCards(r, cardsRaw)
+	cards := a.conversationCards(r, cardsRaw, deckCode)
 	if hasClarifier && spreadCount > 0 && len(cards) > spreadCount {
 		cards = cards[:spreadCount]
 	}
@@ -1510,7 +1511,7 @@ func (a *App) loadConversation(r *http.Request, id int64) ([]map[string]any, err
 			flush(cur)
 		}
 		cur = item.turn
-		if msg := a.storedConversationMessage(r, item.turn, item.seq, item.role, item.kind, item.style, item.content); msg != nil {
+		if msg := a.storedConversationMessage(r, item.turn, item.seq, item.role, item.kind, item.style, item.content, deckCode); msg != nil {
 			batch = append(batch, msg)
 		}
 	}
@@ -1581,7 +1582,7 @@ func redrawActions(ctx context.Context) []map[string]any {
 	}
 }
 
-func (a *App) storedConversationMessage(r *http.Request, turn int64, seq int, role, kind, style, content string) map[string]any {
+func (a *App) storedConversationMessage(r *http.Request, turn int64, seq int, role, kind, style, content, deckCode string) map[string]any {
 	switch style {
 	case "redraw":
 		return redrawOfferView(r.Context(), content, turn)
@@ -1590,7 +1591,7 @@ func (a *App) storedConversationMessage(r *http.Request, turn int64, seq int, ro
 		if err := json.Unmarshal([]byte(content), &card); err != nil {
 			return nil
 		}
-		return singleCard(r.Context(), turn, a.conversationCardItems(r, []drawnCard{card}))
+		return singleCard(r.Context(), turn, a.conversationCardItems(r, []drawnCard{card}, deckCode))
 	case "chip", "option", "followup", "recommend", "detect", "guide", "error", "pick", "choose":
 		return structuredConversationMessage(r.Context(), turn, style, content)
 	case "bubble":
@@ -1799,7 +1800,7 @@ func structuredConversationMessage(ctx context.Context, turn int64, style, conte
 	}
 }
 
-func (a *App) conversationCards(r *http.Request, raw string) []map[string]any {
+func (a *App) conversationCards(r *http.Request, raw, deckCode string) []map[string]any {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || raw == "[]" {
 		return nil
@@ -1808,16 +1809,15 @@ func (a *App) conversationCards(r *http.Request, raw string) []map[string]any {
 	if err := json.Unmarshal([]byte(raw), &cards); err != nil || len(cards) == 0 {
 		return nil
 	}
-	return a.conversationCardItems(r, cards)
+	return a.conversationCardItems(r, cards, deckCode)
 }
 
-func (a *App) conversationCardItems(r *http.Request, cards []drawnCard) []map[string]any {
-	cfg := a.cardConfig(r.Context())
+func (a *App) conversationCardItems(r *http.Request, cards []drawnCard, deckCode string) []map[string]any {
+	ctx := context.Background()
 	if r != nil {
-		if uid, err := a.appActor(r); err == nil && uid > 0 {
-			cfg = a.cardConfigForUser(r.Context(), uid)
-		}
+		ctx = r.Context()
 	}
+	cfg := a.faceConfig(ctx, r, deckCode)
 	out := make([]map[string]any, 0, len(cards))
 	for _, card := range cards {
 		image := ""
@@ -2086,7 +2086,8 @@ func (a *App) appFollowupRedraw(w http.ResponseWriter, r *http.Request) error {
 		if drawErr != nil {
 			return drawErr
 		}
-		if _, err := tx.Exec(r.Context(), `UPDATE readings SET cards=$1, updated_at=now() WHERE id=$2`, mustJSON(cards), id); err != nil {
+		deck := a.deckForReading(r.Context(), id)
+		if _, err := tx.Exec(r.Context(), `UPDATE readings SET cards=$1, deck_code=CASE WHEN deck_code<>'' THEN deck_code ELSE $2 END, updated_at=now() WHERE id=$3`, mustJSON(cards), deck, id); err != nil {
 			return err
 		}
 		var seq int
@@ -2098,7 +2099,7 @@ func (a *App) appFollowupRedraw(w http.ResponseWriter, r *http.Request) error {
 			VALUES ($1,$2,$3,'assistant','cards','single',$4)`, id, turn, seq, string(payload)); err != nil {
 			return err
 		}
-		body["card"] = singleCard(r.Context(), turn, a.conversationCardItems(r, []drawnCard{card}))
+		body["card"] = singleCard(r.Context(), turn, a.conversationCardItems(r, []drawnCard{card}, deck))
 	}
 	if err := tx.Commit(r.Context()); err != nil {
 		return err
@@ -2188,7 +2189,7 @@ func (a *App) appCalendar(w http.ResponseWriter, r *http.Request) error {
 	if typ != "" && typ != "normal" && typ != "tarotist" && typ != "explore" && typ != "daily" {
 		return biz("type 不正确")
 	}
-	q := `SELECT r.id, r.type, r.question, r.status, r.business_date, COALESCE(r.target_date,''), r.updated_at, r.created_at, r.cards, r.interpretation, r.tarotist_id, COALESCE(r.theme_key,''), COALESCE(r.draw_mode,''), r.skip_detect, COALESCE(t.name,''), COALESCE(t.avatar_url,'')
+	q := `SELECT r.id, r.type, r.question, r.status, r.business_date, COALESCE(r.target_date,''), r.updated_at, r.created_at, r.cards, r.interpretation, r.tarotist_id, COALESCE(r.theme_key,''), COALESCE(r.draw_mode,''), r.skip_detect, COALESCE(t.name,''), COALESCE(t.avatar_url,''), COALESCE(r.deck_code,'')
 FROM readings r
 LEFT JOIN tarotists t ON t.id = r.tarotist_id
 WHERE r.user_id=$1 AND r.deleted_at IS NULL AND r.business_date<>''`
@@ -2208,19 +2209,19 @@ WHERE r.user_id=$1 AND r.deleted_at IS NULL AND r.business_date<>''`
 	}
 	defer rows.Close()
 	list := []map[string]any{}
-	cfg := a.cardConfigForUser(r.Context(), uid)
 	cycle := a.userCycle(r, uid)
 	for rows.Next() {
 		var id int64
-		var typ, question, status, day, targetDate, themeKey, drawMode string
+		var typ, question, status, day, targetDate, themeKey, drawMode, deckCode string
 		var skipDetect bool
 		var updated, created time.Time
 		var cards, interp *string
 		var tarotistID *int64
 		var tarotistName, tarotistAvatar string
-		if err := rows.Scan(&id, &typ, &question, &status, &day, &targetDate, &updated, &created, &cards, &interp, &tarotistID, &themeKey, &drawMode, &skipDetect, &tarotistName, &tarotistAvatar); err != nil {
+		if err := rows.Scan(&id, &typ, &question, &status, &day, &targetDate, &updated, &created, &cards, &interp, &tarotistID, &themeKey, &drawMode, &skipDetect, &tarotistName, &tarotistAvatar, &deckCode); err != nil {
 			return err
 		}
+		cfg := a.faceConfig(r.Context(), r, deckCode)
 		label, next := progressOfReading(status, skipDetect, drawMode)
 		item := map[string]any{
 			"id": id, "type": typ, "question": question, "status": status, "business_date": day,
@@ -2245,10 +2246,10 @@ WHERE r.user_id=$1 AND r.deleted_at IS NULL AND r.business_date<>''`
 	}
 	// Fortune-day lookup for home/calendar day detail: reuse advance-drawn rows by target_date
 	// without moving the draw-day bucket in days[].
-	if cycleDaily := a.calendarDailyByFortuneDay(r, uid, cycle, cfg); cycleDaily != nil {
+	if cycleDaily := a.calendarDailyByFortuneDay(r, uid, cycle); cycleDaily != nil {
 		out["cycle_daily"] = cycleDaily
 	}
-	if tomorrowDaily := a.calendarDailyByFortuneDay(r, uid, tomorrow, cfg); tomorrowDaily != nil {
+	if tomorrowDaily := a.calendarDailyByFortuneDay(r, uid, tomorrow); tomorrowDaily != nil {
 		out["tomorrow_daily"] = tomorrowDaily
 	}
 	writeOK(w, out)
@@ -2256,7 +2257,7 @@ WHERE r.user_id=$1 AND r.deleted_at IS NULL AND r.business_date<>''`
 }
 
 // calendarDailyByFortuneDay returns one daily reading whose fortune day is fortuneDay (target_date reuse).
-func (a *App) calendarDailyByFortuneDay(r *http.Request, uid int64, fortuneDay string, cfg map[string]string) map[string]any {
+func (a *App) calendarDailyByFortuneDay(r *http.Request, uid int64, fortuneDay string) map[string]any {
 	prevDay, err := prevBusinessDate(fortuneDay)
 	if err != nil {
 		return nil
@@ -2268,13 +2269,14 @@ func (a *App) calendarDailyByFortuneDay(r *http.Request, uid int64, fortuneDay s
 	var cards, interp *string
 	var tarotistID *int64
 	var tarotistName, tarotistAvatar string
-	err = a.Store.QueryRow(r.Context(), `SELECT r.id, r.type, r.question, r.status, r.business_date, COALESCE(r.target_date,''), r.updated_at, r.created_at, r.cards, r.interpretation, r.tarotist_id, COALESCE(r.theme_key,''), COALESCE(r.draw_mode,''), r.skip_detect, COALESCE(t.name,''), COALESCE(t.avatar_url,'')
+	var deckCode string
+	err = a.Store.QueryRow(r.Context(), `SELECT r.id, r.type, r.question, r.status, r.business_date, COALESCE(r.target_date,''), r.updated_at, r.created_at, r.cards, r.interpretation, r.tarotist_id, COALESCE(r.theme_key,''), COALESCE(r.draw_mode,''), r.skip_detect, COALESCE(t.name,''), COALESCE(t.avatar_url,''), COALESCE(r.deck_code,'')
 		FROM readings r
 		LEFT JOIN tarotists t ON t.id = r.tarotist_id
 		WHERE r.user_id=$1 AND r.type='daily' AND r.deleted_at IS NULL AND r.cards IS NOT NULL AND r.cards<>''
 			AND `+dailyFortuneMatchSQL+`
 		ORDER BY CASE WHEN r.target_date=$2 THEN 0 ELSE 1 END, r.id DESC LIMIT 1`, uid, fortuneDay, prevDay).
-		Scan(&id, &typ, &question, &status, &day, &targetDate, &updated, &created, &cards, &interp, &tarotistID, &themeKey, &drawMode, &skipDetect, &tarotistName, &tarotistAvatar)
+		Scan(&id, &typ, &question, &status, &day, &targetDate, &updated, &created, &cards, &interp, &tarotistID, &themeKey, &drawMode, &skipDetect, &tarotistName, &tarotistAvatar, &deckCode)
 	if err != nil {
 		return nil
 	}
@@ -2287,7 +2289,7 @@ func (a *App) calendarDailyByFortuneDay(r *http.Request, uid int64, fortuneDay s
 	}
 	cycle := a.userCycle(r, uid)
 	attachConversationMeta(item, cycle)
-	attachCalendarPreview(r, item, cfg, tarotistName, tarotistAvatar)
+	attachCalendarPreview(r, item, a.faceConfig(r.Context(), r, deckCode), tarotistName, tarotistAvatar)
 	// Home / day-detail pointers need the full解读正文; days[] list still strips it.
 	if interp != nil {
 		item["interpretation"] = *interp

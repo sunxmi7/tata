@@ -1070,6 +1070,25 @@ ALTER TABLE rewards ADD COLUMN IF NOT EXISTS invite_remaining INT NOT NULL DEFAU
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS onboard_experience BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS device_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS theme_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE readings ADD COLUMN IF NOT EXISTS deck_code TEXT NOT NULL DEFAULT '';
+-- Freeze already-drawn readings to the deck the user has now, so a later switch does not repaint them.
+UPDATE readings AS r
+SET deck_code = CASE
+  WHEN u.custom_deck_id IS NOT NULL AND u.custom_deck_id > 0 THEN 'custom:' || u.custom_deck_id::text
+  WHEN COALESCE(u.deck_code, '') <> '' THEN u.deck_code
+  ELSE 'rider-waite'
+END
+FROM app_users AS u
+WHERE r.user_id = u.id
+  AND r.deck_code = ''
+  AND r.cards IS NOT NULL
+  AND r.cards NOT IN ('', '[]', 'null');
+UPDATE readings
+SET deck_code = 'rider-waite'
+WHERE deck_code = ''
+  AND user_id IS NULL
+  AND cards IS NOT NULL
+  AND cards NOT IN ('', '[]', 'null');
 CREATE TABLE IF NOT EXISTS device_experiences (
   device_id TEXT PRIMARY KEY,
   user_id BIGINT,
@@ -1257,6 +1276,7 @@ COMMENT ON COLUMN app_users.deck_code IS '当前官方牌面风格 code，须对
 COMMENT ON COLUMN app_users.gender IS '档案性别。入库值：女性 / 男性 / 其他 / 不愿透露。PUT /profile 另接受女、男。';
 COMMENT ON COLUMN app_users.explore_preferences IS '探索偏好 JSON 字符串数组。对应个人档案多选项，PUT /profile。';
 COMMENT ON COLUMN app_users.custom_deck_id IS '当前使用的自定义牌组。空则用 deck_code 官方风格。';
+COMMENT ON COLUMN readings.deck_code IS '抽牌时冻结的牌组。官方牌组为 decks.code，自定义牌组为 custom:加 id。历史记录、占卜日历和解读详情按这个牌组出图，不跟随后来更换的当前牌组。空表示还没抽牌。';
 COMMENT ON COLUMN app_users.merged_into IS '历史并账标记。新请求不再合并；非空的旧账号仍不能登录。';
 COMMENT ON COLUMN app_users.register_ip IS '注册时客户端 IP，用于异步解析地区。';
 COMMENT ON COLUMN app_users.region_province IS '注册 IP 用内置 IP 库回填的省份；空为未知。';

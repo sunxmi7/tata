@@ -423,7 +423,7 @@ components:
           nullable: true
           description: |
             第一张牌缩略图完整 URL。优先单牌图 → 模板 → 默认图 → 内置默认牌背。
-            无牌名时为 null。
+            按抽牌时冻结的牌组出图，不随后来更换的当前牌组变化。无牌名时为 null。
         yi:
           type: string
           nullable: true

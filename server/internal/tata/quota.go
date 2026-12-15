@@ -1982,7 +1982,7 @@ func (a *App) resumeOne(ctx context.Context, uid, readingID int64, key, action, 
 			}
 		}
 	case resumeDraw, resumeDaily:
-		if err := drawIfEmpty(ctx, tx, readingID, action); err != nil {
+		if err := drawIfEmpty(ctx, tx, readingID, action, a.readingDeckCode(ctx, uid)); err != nil {
 			return nil, err
 		}
 	case resumeFollowup:
@@ -2037,7 +2037,7 @@ func followupTurn(key string) (int64, error) {
 	return turn, nil
 }
 
-func drawIfEmpty(ctx context.Context, tx Tx, readingID int64, action string) error {
+func drawIfEmpty(ctx context.Context, tx Tx, readingID int64, action, deckCode string) error {
 	var cards *string
 	var spreadID *int64
 	var status string
@@ -2072,7 +2072,10 @@ func drawIfEmpty(ctx context.Context, tx Tx, readingID int64, action string) err
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE readings SET cards=$1, status='CARDS_FIXED', updated_at=now() WHERE id=$2 AND (cards IS NULL OR cards='')`, mustJSON(drawn), readingID)
+	if strings.TrimSpace(deckCode) == "" {
+		deckCode = "rider-waite"
+	}
+	_, err = tx.Exec(ctx, `UPDATE readings SET cards=$1, status='CARDS_FIXED', deck_code=CASE WHEN deck_code<>'' THEN deck_code ELSE $2 END, updated_at=now() WHERE id=$3 AND (cards IS NULL OR cards='')`, mustJSON(drawn), deckCode, readingID)
 	return err
 }
 

@@ -3,7 +3,7 @@ package tata
 import "strings"
 
 // readingSelectCols is the column list scanned by scanReading.
-const readingSelectCols = `id, user_id, type, question, spread_id, tarotist_id, status, cards, interpretation, vendor_name, model_name, fail_reason, quota_consumed, first_experience, created_at, updated_at, deleted_at, draw_mode, theme_key, business_date, COALESCE(target_date,''), skip_detect`
+const readingSelectCols = `id, user_id, type, question, spread_id, tarotist_id, status, cards, interpretation, vendor_name, model_name, fail_reason, quota_consumed, first_experience, created_at, updated_at, deleted_at, draw_mode, theme_key, business_date, COALESCE(target_date,''), skip_detect, COALESCE(deck_code,'')`
 
 // momentThemeKeys are explore themes that share the「普通占卜 / 此刻抉择」conversation flow.
 var momentThemeKeys = map[string]bool{

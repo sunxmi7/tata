@@ -1177,7 +1177,8 @@ func (a *App) fixNumerologyCards(ctx context.Context, id int64, numbers []int, p
 	if err != nil {
 		return err
 	}
-	tag, err := a.Store.Exec(ctx, `UPDATE readings SET cards=$1, status='CARDS_FIXED', updated_at=now() WHERE id=$2 AND status IN ('SPREAD_SELECTED','SHUFFLING','CUTTING') AND deleted_at IS NULL`, mustJSON(cards), id)
+	deck := a.deckForReading(ctx, id)
+	tag, err := a.Store.Exec(ctx, `UPDATE readings SET cards=$1, deck_code=CASE WHEN deck_code<>'' THEN deck_code ELSE $2 END, status='CARDS_FIXED', updated_at=now() WHERE id=$3 AND status IN ('SPREAD_SELECTED','SHUFFLING','CUTTING') AND deleted_at IS NULL`, mustJSON(cards), deck, id)
 	if err != nil {
 		return err
 	}
@@ -1273,7 +1274,8 @@ func (a *App) appRedraw(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	cards = append(cards, added[0])
-	if _, err := a.Store.Exec(r.Context(), `UPDATE readings SET cards=$1, updated_at=now() WHERE id=$2 AND status='CARDS_FIXED' AND numerology_map=$3`, mustJSON(cards), id, mapRaw); err != nil {
+	deck := a.deckForReading(r.Context(), id)
+	if _, err := a.Store.Exec(r.Context(), `UPDATE readings SET cards=$1, deck_code=CASE WHEN deck_code<>'' THEN deck_code ELSE $2 END, updated_at=now() WHERE id=$3 AND status='CARDS_FIXED' AND numerology_map=$4`, mustJSON(cards), deck, id, mapRaw); err != nil {
 		return err
 	}
 	item, err := a.loadReadingAbs(r.Context(), r, id)
@@ -1327,11 +1329,12 @@ func (a *App) acceptClientCards(ctx context.Context, id, spreadID int64, cards [
 			cards[i].PositionName = positions[i].Name
 		}
 	}
-	tag, err := a.Store.Exec(ctx, `UPDATE readings SET spread_id=$1, spread_name=(SELECT name FROM spreads WHERE id=$1), cards=$2, status='CARDS_FIXED',
+	deck := a.deckForReading(ctx, id)
+	tag, err := a.Store.Exec(ctx, `UPDATE readings SET spread_id=$1, spread_name=(SELECT name FROM spreads WHERE id=$1), cards=$2, deck_code=CASE WHEN deck_code<>'' THEN deck_code ELSE $3 END, status='CARDS_FIXED',
 		spread_selection=CASE WHEN (SELECT recommended FROM spreads WHERE id=$1) THEN 'system_recommendation' ELSE 'manual_selection' END,
 		updated_at=now()
-		WHERE id=$3 AND status IN ('QUESTION_CREATED','SPREAD_SELECTED','SHUFFLING','CUTTING') AND deleted_at IS NULL`,
-		spreadID, mustJSON(cards), id)
+		WHERE id=$4 AND status IN ('QUESTION_CREATED','SPREAD_SELECTED','SHUFFLING','CUTTING') AND deleted_at IS NULL`,
+		spreadID, mustJSON(cards), deck, id)
 	if err != nil {
 		return err
 	}
@@ -1783,8 +1786,9 @@ func (a *App) openDaily(w http.ResponseWriter, r *http.Request, stream bool) (id
 			return 0, target, drawDate, targetDate, nil, false, err
 		}
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE readings SET cards=$1, status='CARDS_FIXED', question=$2, business_date=$3, target_date=$4, updated_at=now() WHERE id=$5`,
-		mustJSON(cards), question, drawDate, targetDate, id); err != nil {
+	deck := a.readingDeckCode(r.Context(), uid)
+	if _, err := tx.Exec(r.Context(), `UPDATE readings SET cards=$1, status='CARDS_FIXED', question=$2, business_date=$3, target_date=$4, deck_code=CASE WHEN deck_code<>'' THEN deck_code ELSE $5 END, updated_at=now() WHERE id=$6`,
+		mustJSON(cards), question, drawDate, targetDate, deck, id); err != nil {
 		return 0, target, drawDate, targetDate, nil, false, err
 	}
 	if err := tx.Commit(r.Context()); err != nil {
