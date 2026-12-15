@@ -1,6 +1,6 @@
 # 解读规则 → Prompt 落地说明
 
-产品原文以《塔塔解读规则》1.0.4 为准。多牌的牌位优先、单牌深度、关联和综合判断只用于多张牌的普通占卜，以及牌位含义完整的多张牌探索。单张牌探索不因此加长。今日、明日沿用第四、五章，不套用多牌篇幅和质量检查。全模块不设固定字数。追问见第十二章与第十四章，本次未修订。年度运势与 AI 塔罗师不纳入。
+产品原文以《塔塔解读规则》1.0.5 为准。多张牌仍用整体叙事，补上自然表达，避免报告腔。明日运势不写具体日期，用「当日」不用「今日」。多牌的牌位优先、单牌深度、关联和综合判断只用于多张牌的普通占卜，以及牌位含义完整的多张牌探索。单张牌探索不因此加长。今日、明日沿用第四、五章，不套用多牌篇幅和质量检查。全模块不设固定字数。追问见第十二章与第十四章，本次未修订。年度运势与 AI 塔罗师不纳入。
 
 ## 仓库分层
 
@@ -20,7 +20,7 @@
 | `readingflow/prompts/daily_today.md` | 今日运势，不套用多牌规则，不设字数 |
 | `readingflow/prompts/daily_tomorrow.md` | 明日运势，不套用多牌规则，不设字数 |
 | `readingflow/prompts/explore.md` | 探索；单张不扩写，多张且牌位完整才叠加深度，不设字数 |
-| `readingflow.InterpretRulesVersion` | `interpret-rules-1.0.4` |
+| `readingflow.InterpretRulesVersion` | `interpret-rules-1.0.5` |
 
 塔罗师仍用人设短提示（规则适用范围不含塔罗师）。年报不纳入短篇规则包，系统提示是 `readingflow/prompts/yearly.md`（`YearlySystem`，版本 `yearly-rules-1.1.0`），用户材料在 `buildYearlyPrompt`。生成前由 `validateYearlyCards` 核对 16 张牌。
 

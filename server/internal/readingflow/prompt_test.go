@@ -22,16 +22,19 @@ func TestInterpretSystemModes(t *testing.T) {
 		t.Fatalf("normal mode: %s", normal[len(normal)-200:])
 	}
 	if !strings.Contains(normal, "牌位优先") || !strings.Contains(normal, "不设固定字数") || !strings.Contains(normal, "结果牌") {
-		t.Fatalf("normal missing 1.0.4 depth rules")
+		t.Fatalf("normal missing 1.0.5 depth rules")
 	}
 	if strings.Contains(normal, "2300") || strings.Contains(today, "180–300") || strings.Contains(explore, "250–400") {
 		t.Fatalf("fixed length bands should be gone")
 	}
+	if !strings.Contains(normal, "不要每张牌都用") || !strings.Contains(tomorrow, "不写具体日期") || !strings.Contains(tomorrow, "当日") {
+		t.Fatalf("missing 1.0.5 voice or tomorrow wording")
+	}
 	if !strings.Contains(today, "不套用普通占卜的多牌分析") || !strings.Contains(tomorrow, "不套用普通占卜的多牌分析") {
-		t.Fatalf("daily modes missing the 1.0.4 scope limit")
+		t.Fatalf("daily modes missing the scope limit")
 	}
 	if !strings.Contains(explore, "单张牌探索") || !strings.Contains(explore, "不要套用常见牌阵的默认位置") {
-		t.Fatalf("explore missing the 1.0.4 scope")
+		t.Fatalf("explore missing the multi-card scope")
 	}
 	if !strings.Contains(today, "今日运势") || !strings.Contains(tomorrow, "明日运势") {
 		t.Fatalf("daily modes missing")
