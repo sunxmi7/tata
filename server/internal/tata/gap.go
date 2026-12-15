@@ -1186,16 +1186,15 @@ func asInt64OK(v any) (int64, bool) {
 }
 
 // applyLocalRecommendToSpreadChoices overlays 牌阵检测规则 dual-zone picks.
-// On MATCHED: return only the two zone picks (fit order), one recommended=true badge.
-// Otherwise: clear badges and keep the full catalog for manual pick / 更多牌阵.
+// A real match and the default-pair fallback both return two spreads and one recommended=true badge.
+// If those two are not in this catalog, clear badges and keep the full list.
 func (a *App) applyLocalRecommendToSpreadChoices(r *http.Request, readingID int64, question string, spreads []map[string]any) ([]map[string]any, int64) {
 	payload := map[string]any{"question": strings.TrimSpace(question)}
 	if err := a.attachRecommendation(r, payload); err != nil {
 		return spreads, 0
 	}
-	status, _ := payload["match_status"].(string)
 	list, _ := payload["recommended_spreads"].([]map[string]any)
-	if status != matchStatusMatched || len(list) != 2 {
+	if len(list) != 2 {
 		for _, item := range spreads {
 			item["recommended"] = false
 		}

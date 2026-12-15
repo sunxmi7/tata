@@ -451,27 +451,73 @@ func (a *App) attachRecommendation(r *http.Request, out map[string]any) error {
 
 	basic, multi, status := cfg.matchBothZones(snap, rows)
 	out["match_status"] = status
-	switch status {
-	case matchStatusMatched:
-		// Cross-zone compare: higher fit first; only the winner gets 「推荐牌阵」.
-		first, second := basic, multi
-		if candidateLess(multi, basic) {
-			first, second = multi, basic
-		}
+	basicReal, multiReal := basic.row.ID > 0, multi.row.ID > 0
+	if status != matchStatusMatched {
+		basic, multi = fillUnmatchedZones(cfg, rows, basic, multi)
+	}
+	if basic.row.ID > 0 && multi.row.ID > 0 {
+		first, second := orderRecommendedPair(basic, multi, basicReal, multiReal)
 		out["recommended_spreads"] = []map[string]any{
 			recommendSpreadItem(r, first, true),
 			recommendSpreadItem(r, second, false),
 		}
-	case matchStatusConfigIncomplete:
-		// Return only real zone hits; never fabricate the missing side or force a badge.
+		return nil
+	}
+	if status == matchStatusConfigIncomplete {
 		list := []map[string]any{}
-		if basic.cfg != nil {
+		if basicReal {
 			list = append(list, recommendSpreadItem(r, basic, false))
 		}
-		if multi.cfg != nil {
+		if multiReal {
 			list = append(list, recommendSpreadItem(r, multi, false))
 		}
 		out["recommended_spreads"] = list
 	}
 	return nil
+}
+
+func fillUnmatchedZones(cfg *spreadMatchConfig, rows []dbSpreadRow, basic, multi matchCandidate) (matchCandidate, matchCandidate) {
+	if basic.row.ID > 0 && multi.row.ID > 0 {
+		return basic, multi
+	}
+	fb := questionMatchSnapshot{
+		DetectionStatus: detectionStatusSpecific,
+		MainIntent:      "I01",
+		MainStructure:   "S01",
+		IntentRelation:  "single",
+	}
+	fbBasic, fbMulti, _ := cfg.matchBothZones(fb, rows)
+	if basic.row.ID == 0 {
+		basic = listedZoneCandidate(fbBasic, rows, zoneBasic)
+	}
+	if multi.row.ID == 0 {
+		multi = listedZoneCandidate(fbMulti, rows, zoneMulti)
+	}
+	return basic, multi
+}
+
+func listedZoneCandidate(pref matchCandidate, rows []dbSpreadRow, zone string) matchCandidate {
+	if pref.row.ID > 0 && strings.TrimSpace(pref.row.Depth) != "" {
+		return pref
+	}
+	for _, row := range rows {
+		if strings.TrimSpace(row.Depth) != "" && inReadingZone(row.Count, zone) {
+			return matchCandidate{row: row, zone: zone}
+		}
+	}
+	return pref
+}
+
+func orderRecommendedPair(basic, multi matchCandidate, basicReal, multiReal bool) (matchCandidate, matchCandidate) {
+	switch {
+	case basicReal && !multiReal:
+		return basic, multi
+	case multiReal && !basicReal:
+		return multi, basic
+	default:
+		if candidateLess(multi, basic) {
+			return multi, basic
+		}
+		return basic, multi
+	}
 }

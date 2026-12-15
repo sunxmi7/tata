@@ -1255,7 +1255,7 @@ COMMENT ON TABLE identity_claims IS '已占用的登录身份（email/phone/wech
 
 COMMENT ON TABLE spreads IS '牌阵。普通占卜与探索共用。theme_key 为空是普通占卜和推荐角标；非空是探索主题下的牌阵。对应 GET /spreads 与 GET /explore/topics。';
 COMMENT ON COLUMN spreads.positions IS 'JSON 牌位：index/name/meaning。';
-COMMENT ON COLUMN spreads.recommended IS '已上架普通牌阵里标成推荐的牌阵，可以有多张。映射表未冻结前，推荐接口返回这些牌阵，用户可以改选。一张都没有时不兜底。';
+COMMENT ON COLUMN spreads.recommended IS '库内运营标记，不再当选阵角标。正式匹配失败时，推荐接口用默认双区牌阵兜底，并只标一条 recommended=true。';
 COMMENT ON COLUMN spreads.name_en IS '牌阵英文名。更多牌阵文字稿里的英文名称。空则未填。';
 COMMENT ON COLUMN spreads.thumbnail IS '选阵屏牌阵示意图。空则 App 选阵仍用内置牌背占位；管理端列表不把牌背当成示意图。';
 COMMENT ON COLUMN spreads.theme_key IS '探索主题键，如 yes_or_no。空则不是探索牌阵。同一主题下可有多套。';
