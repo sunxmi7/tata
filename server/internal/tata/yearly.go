@@ -198,15 +198,16 @@ func (a *App) yearlyDraw(w http.ResponseWriter, r *http.Request, kind string) er
 	for _, card := range existing {
 		seen[card.CardID] = true
 	}
-	next := positions[len(existing)]
+	remaining := positions[len(existing):]
 	var drawn []drawnCard
 	if mode == "pick" {
-		if len(req.Numbers) != 1 {
-			return biz("一次只抽一张")
+		n := len(req.Numbers)
+		if n < 1 || n > len(remaining) {
+			return biz("灵数个数超过剩余牌位")
 		}
-		drawn, err = drawCardsNumerologySkipping([]position{next}, req.Numbers, seen)
+		drawn, err = drawCardsNumerologySkipping(remaining[:n], req.Numbers, seen)
 	} else {
-		drawn, err = drawCardsSkipping([]position{next}, seen)
+		drawn, err = drawCardsSkipping(remaining[:1], seen)
 	}
 	if err != nil {
 		if err.Error() == "这张牌已经用过" {

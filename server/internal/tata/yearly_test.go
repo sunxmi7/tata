@@ -88,22 +88,20 @@ func TestYearlyFlowTwelvePlusFour(t *testing.T) {
 	if !strings.Contains(msg, "已固定") {
 		t.Fatalf("redraw rhythm: %s", msg)
 	}
-	msg, _ = call(t, ts, token, http.MethodPost, "/api/app/v1/yearly-reports/2026/domains", map[string]any{
-		"mode": "pick", "numbers": []int{1, 1, 14, 15},
+	partial := create(t, ts, token, "/api/app/v1/yearly-reports/2026/domains", map[string]any{
+		"mode": "pick", "numbers": []int{1, 14},
 	})
-	if !strings.Contains(msg, "一次只抽一张") {
-		t.Fatalf("batch seasons: %s", msg)
+	if partial["step"] != "domains" || len(asYearlyCards(t, partial["season_cards"])) != 2 {
+		t.Fatalf("partial seasons: %#v", partial["step"])
 	}
-	domains := create(t, ts, token, "/api/app/v1/yearly-reports/2026/domains", map[string]any{
-		"mode": "pick", "numbers": []int{1},
-	})
+	domains := partial
 	msg, _ = call(t, ts, token, http.MethodPost, "/api/app/v1/yearly-reports/2026/domains", map[string]any{
 		"mode": "pick", "numbers": []int{1},
 	})
 	if !strings.Contains(msg, "不能重复") {
 		t.Fatalf("duplicate inside seasons: %s", msg)
 	}
-	for _, n := range []int{13, 14, 15} {
+	for _, n := range []int{13, 15} {
 		domains = create(t, ts, token, "/api/app/v1/yearly-reports/2026/domains", map[string]any{
 			"mode": "pick", "numbers": []int{n},
 		})
@@ -164,6 +162,44 @@ func TestYearlyFlowTwelvePlusFour(t *testing.T) {
 	again := create(t, ts, token, "/api/app/v1/yearly-reports/2026/generate", map[string]any{})
 	if again["step"] != "ready" {
 		t.Fatalf("idempotent generate: %#v", again)
+	}
+}
+
+func TestYearlyPickSubmitsWholeSpread(t *testing.T) {
+	store, ts := newMergeServer(t)
+	token, uid := registerUser(t, ts, store, "yearbatch")
+	if _, err := store.Exec(t.Context(), `INSERT INTO subscriptions(user_id, sku_kind, status, starts_at, expires_at)
+		VALUES ($1,'year','active',now(), now() + interval '365 days')`, uid); err != nil {
+		t.Fatal(err)
+	}
+	putOne(t, ts, token, "/api/app/v1/yearly-reports/2026/profile", map[string]any{
+		"birth_date": "1991-05-20", "birth_time": "08:30", "birth_place": "上海", "gender": "女性",
+	})
+	rhythm := create(t, ts, token, "/api/app/v1/yearly-reports/2026/rhythm", map[string]any{
+		"mode": "pick", "numbers": []int{42, 14, 5, 51, 77, 69, 57, 67, 33, 72, 13, 8},
+	})
+	if rhythm["step"] != "domains" {
+		t.Fatalf("after one rhythm submit: %#v", rhythm["step"])
+	}
+	cards := asYearlyCards(t, rhythm["rhythm_cards"])
+	if len(cards) != 12 || cards[0].PositionName != "自我" || cards[11].PositionName != "潜意识" {
+		t.Fatalf("batched houses: %#v", cards)
+	}
+	msg, _ := call(t, ts, token, http.MethodPost, "/api/app/v1/yearly-reports/2026/rhythm", map[string]any{
+		"mode": "pick", "numbers": []int{1},
+	})
+	if !strings.Contains(msg, "已固定") {
+		t.Fatalf("second rhythm submit: %s", msg)
+	}
+	domains := create(t, ts, token, "/api/app/v1/yearly-reports/2026/domains", map[string]any{
+		"mode": "pick", "numbers": []int{1, 13, 14, 15},
+	})
+	if domains["step"] != "generate" {
+		t.Fatalf("after one season submit: %#v", domains["step"])
+	}
+	seasons := asYearlyCards(t, domains["season_cards"])
+	if len(seasons) != 4 || seasons[0].PositionName != "春" || seasons[0].Name != "愚者" || seasons[3].PositionName != "冬" {
+		t.Fatalf("batched seasons: %#v", seasons)
 	}
 }
 

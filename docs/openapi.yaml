@@ -8882,7 +8882,7 @@ paths:
       tags: [占卜解读]
       operationId: appYearlyRhythm
       summary: 年运抽十二宫牌阵
-      description: 一次只翻开下一宫。normal 随机一张；pick 传 1 个 1–78 的数字。未翻开的牌不会出现在响应里。同一套内不能重复，抽满 12 张后不可再抽。响应 rhythm_cards 与 house_cards 同为目前已翻开的牌。
+      description: normal 随机一张。pick 传 1 到剩余宫数个、1–78 且不重复的数字，按顺序落入接下来的宫位。未翻开的牌不会出现在响应里。同一套内不能重复，抽满 12 张后不可再抽。响应 rhythm_cards 与 house_cards 同为目前已翻开的牌。
       parameters:
         - $ref: "#/components/parameters/Authorization"
         - $ref: "#/components/parameters/PathId"
@@ -8918,7 +8918,7 @@ paths:
       tags: [占卜解读]
       operationId: appYearlyDomains
       summary: 年运抽四季牌阵
-      description: 十二宫抽满后，一次翻开下一季。可以与十二宫出现同一张牌，四季内部不能重复。抽满 4 张后不可再抽。响应 domain_cards 与 season_cards 同为目前已翻开的牌。
+      description: 十二宫抽满后抽四季。normal 随机一张；pick 传 1 到剩余季数个数字。可以与十二宫出现同一张牌，四季内部不能重复。抽满 4 张后不可再抽。响应 domain_cards 与 season_cards 同为目前已翻开的牌。
       parameters:
         - $ref: "#/components/parameters/Authorization"
         - $ref: "#/components/parameters/PathId"
