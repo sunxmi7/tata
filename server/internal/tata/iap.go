@@ -1206,7 +1206,7 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 		if held {
 			write.CreditStatus = iapCreditDeferred
 			write.Message = "下一期尚未开始"
-			if start, end, ok := queuedMembershipWindow(ctx, tx, subID, periodEnd); ok {
+			if start, end, ok := queuedMembershipWindow(ctx, tx, subID, orderID, periodEnd); ok {
 				write.PeriodStart = &start
 				write.PeriodEnd = &end
 			}
@@ -1470,47 +1470,20 @@ func upsertIAPSubscription(ctx context.Context, tx Tx, uid int64, sku *iapSKU, i
 	}
 	now := time.Now().UTC()
 	var liveID int64
-	var liveKind, liveStatus string
+	var liveStatus string
 	var liveExp time.Time
-	liveErr := tx.QueryRow(ctx, `SELECT id, sku_kind, status, expires_at FROM subscriptions
+	liveErr := tx.QueryRow(ctx, `SELECT id, status, expires_at FROM subscriptions
 		WHERE user_id=$1 AND status='active' AND expires_at > $2
 		  AND merge_state NOT IN ('superseded','expired')
 		ORDER BY CASE sku_kind WHEN 'year' THEN 0 ELSE 1 END, expires_at DESC
-		LIMIT 1 FOR UPDATE`, uid, now).Scan(&liveID, &liveKind, &liveStatus, &liveExp)
-	if liveErr == nil && status == "active" && liveStatus == "active" && liveExp.After(now) && (end.After(liveExp) || skuKind != liveKind) {
-		// Same-plan renewal extends to the store expiry. Month → year shows the year immediately.
-		// A store expiry that does not pass the current month still stacks one year on that month,
-		// so the label and the date both move. A different shorter plan stays queued.
-		if skuKind == liveKind && end.After(liveExp) {
-			_, err := tx.Exec(ctx, `UPDATE subscriptions
-				SET sku_kind=$1, status=$2, expires_at=$3, sku_id=$4, last_order_id=$5,
-					pending_expires_at=NULL, pending_quota=NULL, pending_order_id=NULL, pending_sku_kind=''
-				WHERE id=$6`, skuKind, status, end, sku.ID, orderID, liveID)
-			return liveID, false, err
+		LIMIT 1 FOR UPDATE`, uid, now).Scan(&liveID, &liveStatus, &liveExp)
+	if liveErr == nil && status == "active" && liveStatus == "active" && liveExp.After(now) {
+		// A member buying another month or year keeps the current term.
+		// Each purchase waits behind the periods already lined up.
+		if _, err := enqueueMembership(ctx, tx, liveID, uid, skuKind, sku.ID, orderID, sku.Grant, end, sku); err != nil {
+			return 0, false, err
 		}
-		if liveKind == "month" && skuKind == "year" {
-			displayEnd := end
-			if !displayEnd.After(liveExp) {
-				displayEnd = membershipPendingEnd(liveExp, sku)
-			}
-			_, err := tx.Exec(ctx, `UPDATE subscriptions
-				SET sku_kind=$1, status=$2, expires_at=$3, sku_id=$4, last_order_id=$5,
-					pending_expires_at=NULL, pending_quota=NULL, pending_order_id=NULL, pending_sku_kind=''
-				WHERE id=$6`, skuKind, status, displayEnd, sku.ID, orderID, liveID)
-			return liveID, false, err
-		}
-		pendingEnd := end
-		if !end.After(liveExp) {
-			pendingEnd = membershipPendingEnd(liveExp, sku)
-		}
-		var pending any
-		if sku.Grant.Valid && sku.Grant.Int64 > 0 {
-			pending = int(sku.Grant.Int64)
-		}
-		_, err := tx.Exec(ctx, `UPDATE subscriptions
-			SET pending_expires_at=$1, pending_quota=$2, pending_order_id=$3, pending_sku_kind=$4
-			WHERE id=$5`, pendingEnd, pending, orderID, skuKind, liveID)
-		return liveID, true, err
+		return liveID, true, nil
 	}
 	if liveErr != nil && !errors.Is(liveErr, sql.ErrNoRows) {
 		return 0, false, liveErr
@@ -1540,15 +1513,11 @@ func upsertIAPSubscription(ctx context.Context, tx Tx, uid int64, sku *iapSKU, i
 	if status != "active" && curStatus == "active" && curExp.After(now) {
 		return id, false, nil
 	}
-	if status == "active" && curStatus == "active" && curExp.After(now) && end.After(curExp) {
-		var pending any
-		if sku.Grant.Valid && sku.Grant.Int64 > 0 {
-			pending = int(sku.Grant.Int64)
+	if status == "active" && curStatus == "active" && curExp.After(now) {
+		if _, err = enqueueMembership(ctx, tx, id, uid, skuKind, sku.ID, orderID, sku.Grant, end, sku); err != nil {
+			return 0, false, err
 		}
-		_, err = tx.Exec(ctx, `UPDATE subscriptions
-			SET pending_expires_at=$1, pending_quota=$2, pending_order_id=$3, pending_sku_kind=$4
-			WHERE id=$5`, end, pending, orderID, skuKind, id)
-		return id, true, err
+		return id, true, nil
 	}
 	_, err = tx.Exec(ctx, `UPDATE subscriptions
 		SET sku_kind=$1, status=$2, expires_at=$3, sku_id=$4, last_order_id=$5,
@@ -1559,19 +1528,27 @@ func upsertIAPSubscription(ctx context.Context, tx Tx, uid int64, sku *iapSKU, i
 
 // queuedMembershipWindow is the deferred term when a purchase was parked
 // behind the current membership instead of starting immediately.
-func queuedMembershipWindow(ctx context.Context, tx Tx, subID int64, purchaseEnd *time.Time) (time.Time, time.Time, bool) {
-	var current time.Time
-	var pending sql.NullTime
-	err := tx.QueryRow(ctx, `SELECT expires_at, pending_expires_at FROM subscriptions WHERE id=$1`, subID).Scan(&current, &pending)
-	if err != nil || !pending.Valid || !pending.Time.After(current) {
+func queuedMembershipWindow(ctx context.Context, tx Tx, subID, orderID int64, purchaseEnd *time.Time) (time.Time, time.Time, bool) {
+	var start, end time.Time
+	err := tx.QueryRow(ctx, `SELECT starts_at, expires_at FROM subscription_queue
+		WHERE subscription_id=$1 AND order_id=$2`, subID, orderID).Scan(&start, &end)
+	if err != nil || !end.After(start) {
 		return time.Time{}, time.Time{}, false
 	}
 	// Store-dated renewals keep the receipt window. A term we extended past that
-	// receipt (Alipay year stacked on a month) uses the stacked window.
-	if purchaseEnd != nil && !pending.Time.After(purchaseEnd.UTC()) {
+	// receipt uses the stacked window.
+	if purchaseEnd != nil && !end.After(purchaseEnd.UTC()) {
 		return time.Time{}, time.Time{}, false
 	}
-	return current, pending.Time, true
+	return start, end, true
+}
+
+func nextMembershipEnd(current, purchaseEnd time.Time, sku *iapSKU) time.Time {
+	stacked := membershipPendingEnd(current, sku)
+	if purchaseEnd.After(stacked) {
+		return purchaseEnd
+	}
+	return stacked
 }
 
 func membershipPendingEnd(from time.Time, sku *iapSKU) time.Time {
@@ -1714,6 +1691,11 @@ func quotaView(ctx context.Context, q rowQuery, uid int64) (map[string]any, erro
 		if pendingKind != "" {
 			sub["pending_sku_kind"] = pendingKind
 			sub["pending_expires_at"] = nullTime(pendingExp)
+		}
+		if queue, qerr := loadMembershipQueue(ctx, q, uid); qerr != nil {
+			return nil, qerr
+		} else if len(queue) > 0 {
+			sub["queue"] = queue
 		}
 		out["membership"] = sub
 		out["subscription"] = sub

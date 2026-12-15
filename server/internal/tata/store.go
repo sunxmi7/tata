@@ -331,6 +331,20 @@ ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS pending_expires_at TIMESTAMPT
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS pending_quota INT;
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS pending_order_id BIGINT;
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS pending_sku_kind TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS subscription_queue (
+  id BIGSERIAL PRIMARY KEY,
+  subscription_id BIGINT NOT NULL,
+  user_id BIGINT NOT NULL,
+  sku_kind TEXT NOT NULL,
+  sku_id BIGINT,
+  order_id BIGINT,
+  quota INT,
+  starts_at TIMESTAMPTZ NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS subscription_queue_sub_idx ON subscription_queue(subscription_id, expires_at, id);
+CREATE UNIQUE INDEX IF NOT EXISTS subscription_queue_order_idx ON subscription_queue(order_id) WHERE order_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS subscriptions_store_txn_idx ON subscriptions(user_id, platform, store_original_transaction_id);
 CREATE TABLE IF NOT EXISTS iap_skus (
   id BIGSERIAL PRIMARY KEY,

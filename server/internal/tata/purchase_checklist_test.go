@@ -129,24 +129,96 @@ func TestYearUpgradeShowsYearWhenStoreExpiryIsSooner(t *testing.T) {
 	}
 	yearEnd := time.Now().Add(48 * time.Hour).UTC()
 	yearOut := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", "tarot.himoou.member.year", "y-"+original, original, "receipt-y-"+original, &yearEnd))
-	if yearOut["credit_status"] != "credited" {
+	if yearOut["credit_status"] != "deferred" {
 		t.Fatalf("year: %#v", yearOut)
 	}
 	ent, _ := yearOut["entitlements"].(map[string]any)
 	member, _ := ent["membership"].(map[string]any)
-	if member["sku_kind"] != "year" || member["pending_sku_kind"] != nil {
+	if member["sku_kind"] != "month" || member["pending_sku_kind"] != "year" {
 		t.Fatalf("membership: %#v", member)
 	}
 	gotExp, err := time.Parse(time.RFC3339Nano, fmt.Sprint(member["expires_at"]))
 	if err != nil {
 		gotExp, err = time.Parse(time.RFC3339, fmt.Sprint(member["expires_at"]))
 	}
-	want := monthEnd.AddDate(1, 0, 0)
-	if err != nil || gotExp.Sub(want).Abs() > time.Minute {
-		t.Fatalf("expires %v want %s", member["expires_at"], want)
+	if err != nil || gotExp.Sub(monthEnd).Abs() > time.Minute {
+		t.Fatalf("expires %v want %s", member["expires_at"], monthEnd)
 	}
-	if quotaOf(t, store, uid) != 1500 {
-		t.Fatalf("year quota %d", quotaOf(t, store, uid))
+	gotPending, err := time.Parse(time.RFC3339Nano, fmt.Sprint(member["pending_expires_at"]))
+	if err != nil {
+		gotPending, err = time.Parse(time.RFC3339, fmt.Sprint(member["pending_expires_at"]))
+	}
+	want := monthEnd.AddDate(1, 0, 0)
+	if yearEnd.After(want) {
+		want = yearEnd
+	}
+	if err != nil || gotPending.Sub(want).Abs() > time.Minute {
+		t.Fatalf("pending %v want %s", member["pending_expires_at"], want)
+	}
+	if quotaOf(t, store, uid) != 100 {
+		t.Fatalf("month quota %d", quotaOf(t, store, uid))
+	}
+}
+
+func TestMembershipPurchasesQueueInOrder(t *testing.T) {
+	store, ts := newMergeServer(t)
+	token, uid := registerUser(t, ts, store, "queue-line")
+	original := fmt.Sprintf("orig-queue-%d", time.Now().UnixNano())
+	monthEnd := time.Now().Add(30 * 24 * time.Hour).UTC()
+	monthOut := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", "tarot.himoou.member.month", "m1-"+original, original, "receipt-m1-"+original, &monthEnd))
+	if monthOut["credit_status"] != "credited" {
+		t.Fatalf("month: %#v", monthOut)
+	}
+	secondEnd := time.Now().Add(40 * 24 * time.Hour).UTC()
+	second := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", "tarot.himoou.member.month", "m2-"+original, original, "receipt-m2-"+original, &secondEnd))
+	if second["credit_status"] != "deferred" {
+		t.Fatalf("second month: %#v", second)
+	}
+	thirdEnd := time.Now().Add(48 * time.Hour).UTC()
+	third := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", "tarot.himoou.member.year", "y-"+original, original, "receipt-y-"+original, &thirdEnd))
+	if third["credit_status"] != "deferred" || quotaOf(t, store, uid) != 100 {
+		t.Fatalf("year: %#v quota=%d", third, quotaOf(t, store, uid))
+	}
+	ent, _ := third["entitlements"].(map[string]any)
+	member, _ := ent["membership"].(map[string]any)
+	if member["sku_kind"] != "month" || member["pending_sku_kind"] != "month" {
+		t.Fatalf("membership: %#v", member)
+	}
+	queue, _ := member["queue"].([]any)
+	if len(queue) != 2 {
+		t.Fatalf("queue: %#v", member["queue"])
+	}
+	firstQueued := queue[0].(map[string]any)
+	secondQueued := queue[1].(map[string]any)
+	if firstQueued["sku_kind"] != "month" || secondQueued["sku_kind"] != "year" {
+		t.Fatalf("queue order: %#v", queue)
+	}
+	var current, monthPending, yearPending time.Time
+	if err := store.QueryRow(t.Context(), `SELECT expires_at FROM subscriptions WHERE user_id=$1`, uid).Scan(&current); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := store.Query(t.Context(), `SELECT sku_kind, expires_at FROM subscription_queue WHERE user_id=$1 ORDER BY expires_at, id`, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var kinds []string
+	var ends []time.Time
+	for rows.Next() {
+		var kind string
+		var end time.Time
+		if err = rows.Scan(&kind, &end); err != nil {
+			t.Fatal(err)
+		}
+		kinds = append(kinds, kind)
+		ends = append(ends, end)
+	}
+	if len(ends) != 2 || kinds[0] != "month" || kinds[1] != "year" {
+		t.Fatalf("stored queue %#v %#v", kinds, ends)
+	}
+	monthPending, yearPending = ends[0], ends[1]
+	if current.Sub(monthEnd).Abs() > time.Minute || monthPending.Sub(monthEnd.AddDate(0, 1, 0)).Abs() > time.Minute || yearPending.Sub(monthPending.AddDate(1, 0, 0)).Abs() > time.Minute {
+		t.Fatalf("current %s month %s year %s", current, monthPending, yearPending)
 	}
 }
 
@@ -165,23 +237,32 @@ func TestYearPassFollowsMembership(t *testing.T) {
 	yearEnd := time.Now().Add(400 * 24 * time.Hour).UTC()
 	yearBody := iapBody("app_store", "tarot.himoou.member.year", yearTxn, original, "receipt-"+yearTxn, &yearEnd)
 	yearOut := create(t, ts, token, "/api/app/v1/iap/verify", yearBody)
-	if yearOut["grant_result"] != "granted" || yearOut["credit_status"] != "credited" {
+	if yearOut["grant_result"] != "granted" || yearOut["credit_status"] != "deferred" {
 		t.Fatalf("upgrade: %#v", yearOut)
 	}
-	if quotaOf(t, store, uid) != 1500 {
-		t.Fatalf("year quota %d", quotaOf(t, store, uid))
+	if quotaOf(t, store, uid) != 100 {
+		t.Fatalf("quota before roll %d", quotaOf(t, store, uid))
 	}
 	ent, _ := yearOut["entitlements"].(map[string]any)
 	member, _ := ent["membership"].(map[string]any)
-	if member["sku_kind"] != "year" || member["pending_sku_kind"] != nil {
+	if member["sku_kind"] != "month" || member["pending_sku_kind"] != "year" {
 		t.Fatalf("membership upgrade: %#v", member)
 	}
-	gotExp, err := time.Parse(time.RFC3339Nano, fmt.Sprint(member["expires_at"]))
-	if err != nil {
-		gotExp, err = time.Parse(time.RFC3339, fmt.Sprint(member["expires_at"]))
+	if _, err := store.Exec(t.Context(), `UPDATE subscriptions SET expires_at=now() - interval '1 minute' WHERE user_id=$1`, uid); err != nil {
+		t.Fatal(err)
 	}
-	if err != nil || gotExp.Sub(yearEnd).Abs() > time.Minute {
-		t.Fatalf("expires %v want %s", member["expires_at"], yearEnd)
+	tx, err := store.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rollDueSubscription(t.Context(), tx, uid); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if quotaOf(t, store, uid) != 1500 {
+		t.Fatalf("year quota %d", quotaOf(t, store, uid))
 	}
 	pref := listOne(t, ts, token, "/api/app/v1/deck-preference")
 	pass, _ := pref["year_pass"].(map[string]any)
@@ -243,7 +324,7 @@ func TestAppleMonthRefundLeavesUpgradedYear(t *testing.T) {
 	yearTxn := "y-" + original
 	yearEnd := time.Now().Add(400 * 24 * time.Hour).UTC()
 	yearOut := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", "tarot.himoou.member.year", yearTxn, original, "receipt-"+yearTxn, &yearEnd))
-	if yearOut["credit_status"] != "credited" {
+	if yearOut["credit_status"] != "deferred" {
 		t.Fatalf("year: %#v", yearOut)
 	}
 
@@ -264,14 +345,14 @@ func TestAppleMonthRefundLeavesUpgradedYear(t *testing.T) {
 	if note := refund(monthTxn, "refund-month"); note["action"] != "refunded" {
 		t.Fatalf("month refund: %#v", note)
 	}
-	var status, kind string
-	if err := store.QueryRow(t.Context(), `SELECT status, sku_kind FROM subscriptions WHERE user_id=$1`, uid).Scan(&status, &kind); err != nil {
+	var status, kind, pendingKind string
+	if err := store.QueryRow(t.Context(), `SELECT status, sku_kind, pending_sku_kind FROM subscriptions WHERE user_id=$1`, uid).Scan(&status, &kind, &pendingKind); err != nil {
 		t.Fatal(err)
 	}
-	if status != "active" || kind != "year" {
-		t.Fatalf("after month refund status=%s kind=%s", status, kind)
+	if status != "active" || kind != "month" || pendingKind != "year" {
+		t.Fatalf("after month refund status=%s kind=%s pending=%s", status, kind, pendingKind)
 	}
-	if quotaOf(t, store, uid) != 1500 {
+	if quotaOf(t, store, uid) != 100 {
 		t.Fatalf("quota after month refund %d", quotaOf(t, store, uid))
 	}
 	if note := refund(yearTxn, "refund-year"); note["action"] != "refunded" {

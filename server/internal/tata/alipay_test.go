@@ -837,7 +837,7 @@ func TestMembershipSixWays(t *testing.T) {
 				t.Fatalf("kind=%s pending=%s", kind, pending)
 			}
 			close(exp, first)
-			close(pendExp, second)
+			close(pendExp, first.AddDate(0, 1, 0))
 		})
 		t.Run("过期年交易不覆盖有效月卡", func(t *testing.T) {
 			token, uid, original := user("ios-expired-year")
@@ -872,14 +872,19 @@ func TestMembershipSixWays(t *testing.T) {
 			buy(token, original, monthProduct, monthEnd)
 			yearEnd := time.Now().Add(400 * 24 * time.Hour).UTC()
 			out := buy(token, original, yearProduct, yearEnd)
-			if out["credit_status"] != "credited" || quotaOf(t, store, uid) != 1500 {
+			if out["credit_status"] != "deferred" || quotaOf(t, store, uid) != 100 {
 				t.Fatalf("out=%v quota=%d", out["credit_status"], quotaOf(t, store, uid))
 			}
-			kind, pending, exp, _, ok := membershipOf(t, store, uid)
-			if kind != "year" || ok || pending != "" {
+			kind, pending, exp, pendExp, ok := membershipOf(t, store, uid)
+			if kind != "month" || pending != "year" || !ok {
 				t.Fatalf("kind=%s pending=%s", kind, pending)
 			}
-			close(exp, yearEnd)
+			close(exp, monthEnd)
+			want := monthEnd.AddDate(1, 0, 0)
+			if yearEnd.After(want) {
+				want = yearEnd
+			}
+			close(pendExp, want)
 		})
 		t.Run("年卡买月卡", func(t *testing.T) {
 			token, uid, original := user("ios-year-month")
@@ -911,7 +916,7 @@ func TestMembershipSixWays(t *testing.T) {
 				t.Fatalf("kind=%s pending=%s", kind, pending)
 			}
 			close(exp, first)
-			close(pendExp, second)
+			close(pendExp, first.AddDate(1, 0, 0))
 		})
 	})
 
@@ -1009,9 +1014,8 @@ func TestMembershipSixWays(t *testing.T) {
 			if exp.Sub(first).Abs() > time.Minute {
 				t.Fatalf("current moved %s -> %s", first, exp)
 			}
-			// 第二张月卡的到期日从付款时刻算，不会在当前到期日后再加一个月。
-			if pendExp.Sub(exp) > 2*time.Minute {
-				t.Fatalf("second month extended by %s (pending %s current %s)", pendExp.Sub(exp), pendExp, exp)
+			if pendExp.Sub(first.AddDate(0, 1, 0)).Abs() > time.Minute {
+				t.Fatalf("pending %s want %s", pendExp, first.AddDate(0, 1, 0))
 			}
 		})
 		t.Run("月卡买年卡", func(t *testing.T) {
@@ -1061,8 +1065,8 @@ func TestMembershipSixWays(t *testing.T) {
 			if exp.Sub(first).Abs() > time.Minute {
 				t.Fatalf("current moved %s -> %s", first, exp)
 			}
-			if pendExp.Sub(exp) > 2*time.Minute {
-				t.Fatalf("second year extended by %s", pendExp.Sub(exp))
+			if pendExp.Sub(first.AddDate(1, 0, 0)).Abs() > time.Minute {
+				t.Fatalf("pending %s want %s", pendExp, first.AddDate(1, 0, 0))
 			}
 		})
 	})

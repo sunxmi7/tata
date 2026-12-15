@@ -811,6 +811,9 @@ func rollDueSubscriptionOnStore(ctx context.Context, store *Store, uid int64) er
 }
 
 func rollDueSubscription(ctx context.Context, tx Tx, uid int64) error {
+	if rolled, err := rollQueuedSubscription(ctx, tx, uid); err != nil || rolled {
+		return err
+	}
 	var id int64
 	var pending time.Time
 	var quota sql.NullInt64
@@ -835,6 +838,7 @@ func rollDueSubscription(ctx context.Context, tx Tx, uid int64) error {
 	_, err = tx.Exec(ctx, `UPDATE subscriptions
 		SET sku_kind=CASE WHEN pending_sku_kind<>'' THEN pending_sku_kind ELSE sku_kind END,
 			sku_id=(SELECT sku_id FROM iap_orders WHERE id=subscriptions.pending_order_id),
+			last_order_id=COALESCE(pending_order_id, last_order_id),
 			status='active', starts_at=expires_at, expires_at=$1,
 			pending_expires_at=NULL, pending_quota=NULL, pending_order_id=NULL, pending_sku_kind=''
 		WHERE id=$2`, pending, id)
@@ -862,6 +866,86 @@ func rollDueSubscription(ctx context.Context, tx Tx, uid int64) error {
 		return syncYearDeckPass(ctx, tx, uid, pending)
 	}
 	return nil
+}
+
+// rollQueuedSubscription promotes the next parked period when the live term
+// has ended. Later purchases stay in line. Fully elapsed periods are dropped
+// without a second grant.
+func rollQueuedSubscription(ctx context.Context, tx Tx, uid int64) (bool, error) {
+	var id int64
+	var liveEnd time.Time
+	err := tx.QueryRow(ctx, `SELECT id, expires_at FROM subscriptions
+		WHERE user_id=$1 AND expires_at <= now()
+		  AND EXISTS (SELECT 1 FROM subscription_queue q WHERE q.subscription_id = subscriptions.id)
+		ORDER BY expires_at LIMIT 1 FOR UPDATE`, uid).Scan(&id, &liveEnd)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	now := time.Now().UTC()
+	for {
+		var qid int64
+		var kind string
+		var skuID, orderID, quota sql.NullInt64
+		var termEnd time.Time
+		err = tx.QueryRow(ctx, `SELECT id, sku_kind, sku_id, order_id, quota, expires_at
+			FROM subscription_queue WHERE subscription_id=$1
+			ORDER BY expires_at, id LIMIT 1 FOR UPDATE`, id).Scan(&qid, &kind, &skuID, &orderID, &quota, &termEnd)
+		if errors.Is(err, sql.ErrNoRows) {
+			_, err = tx.Exec(ctx, `UPDATE subscriptions
+				SET status='expired', pending_expires_at=NULL, pending_quota=NULL, pending_order_id=NULL, pending_sku_kind=''
+				WHERE id=$1`, id)
+			return true, err
+		}
+		if err != nil {
+			return false, err
+		}
+		if _, err = tx.Exec(ctx, `DELETE FROM subscription_queue WHERE id=$1`, qid); err != nil {
+			return false, err
+		}
+		if !termEnd.After(now) {
+			if orderID.Valid {
+				if _, err = tx.Exec(ctx, `UPDATE iap_orders SET credit_status='skipped_expired', updated_at=now()
+					WHERE id=$1 AND credit_status='deferred'`, orderID.Int64); err != nil {
+					return false, err
+				}
+			}
+			continue
+		}
+		if _, err = tx.Exec(ctx, `UPDATE subscriptions
+			SET sku_kind=$1,
+				sku_id=COALESCE($2, sku_id),
+				last_order_id=COALESCE($3, last_order_id),
+				status='active', starts_at=$4, expires_at=$5
+			WHERE id=$6`, kind, skuID, orderID, liveEnd, termEnd, id); err != nil {
+			return false, err
+		}
+		if err = syncQueuedHead(ctx, tx, id); err != nil {
+			return false, err
+		}
+		if quota.Valid && quota.Int64 > 0 {
+			var oid *int64
+			if orderID.Valid {
+				v := orderID.Int64
+				oid = &v
+			}
+			if _, err = creditQuota(ctx, tx, uid, int(quota.Int64), oid, "", "iap_period_refresh"); err != nil {
+				return false, err
+			}
+			if orderID.Valid {
+				if _, err = tx.Exec(ctx, `UPDATE iap_orders SET credit_status='credited', credited_quota=$1, updated_at=now()
+					WHERE id=$2 AND credit_status='deferred'`, quota.Int64, orderID.Int64); err != nil {
+					return false, err
+				}
+			}
+		}
+		if kind == "year" {
+			return true, syncYearDeckPass(ctx, tx, uid, termEnd)
+		}
+		return true, nil
+	}
 }
 
 func quotaLotSource(reason string) string {

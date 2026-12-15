@@ -219,15 +219,56 @@ func (a *App) markAppleRefund(ctx context.Context, txn *appleStoreTxn) error {
 	}
 	now := time.Now().UTC()
 	if orderFound {
-		// Only the order that currently grants membership revokes it.
-		// Apple's prorated refund of the old month must leave the upgraded year in place.
-		var uid int64
+		// Refunding one parked purchase drops only that period. Later purchases
+		// move forward. Refunding the live term leaves a still-paid queue in place.
+		subID, uid, queued, err := dropQueuedOrder(ctx, tx, orderID)
+		if err != nil {
+			return err
+		}
+		if queued {
+			left, err := membershipQueueCount(ctx, tx, subID)
+			if err != nil {
+				return err
+			}
+			var lastOrder sql.NullInt64
+			if err = tx.QueryRow(ctx, `SELECT last_order_id FROM subscriptions WHERE id=$1`, subID).Scan(&lastOrder); err != nil {
+				return err
+			}
+			if left == 0 && lastOrder.Valid {
+				var lastStatus string
+				qerr := tx.QueryRow(ctx, `SELECT status FROM iap_orders WHERE id=$1`, lastOrder.Int64).Scan(&lastStatus)
+				if qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
+					return qerr
+				}
+				if qerr == nil && lastStatus == iapStatusRefunded {
+					if _, err = tx.Exec(ctx, `UPDATE subscriptions SET status='revoked' WHERE id=$1`, subID); err != nil {
+						return err
+					}
+					if err = clampYearDeckPass(ctx, tx, uid, now); err != nil {
+						return err
+					}
+				}
+			}
+			return tx.Commit(ctx)
+		}
 		err = tx.QueryRow(ctx, `SELECT user_id FROM subscriptions WHERE last_order_id=$1`, orderID).Scan(&uid)
 		if errors.Is(err, sql.ErrNoRows) {
 			return tx.Commit(ctx)
 		}
 		if err != nil {
 			return err
+		}
+		var pendingOrder sql.NullInt64
+		var pendingStatus string
+		err = tx.QueryRow(ctx, `SELECT s.pending_order_id, COALESCE(o.status, '')
+			FROM subscriptions s
+			LEFT JOIN iap_orders o ON o.id = s.pending_order_id
+			WHERE s.last_order_id=$1`, orderID).Scan(&pendingOrder, &pendingStatus)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err == nil && pendingOrder.Valid && pendingStatus != iapStatusRefunded {
+			return tx.Commit(ctx)
 		}
 		if _, err = tx.Exec(ctx, `UPDATE subscriptions SET status='revoked' WHERE last_order_id=$1`, orderID); err != nil {
 			return err

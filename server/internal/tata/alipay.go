@@ -998,7 +998,7 @@ func (a *App) markAlipayOrderPaid(ctx context.Context, order alipayOrderRow, tra
 		if held {
 			write.CreditStatus = iapCreditDeferred
 			write.Message = "下一期尚未开始"
-			if start, end, ok := queuedMembershipWindow(ctx, tx, subID, periodEnd); ok {
+			if start, end, ok := queuedMembershipWindow(ctx, tx, subID, order.id, periodEnd); ok {
 				write.PeriodStart = &start
 				write.PeriodEnd = &end
 			}
