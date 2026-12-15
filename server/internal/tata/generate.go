@@ -70,6 +70,9 @@ func interpretPromptMode(kind, question string) string {
 func buildInterpretPrompt(kind, question, themeTitle, spreadName, cards string, positions []position) string {
 	var b strings.Builder
 	b.WriteString("只根据下列材料生成正式解读正文。不得改牌、牌位或正逆位。不要输出思考过程、规则说明或工作备注。\n")
+	if kind == "normal" || kind == "explore" {
+		b.WriteString("牌位含义只以本次给出的定义为准，不要套用常见牌阵的默认位置。按牌数写充分，复杂牌阵不要每张牌一两句带过。\n")
+	}
 	if kind == "tarotist" {
 		b.WriteString("按所选塔罗师人设表达，但牌义不能歪曲。\n")
 	}
@@ -106,7 +109,44 @@ func buildInterpretPrompt(kind, question, themeTitle, spreadName, cards string, 
 	if block := formatMajorMeaningsBlock(cards); block != "" {
 		b.WriteString(block)
 	}
+	if hint := interpretLengthHint(kind, len(parseDrawnCards(cards))); hint != "" {
+		b.WriteString(hint)
+	}
 	return b.String()
+}
+
+// interpretLengthHint applies 《塔塔解读规则》1.0.3 第十七章 to this draw.
+// Ranges are references, not quotas. Daily stays short. Tarotist is outside this pack.
+func interpretLengthHint(kind string, cardCount int) string {
+	switch kind {
+	case "daily":
+		return "篇幅参考（不要写进正文）：约 180–300 字。不要按普通占卜的单张牌篇幅扩写。\n"
+	case "normal", "explore":
+		if cardCount <= 0 {
+			return ""
+		}
+		lo, hi := interpretLengthRange(cardCount)
+		return fmt.Sprintf("篇幅参考（不要写进正文）：本次 %d 张牌，约 %d–%d 字。这是参考不是配额，信息少不要凑字，关系复杂时不要缩成每张牌一两句。\n", cardCount, lo, hi)
+	default:
+		return ""
+	}
+}
+
+func interpretLengthRange(cardCount int) (int, int) {
+	switch {
+	case cardCount <= 1:
+		return 250, 400
+	case cardCount == 2:
+		return 600, 900
+	case cardCount == 3:
+		return 900, 1300
+	case cardCount <= 5:
+		return 1300, 1800
+	case cardCount <= 7:
+		return 1700, 2300
+	default:
+		return 2300, 3000
+	}
 }
 
 func exploreInterpretNote(themeTitle, spreadName string) string {

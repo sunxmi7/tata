@@ -20,10 +20,29 @@ var leakPrefixes = []string{
 	"作为塔罗解读助手",
 }
 
+// lengthHintPrefix marks the per-draw length note. It is not a heading: the stripper drops the whole line,
+// and the reason check flags it anywhere, because the note is never part of a reading.
+const lengthHintPrefix = "篇幅参考（不要写进正文）"
+
+// dropLengthHintLines removes every line carrying the length note, leaving the reading intact.
+func dropLengthHintLines(text string) string {
+	if !strings.Contains(text, lengthHintPrefix) {
+		return text
+	}
+	lines := strings.Split(text, "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		if !strings.Contains(line, lengthHintPrefix) {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
 // StripInterpretationLeak removes leading work-note / fence / JSON-shaped prefixes.
 // Returns cleaned text; ok=false when nothing usable remains.
 func StripInterpretationLeak(text string) (string, bool) {
-	trimmed := strings.TrimSpace(text)
+	trimmed := strings.TrimSpace(dropLengthHintLines(text))
 	if trimmed == "" {
 		return "", false
 	}
@@ -77,6 +96,9 @@ func InterpretationLeakReason(text string) string {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
 		return "empty"
+	}
+	if strings.Contains(trimmed, lengthHintPrefix) {
+		return "internal_instruction_leak"
 	}
 	head := trimmed
 	if rs := []rune(trimmed); len(rs) > 240 {

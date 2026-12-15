@@ -138,4 +138,14 @@ func TestFormatPositionsBlockLightweight(t *testing.T) {
 	if strings.Contains(daily, "当天整体状态") || strings.Contains(daily, "牌位（按抽牌顺序）") {
 		t.Fatalf("daily should not expand meaning: %s", daily)
 	}
+	if !strings.Contains(normal, "不要套用常见牌阵的默认位置") || !strings.Contains(normal, "本次 2 张牌，约 600–900 字") {
+		t.Fatalf("normal missing 1.0.3 position and length hint: %s", normal)
+	}
+	if !strings.Contains(daily, "约 180–300 字") || strings.Contains(daily, "250–400") {
+		t.Fatalf("daily length hint: %s", daily)
+	}
+	tarotist := buildInterpretPrompt("tarotist", "他会回来吗？", "", "三牌", cards, nil)
+	if strings.Contains(tarotist, "篇幅参考") || strings.Contains(tarotist, "不要套用常见牌阵的默认位置") {
+		t.Fatalf("tarotist should stay outside 1.0.3 hints: %s", tarotist)
+	}
 }

@@ -9,15 +9,17 @@ import (
 )
 
 // InterpretRulesVersion pins the product rules pack used to build system prompts.
-// Source: 《塔塔解读规则》1.0.2。第一至十一章与 1.0.1 相同，并加上第十三章。追问使用第十二章与第十四章。
-const InterpretRulesVersion = "interpret-rules-1.0.2"
+// Source: 《塔塔解读规则》1.0.3。第一至十四章沿用 1.0.2，第十五至十八章补牌位优先、单牌深度、篇幅和综合判断。
+// 追问仍用第十二章与第十四章。年度运势与 AI 塔罗师不纳入。
+const InterpretRulesVersion = "interpret-rules-1.0.3"
 
 // YearlyRulesVersion pins the yearly-report rules. They are not part of the short-reading pack.
 // 《年度运势牌阵解读规则》：总览、十二宫、四季、寄语。
 const YearlyRulesVersion = "yearly-rules-1.1.0"
 
 // FollowupRulesVersion pins follow-up rules for normal, daily and explore. Tarotist stays on its persona prompt.
-const FollowupRulesVersion = "followup-rules-1.0.2"
+// 第十二章与第十四章未改。1.0.3 只要求追问沿用牌位优先、正逆位和预测边界，不套普通占卜篇幅。
+const FollowupRulesVersion = "followup-rules-1.0.3"
 
 // MonthlyQuoteRulesVersion pins the one-sentence monthly note. Stats and focus stay deterministic.
 const MonthlyQuoteRulesVersion = "monthly-quote-1.0.2"

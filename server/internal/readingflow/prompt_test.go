@@ -21,6 +21,21 @@ func TestInterpretSystemModes(t *testing.T) {
 	if !strings.Contains(normal, "普通占卜") || !strings.Contains(normal, "整体叙事") || !strings.Contains(normal, "整体判断") {
 		t.Fatalf("normal mode: %s", normal[len(normal)-200:])
 	}
+	if !strings.Contains(normal, "牌位优先") || !strings.Contains(normal, "2300–3000") || !strings.Contains(normal, "结果牌") {
+		t.Fatalf("normal missing 1.0.3 depth rules")
+	}
+	if !strings.Contains(today, "180–300") || !strings.Contains(tomorrow, "180–300") {
+		t.Fatalf("daily modes missing the short length cap")
+	}
+	if strings.Contains(today, "250–400") || strings.Contains(today, "2300–3000") || strings.Contains(tomorrow, "250–400") || strings.Contains(tomorrow, "2300–3000") {
+		t.Fatalf("daily modes inherited the normal length table")
+	}
+	if !strings.Contains(explore, "2300–3000") || !strings.Contains(explore, "不要套用常见牌阵的默认位置") {
+		t.Fatalf("explore missing the 1.0.3 length table")
+	}
+	if strings.Contains(InterpretSystem(ModeTarotist), "2300–3000") {
+		t.Fatalf("tarotist picked up the 1.0.3 length table")
+	}
 	if !strings.Contains(today, "今日运势") || !strings.Contains(tomorrow, "明日运势") {
 		t.Fatalf("daily modes missing")
 	}
@@ -102,5 +117,24 @@ func TestStripInterpretationLeak(t *testing.T) {
 	}
 	if reason := InterpretationLeakReason(cleaned); reason != "" {
 		t.Fatalf("cleaned still leak: %s", reason)
+	}
+}
+
+func TestEchoedLengthHintIsDropped(t *testing.T) {
+	echoed := "篇幅参考（不要写进正文）：本次 3 张牌，约 900–1300 字。\n过去的你带着好奇上路，现在更愿意先看清脚下。"
+	if got := InterpretationLeakReason(echoed); got != "internal_instruction_leak" {
+		t.Fatalf("echoed length hint not flagged: %q", got)
+	}
+	cleaned, ok := StripInterpretationLeak(echoed)
+	if !ok || strings.Contains(cleaned, "篇幅参考") || !strings.Contains(cleaned, "过去的你带着好奇上路") {
+		t.Fatalf("length hint line not dropped: ok=%v text=%q", ok, cleaned)
+	}
+	if reason := InterpretationLeakReason(cleaned); reason != "" {
+		t.Fatalf("cleaned still leak: %s", reason)
+	}
+	midText := "过去的你带着好奇上路。\n篇幅参考（不要写进正文）：约 180–300 字。\n现在更愿意先看清脚下。"
+	cleaned, ok = StripInterpretationLeak(midText)
+	if !ok || strings.Contains(cleaned, "篇幅参考") || !strings.Contains(cleaned, "现在更愿意先看清脚下") {
+		t.Fatalf("mid-text length hint not dropped: ok=%v text=%q", ok, cleaned)
 	}
 }
