@@ -1,6 +1,6 @@
 # 解读规则 → Prompt 落地说明
 
-产品原文以《塔塔解读规则》1.0.3 为准，第一至十四章沿用 1.0.2，新增第十五至十八章（牌位优先、单牌深度、牌面关联、篇幅与综合判断）。追问见第十二章与第十四章，本次未修订。年度运势与 AI 塔罗师不纳入 1.0.3。
+产品原文以《塔塔解读规则》1.0.4 为准。多牌的牌位优先、单牌深度、关联和综合判断只用于多张牌的普通占卜，以及牌位含义完整的多张牌探索。单张牌探索不因此加长。今日、明日沿用第四、五章，不套用多牌篇幅和质量检查。全模块不设固定字数。追问见第十二章与第十四章，本次未修订。年度运势与 AI 塔罗师不纳入。
 
 ## 仓库分层
 
@@ -16,11 +16,11 @@
 | 文件 | 内容 |
 |---|---|
 | `readingflow/prompts/common.md` | 原则、正逆位、牌位优先、单牌深度、关联、现实转译、开篇正文结尾、输出隔离、语言、格式、异常、内部复核。不含具体字数 |
-| `readingflow/prompts/normal.md` | 普通占卜，含第十七章篇幅表 |
-| `readingflow/prompts/daily_today.md` | 今日运势，180–300 字 |
-| `readingflow/prompts/daily_tomorrow.md` | 明日运势，180–300 字 |
-| `readingflow/prompts/explore.md` | 探索，篇幅表与普通占卜相同；穿搭、购物不凑字 |
-| `readingflow.InterpretRulesVersion` | `interpret-rules-1.0.3` |
+| `readingflow/prompts/normal.md` | 普通占卜；多张牌才叠加深度和关联，不设字数 |
+| `readingflow/prompts/daily_today.md` | 今日运势，不套用多牌规则，不设字数 |
+| `readingflow/prompts/daily_tomorrow.md` | 明日运势，不套用多牌规则，不设字数 |
+| `readingflow/prompts/explore.md` | 探索；单张不扩写，多张且牌位完整才叠加深度，不设字数 |
+| `readingflow.InterpretRulesVersion` | `interpret-rules-1.0.4` |
 
 塔罗师仍用人设短提示（规则适用范围不含塔罗师）。年报不纳入短篇规则包，系统提示是 `readingflow/prompts/yearly.md`（`YearlySystem`，版本 `yearly-rules-1.1.0`），用户材料在 `buildYearlyPrompt`。生成前由 `validateYearlyCards` 核对 16 张牌。
 
@@ -35,7 +35,7 @@
   `序号. 牌位名：含义 / 牌名 正逆位`。
 - 今日 / 明日：只输出 `牌位：槽位名`，不展开含义。
 - 不做诉求标签（I 代码）级展开。
-- `buildInterpretPrompt` 末尾按实际抽牌张数附「篇幅参考」（1.0.3 第十七章区间），普通/探索生效，今日/明日固定 180–300 字，塔罗师不带。该行若被模型回显，`InterpretationLeakReason` 判为泄漏，`StripInterpretationLeak` 整行删除。
+- 1.0.4 起不再向模型下发字数区间。若正文仍出现旧的「篇幅参考（不要写进正文）」，`StripInterpretationLeak` 会整行删除。
 
 ## 版本化
 

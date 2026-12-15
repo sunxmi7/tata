@@ -9,9 +9,9 @@ import (
 )
 
 // InterpretRulesVersion pins the product rules pack used to build system prompts.
-// Source: 《塔塔解读规则》1.0.3。第一至十四章沿用 1.0.2，第十五至十八章补牌位优先、单牌深度、篇幅和综合判断。
+// Source: 《塔塔解读规则》1.0.4。多牌深度只用于多张牌的普通占卜和探索；今日、明日沿用第四、五章。不设固定字数。
 // 追问仍用第十二章与第十四章。年度运势与 AI 塔罗师不纳入。
-const InterpretRulesVersion = "interpret-rules-1.0.3"
+const InterpretRulesVersion = "interpret-rules-1.0.4"
 
 // YearlyRulesVersion pins the yearly-report rules. They are not part of the short-reading pack.
 // 《年度运势牌阵解读规则》：总览、十二宫、四季、寄语。
