@@ -86,6 +86,9 @@ func (a *App) demoOpenAI(w http.ResponseWriter, r *http.Request) {
 	if structured, ok := demoYearlyReply(content); ok {
 		reply = structured
 	}
+	if detectJSON, ok := demoDetectReply(req.Messages); ok {
+		reply = detectJSON
+	}
 	usage := demoUsage(promptRunes, utf8.RuneCountInString(reply))
 	if req.Stream {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -123,6 +126,46 @@ func (a *App) demoOpenAI(w http.ResponseWriter, r *http.Request) {
 		"choices": []any{map[string]any{"message": map[string]string{"role": "assistant", "content": reply}}},
 		"usage":   usage,
 	})
+}
+
+func demoDetectReply(messages []struct {
+	Content string `json:"content"`
+}) (string, bool) {
+	hit := false
+	question := ""
+	for _, msg := range messages {
+		if strings.Contains(msg.Content, "I13A") && strings.Contains(msg.Content, "rewrites") {
+			hit = true
+		}
+		question = msg.Content
+	}
+	if !hit {
+		return "", false
+	}
+	kind, scene, intent := "broad", "life", ""
+	rewrites := []string{
+		"接下来一个月我最该关注哪一件事？",
+		"这件事现在最需要我做什么？",
+		"如果只问一个结果，我该问哪一个？",
+	}
+	reason := "模型判断这句还比较宽，可以问得更具体。"
+	switch {
+	case strings.Contains(question, "工作") || strings.Contains(question, "事业"):
+		kind, scene, intent = "specific", "career", "I04A"
+		rewrites = nil
+		reason = "模型判断这句可以继续问。"
+	case strings.Contains(question, "感情") || strings.Contains(question, "恋爱"):
+		kind, scene, intent = "specific", "relationship", "I13A"
+		rewrites = nil
+		reason = "模型判断这句可以继续问。"
+	}
+	body, err := json.Marshal(map[string]any{
+		"kind": kind, "scene": scene, "intent": intent, "reason": reason, "rewrites": rewrites,
+	})
+	if err != nil {
+		return "", false
+	}
+	return string(body), true
 }
 
 // demoUsage 按字符数造一份供应商 usage，让演示供应商也能走出记 token 的路径。

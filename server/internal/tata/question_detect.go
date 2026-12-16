@@ -309,6 +309,41 @@ func applyExploreThemeLock(det questionDetectResult, themeKey string) questionDe
 	return det
 }
 
+// questionNeedsModel reports whether the local lexicon is too weak to trust.
+// Obvious invalid input and a single clear theme-plus-intent stay local.
+func questionNeedsModel(q string, det questionDetectResult, intent string) bool {
+	if det.Kind == questionInvalid || det.Locked {
+		return false
+	}
+	if len(det.Scenes) > 1 || intentFromBarePronoun(q, intent) || sceneIsGenericOnly(q, det.Scenes) {
+		return true
+	}
+	if det.Kind == questionSpecific && intent == "" {
+		return true
+	}
+	if det.Kind == questionBroad && len(det.Scenes) == 0 {
+		return true
+	}
+	return false
+}
+
+func sceneIsGenericOnly(q string, scenes []string) bool {
+	if len(scenes) != 1 {
+		return false
+	}
+	return len(matchSceneKeywords(q, scenePrimaryKeywords)) == 0
+}
+
+func intentFromBarePronoun(q, intent string) bool {
+	if intent != "I13A" {
+		return false
+	}
+	if len(matchSceneKeywords(q, scenePrimaryKeywords)) > 0 {
+		return false
+	}
+	return containsAny(q, "他", "她")
+}
+
 // sceneUncertain reports whether local lexicon could not pin a single theme.
 func sceneUncertain(det questionDetectResult) bool {
 	if det.Locked {

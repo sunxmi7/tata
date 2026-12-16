@@ -334,7 +334,7 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
 | `match_status`（recommend 回包；choices 不单独回此字段，但列表裁剪规则相同） | `spread-choices` 的 `spreads` | 角标 |
 |---|---|---|
 | `MATCHED` | **仅 2 条**：基础解读（1–3）+ 多维解读（≥4）各一，按适配排序；可带 `category` / `category_label` | 全页仅一条 `recommended=true` |
-| `CONFIG_INCOMPLETE` / `INPUT_NOT_MATCHABLE` / `NO_MATCH*` | **仍是 2 条**：命中的区保留，缺的区用默认牌阵补上（基础「单张牌占卜」，多维取默认问法的那一套） | 全页仍一条 `recommended=true` |
+| `CONFIG_INCOMPLETE` / `INPUT_NOT_MATCHABLE` / `NO_MATCH*` | **仍是 2 条**：命中的区保留，缺的区按问题在该区目录牌阵里稳定随机补一套（同一问题不变，不同问题会换） | 全页仍一条 `recommended=true` |
 
 - 普通占卜：上表 + `draw_modes`（常规/灵数）。其余牌阵入口是「更多牌阵」→ `GET /spreads`。
 - 探索：只返回该次 `theme_key` 的主题牌阵（创建未带则全部探索阵），同样带 `draw_modes`；不做双区裁剪。
@@ -449,7 +449,7 @@ App 分区请用组级 `category` / `title`（固定两组）。**不要**再依
 `POST /api/app/v1/readings/{id}/recommend`
 
 - `MATCHED`：`recommended_spreads` 长度 2，仅一条 `recommended=true`。
-- `CONFIG_INCOMPLETE` / `INPUT_NOT_MATCHABLE` / `NO_MATCH*`：`match_status` 仍是原因结论，但 `recommended_spreads` 仍为 2 条并且只有一条 `recommended=true`。缺的区用默认牌阵补上。
+- `CONFIG_INCOMPLETE` / `INPUT_NOT_MATCHABLE` / `NO_MATCH*`：`match_status` 仍是原因结论，但 `recommended_spreads` 仍为 2 条并且只有一条 `recommended=true`。缺的区按问题稳定随机补一套同区目录牌阵。
 - 另有 `detection_status`、`main_intent`、`main_structure`、`reason`、`mapping_status` 等字段，详见 `docs/openapi-app.yaml` 的 `DetectResult`。
 
 用户点中后：

@@ -874,7 +874,7 @@ paths:
         宽泛：messages 顺序是类型六、十二、十四、四、五；推荐按场景锁定后的 preset_questions，
         有时间词时优先保留时间范围生成相关问法，再用同场景题库补满，默认最多 3 条。不是固定取 featured 前三条。
         探索可带 theme_key：映射到六类 scene 后只在该主题内推荐，不再重新猜场景。
-        场景拿不准（无主题或多种主题）时才接现有 AI detect/rewrite（须同主题）；AI 失败回退词库。
+        词表拿不准时调用已绑定的问题检测模型，覆盖具体/宽泛、主题和意图，并在宽泛时采用模型给出的同主题改写。模型失败、超时或未绑定时回退词库。选阵沿用这次结构化意图，不让模型直接点名牌阵。
         登录用户：会 upsert 一条 skip_detect=false 的普通占卜（检测草稿）写入历史，data 带回 reading_id、continue=detect、skip_detect=false。
         未登录：无 reading_id；仍有 messages、continue、skip_detect。
         检测后用户选定最终问题（推荐句或原句）须再 POST /readings 确认开局；登录时会复用该检测草稿 id，不另插一条。
@@ -1974,7 +1974,7 @@ paths:
         MATCHED 时 recommended_spreads 固定 2 条，全页仅一条 recommended=true（适配更高者）。
         match_status：MATCHED / CONFIG_INCOMPLETE（某一区无合格候选）/
         NO_MATCH / NO_MATCH_MAIN_INTENT / INPUT_NOT_MATCHABLE（宽泛/无效）。
-        未形成正式双区命中时仍返回 2 条：缺的区用默认牌阵补上，只有一条 recommended=true。mapping_status 为 draft_v1。
+        未形成正式双区命中时仍返回 2 条：缺的区按问题在该区目录牌阵里稳定随机补一套，只有一条 recommended=true。同一问题重复请求结果不变，不同问题会换牌阵。mapping_status 为 draft_v1。
         每项另含 category / category_label（basic 基础解读 / multi 多维解读）。
         已登录带令牌。未登录不带令牌，query 带 device_id。
       parameters:
@@ -2008,7 +2008,7 @@ paths:
           按适配程度排序；全页仅一条 `recommended=true`（「推荐牌阵」角标），另一条为 false。
           MATCHED 条目可带 `category` / `category_label`（basic/多维）。其余牌阵不进本列表，走 GET /spreads。
         - 未正式双区命中（宽泛/无效 → INPUT_NOT_MATCHABLE，或缺区 → CONFIG_INCOMPLETE，或主意图无命中）：
-          仍只返回 2 条。命中的区保留，缺的区用默认牌阵补上，全页仍一条 `recommended=true`。
+          仍只返回 2 条。命中的区保留，缺的区按问题在该区目录牌阵里稳定随机补一套，全页仍一条 `recommended=true`。同一问题重复请求不变。
         - 带 `draw_modes`（常规/灵数）。
 
         **探索：** 只返回对应 theme_key 的主题牌阵（创建未带则全部探索阵）；同样带 draw_modes；不做上述双区裁剪。
@@ -6776,7 +6776,7 @@ components:
           type: array
           description: |
             MATCHED 时固定 2 条（基础解读 + 多维解读），按适配程度排序，仅一条 recommended=true。
-            未正式双区命中时也是 2 条：缺的区用默认牌阵补上，仅一条 recommended=true。
+            未正式双区命中时也是 2 条：缺的区按问题稳定随机补一套同区目录牌阵，仅一条 recommended=true。同一问题重复请求不变。
             match_status 仍保留 CONFIG_INCOMPLETE / INPUT_NOT_MATCHABLE / NO_MATCH_*。
           items:
             type: object
@@ -6817,8 +6817,8 @@ components:
         match_status:
           type: string
           description: |
-            MATCHED（两区均有合格候选）、CONFIG_INCOMPLETE（仅一区命中，另一区已用默认牌阵补上）、
-            NO_MATCH、NO_MATCH_MAIN_INTENT、INPUT_NOT_MATCHABLE（宽泛/无效，推荐列表仍用默认双区兜底）。
+            MATCHED（两区均有合格候选）、CONFIG_INCOMPLETE（仅一区命中，另一区已按问题随机补上）、
+            NO_MATCH、NO_MATCH_MAIN_INTENT、INPUT_NOT_MATCHABLE（宽泛/无效，或具体问题但没有对上意图关键词；推荐列表按问题在两区各随机一套）。
           enum: [MATCHED, CONFIG_INCOMPLETE, NO_MATCH, NO_MATCH_MAIN_INTENT, INPUT_NOT_MATCHABLE]
         reason:
           type: string

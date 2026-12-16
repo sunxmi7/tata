@@ -379,7 +379,7 @@ func (a *App) appRecommend(w http.ResponseWriter, r *http.Request) error {
 	if err := a.Store.QueryRow(r.Context(), `SELECT question FROM readings WHERE id=$1`, id).Scan(&question); err != nil {
 		return err
 	}
-	payload, err := a.localDetect(r, uid, question)
+	payload, err := a.localDetect(r, uid, id, question, true)
 	if err != nil {
 		return err
 	}
@@ -406,7 +406,7 @@ func (a *App) rememberRecommendation(ctx context.Context, readingID int64, paylo
 	_, _ = a.Store.Exec(ctx, `UPDATE readings SET recommended_spread_id=$1 WHERE id=$2 AND spread_id IS NULL`, id, readingID)
 }
 
-func (a *App) localDetect(r *http.Request, uid int64, question string) (map[string]any, error) {
+func (a *App) localDetect(r *http.Request, uid, readingID int64, question string, allowModel bool) (map[string]any, error) {
 	q := strings.TrimSpace(question)
 	out := map[string]any{
 		"question":          q,
@@ -424,7 +424,10 @@ func (a *App) localDetect(r *http.Request, uid int64, question string) (map[stri
 		out["detection_status"] = detectionStatusInvalid
 		return out, nil
 	}
-	if err := a.attachRecommendation(r, out); err != nil {
+	if uid > 0 {
+		r = r.WithContext(mergeAIBill(r.Context(), aiBill{UserID: uid, ReadingID: readingID, Kind: "detect"}))
+	}
+	if err := a.attachRecommendation(r, readingID, out, allowModel); err != nil {
 		return nil, err
 	}
 	member := false
@@ -929,10 +932,12 @@ func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) err
 			return err
 		}
 	}
-	det := detectQuestion(question)
-	if themeKey != "" {
-		det = acceptExploreQuestion(det)
+	readingID, _ := a.ensureDetectReading(r, question)
+	ctx := r.Context()
+	if uid, uerr := a.appActor(r); uerr == nil && uid > 0 {
+		ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "detect"})
 	}
+	det, aiHit, usedAI := a.resolveDetect(ctx, readingID, question, themeKey)
 	reasonTitle := "为什么建议修改？"
 	switch det.Kind {
 	case questionSpecific:
@@ -941,19 +946,11 @@ func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) err
 		reasonTitle = "为什么看不出问题？"
 	}
 	detectText := localizedDetectText(r.Context(), det)
-	// Local lexicon first. When the scene is unclear, try AI detect/rewrite; fall back on failure.
-	useAI := det.Kind == questionBroad && sceneUncertain(det)
-	if useAI {
-		if text, ok := a.aiDetectReason(r.Context(), question); ok {
-			detectText = text
-		}
-	}
 	messages := []map[string]any{{
 		"kind": "interpretation", "from": "server", "style": "detect",
 		"title": T(r.Context(), "塔塔 · 问题检测"), "status": T(r.Context(), "已完成"), "reason_title": T(r.Context(), reasonTitle),
 		"text": detectText, "detection_status": string(det.Kind),
 	}}
-	readingID, _ := a.ensureDetectReading(r, question)
 	wrap := func(extra map[string]any) map[string]any {
 		out := map[string]any{"messages": messages, "has_more": false, "continue": "detect", "skip_detect": false}
 		for k, v := range extra {
@@ -971,17 +968,8 @@ func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) err
 		return nil
 	}
 	var picked []presetRow
-	if useAI {
-		rewriteCtx := r.Context()
-		if uid, uerr := a.appActor(r); uerr == nil && uid > 0 {
-			rewriteCtx = mergeAIBill(rewriteCtx, aiBill{
-				UserID: uid, ReadingID: readingID,
-				ChargeKey: "rewrite:" + fmtID(uid) + ":" + fmtID(time.Now().UnixNano()),
-			})
-		}
-		if aiPicked, ok := a.aiRewriteSuggestions(rewriteCtx, question); ok {
-			picked = aiPicked
-		}
+	if usedAI && det.Kind == questionBroad && len(aiHit.Rewrites) > 0 {
+		picked = aiRewriteRows(aiHit)
 	}
 	if len(picked) == 0 {
 		rows, err := a.Store.Query(r.Context(), `SELECT body, category, scene FROM preset_questions WHERE enabled=true
@@ -1204,11 +1192,16 @@ func asInt64OK(v any) (int64, bool) {
 }
 
 // applyLocalRecommendToSpreadChoices overlays 牌阵检测规则 dual-zone picks.
-// A real match and the default-pair fallback both return two spreads and one recommended=true badge.
+// A real match returns two spreads and one recommended=true badge.
+// An unmatched zone is filled with a question-stable random catalog spread in that zone.
 // If those two are not in this catalog, clear badges and keep the full list.
 func (a *App) applyLocalRecommendToSpreadChoices(r *http.Request, readingID int64, question string, spreads []map[string]any) ([]map[string]any, int64) {
 	payload := map[string]any{"question": strings.TrimSpace(question)}
-	if err := a.attachRecommendation(r, payload); err != nil {
+	ctx := r.Context()
+	if uid, uerr := a.appActor(r); uerr == nil && uid > 0 {
+		ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "detect"})
+	}
+	if err := a.attachRecommendation(r.WithContext(ctx), readingID, payload, true); err != nil {
 		return spreads, 0
 	}
 	list, _ := payload["recommended_spreads"].([]map[string]any)

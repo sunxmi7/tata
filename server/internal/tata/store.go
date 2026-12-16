@@ -216,6 +216,7 @@ UPDATE readings SET target_date=to_char((business_date::date + 1), 'YYYY-MM-DD')
 		AND business_date<>'' AND target_date=business_date
 		AND (COALESCE(quota_cycle,'')='' OR quota_cycle=business_date);
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS skip_detect BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE readings ADD COLUMN IF NOT EXISTS detect_snapshot TEXT NOT NULL DEFAULT '';
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS reward_consumed BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS numerology_map TEXT NOT NULL DEFAULT '';
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS draw_mode TEXT NOT NULL DEFAULT '';
@@ -1294,7 +1295,7 @@ COMMENT ON TABLE identity_claims IS '已占用的登录身份（email/phone/wech
 
 COMMENT ON TABLE spreads IS '牌阵。普通占卜与探索共用。theme_key 为空是普通占卜和推荐角标；非空是探索主题下的牌阵。对应 GET /spreads 与 GET /explore/topics。';
 COMMENT ON COLUMN spreads.positions IS 'JSON 牌位：index/name/meaning。';
-COMMENT ON COLUMN spreads.recommended IS '库内运营标记，不再当选阵角标。正式匹配失败时，推荐接口用默认双区牌阵兜底，并只标一条 recommended=true。';
+COMMENT ON COLUMN spreads.recommended IS '库内运营标记，不再当选阵角标。正式匹配失败时，推荐接口按问题在基础/多维各随机一套目录牌阵，并只标一条 recommended=true。';
 COMMENT ON COLUMN spreads.name_en IS '牌阵英文名。更多牌阵文字稿里的英文名称。空则未填。';
 COMMENT ON COLUMN spreads.thumbnail IS '选阵屏牌阵示意图。空则 App 选阵仍用内置牌背占位；管理端列表不把牌背当成示意图。';
 COMMENT ON COLUMN spreads.theme_key IS '探索主题键，如 yes_or_no。空则不是探索牌阵。同一主题下可有多套。';
@@ -1339,6 +1340,7 @@ COMMENT ON COLUMN banners.button_ko IS '按钮韩语。空则用 copy。';
 COMMENT ON TABLE readings IS '一次解读。对应 /readings*。type=normal/tarotist/explore/daily。';
 COMMENT ON COLUMN readings.type IS 'normal 普通、tarotist 占卜师、explore 探索、daily 今日一牌。';
 COMMENT ON COLUMN readings.theme_key IS '探索主题键。创建时可写；选阵后若为空则从 spreads.theme_key 回填。yes_or_no/either_or 为此刻抉择，其余为主题占卜。';
+COMMENT ON COLUMN readings.detect_snapshot IS '问题检测模型的结构化结果 JSON。问题文本一致时，选阵沿用其中的具体/宽泛和意图。空表示没有可用的模型结论。';
 COMMENT ON COLUMN readings.status IS '流程状态：QUESTION_CREATED → … → INTERPRETING → COMPLETED。INTERPRETING 时 interpretation 可能是未完成片段。';
 COMMENT ON COLUMN readings.interpretation IS '解读正文。任务进行中为已生成片段，完成后为全文。App 退出再进用 GET /readings/{id} 取。';
 COMMENT ON TABLE ai_jobs IS 'AI 生成任务。HTTP/SSE 断开后仍在跑；结果写入 readings 或 yearly_reports。';

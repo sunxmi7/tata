@@ -3202,13 +3202,13 @@ components:
           type: array
           description: |
             MATCHED 时 2 条（基础解读 + 多维解读），仅一条 recommended=true；含 category / category_label。
-            CONFIG_INCOMPLETE 为 0–1 条且 recommended=false；INPUT_NOT_MATCHABLE / NO_MATCH_* 为空（无 FALLBACK）。
+            未正式双区命中时也是 2 条：命中的区保留，缺的区按问题在该区目录牌阵里稳定随机补一套，仅一条 recommended=true。同一问题重复请求不变。
           items:
             type: object
             additionalProperties: true
         match_status:
           type: string
-          description: MATCHED / CONFIG_INCOMPLETE / NO_MATCH / NO_MATCH_MAIN_INTENT / INPUT_NOT_MATCHABLE（已无 FALLBACK）
+          description: MATCHED / CONFIG_INCOMPLETE / NO_MATCH / NO_MATCH_MAIN_INTENT / INPUT_NOT_MATCHABLE。未 MATCHED 时推荐列表仍是两区各一套，缺区按问题稳定随机。
           enum: [MATCHED, CONFIG_INCOMPLETE, NO_MATCH, NO_MATCH_MAIN_INTENT, INPUT_NOT_MATCHABLE]
         reason:
           type: string
@@ -6644,7 +6644,7 @@ paths:
         本地词库先分流：无效 / 具体 / 宽泛。事业类只在事业场景内推荐，不串到感情。
         可带 theme_key。question 非空时按该主题锁定推荐，不会因为多了 theme_key 返回「问题不能为空」。
         question 为空仍返回「问题不能为空」。未知 theme_key 返回「探索主题不存在」。
-        yes_or_no / either_or 不锁定六类 scene。场景拿不准时才走 AI；失败回退词库。
+        yes_or_no / either_or 不锁定六类 scene。词表拿不准时走已绑定的问题检测模型，失败回退词库。
         登录用户写入 skip_detect=false 的检测草稿，data 含 reading_id、continue=detect。
         确认开局须再 POST /readings（不要 source=preset）。登录时复用该草稿，响应 continue=spread、stage=pending_spread。
       requestBody:

@@ -1,6 +1,7 @@
 package tata
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -85,8 +86,46 @@ func TestQuestionBanksAreSpecific(t *testing.T) {
 	}
 }
 
+func withoutDetectBinding(t *testing.T, store *Store) {
+	t.Helper()
+	if _, err := store.Exec(t.Context(), `DELETE FROM bindings WHERE task='detect'`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestQuestionNeedsModel(t *testing.T) {
+	needs := func(q string) bool {
+		det := detectQuestion(q)
+		intent := ""
+		if det.Kind == questionSpecific {
+			intent, _, _ = inferIntentStructure(det.Normalized)
+		}
+		return questionNeedsModel(det.Normalized, det, intent)
+	}
+	if needs("！！！") || needs("我应该接受这份工作吗？") || needs("要不要换工作") || needs("最近事业运势") {
+		t.Fatal("confident local judgments should stay local")
+	}
+	if !needs("我最近的工作怎么样？") || !needs("最近运势如何") || !needs("工作和感情怎么办") {
+		t.Fatal("uncertain questions should ask the model")
+	}
+}
+
+func TestParseAIDetect(t *testing.T) {
+	got, ok := parseAIDetect("```json\n{\"kind\":\"specific\",\"scene\":\"事业\",\"intent\":\"i04a\",\"reason\":\"可以问走向。\",\"rewrites\":[]}\n```")
+	if !ok || got.Kind != "specific" || got.Scene != "career" || got.Intent != "I04A" || got.Structure != "S02" {
+		t.Fatalf("%v %#v", ok, got)
+	}
+	if _, ok := parseAIDetect("需要修改"); ok {
+		t.Fatal("prose is not a detection result")
+	}
+	if _, ok := parseAIDetect(`{"kind":"maybe","scene":"career"}`); ok {
+		t.Fatal("unknown kind should be dropped")
+	}
+}
+
 func TestQuestionSuggestionsVaryByInput(t *testing.T) {
 	store, ts := newMergeServer(t)
+	withoutDetectBinding(t, store)
 
 	invalid := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{"question": "！！！"})
 	invalidMsgs := messageList(t, invalid)
@@ -232,6 +271,61 @@ func TestQuestionSuggestionsVaryByInput(t *testing.T) {
 	if !keptTime {
 		t.Fatalf("time scope lost: %v", timedRec)
 	}
+}
+
+func TestUncertainQuestionUsesDetectModel(t *testing.T) {
+	store, ts := newMergeServer(t)
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	vendor := create(t, ts, admin.access, "/api/admin/v1/vendors", map[string]any{
+		"name": "检测演示", "base_url": ts.URL + "/demo/openai/v1", "api_key": "demo", "models": []string{"demo"}, "enabled": true,
+	})
+	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/bindings/detect", map[string]any{"vendor_id": vendor["id"], "model": "demo"})
+	token, _ := registerUser(t, ts, store, "aidetect")
+
+	unsure := create(t, ts, token, "/api/app/v1/question-suggestions", map[string]any{"question": "我最近的工作怎么样？"})
+	if text := detectTextOf(t, unsure); text != "模型判断这句可以继续问。" || detectStatus(t, unsure) != string(questionSpecific) {
+		t.Fatalf("model detect: %#v", messageList(t, unsure))
+	}
+	rid := asID(unsure["reading_id"])
+	rec := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/recommend", rid), map[string]any{})
+	if rec["main_intent"] != "I04A" || rec["main_structure"] != "S02" || rec["match_status"] != matchStatusMatched || rec["model_called"] != true {
+		t.Fatalf("model intent should drive spread match: %#v", rec)
+	}
+	again := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/recommend", rid), map[string]any{})
+	if again["main_intent"] != "I04A" || again["model_called"] != true {
+		t.Fatalf("saved snapshot should reuse the model result: %#v", again)
+	}
+
+	broad := create(t, ts, token, "/api/app/v1/question-suggestions", map[string]any{"question": "最近运势如何"})
+	if detectStatus(t, broad) != string(questionBroad) {
+		t.Fatalf("broad status: %#v", messageList(t, broad))
+	}
+	found := false
+	for _, text := range recommendTexts(t, broad) {
+		if text == "接下来一个月我最该关注哪一件事？" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("model rewrites missing: %#v", recommendTexts(t, broad))
+	}
+
+	sure := create(t, ts, token, "/api/app/v1/question-suggestions", map[string]any{"question": "我应该接受这份工作吗？"})
+	if text := detectTextOf(t, sure); text != "你的问题已经足够具体，可以直接进入选阵占卜。" {
+		t.Fatalf("confident question should stay local: %s", text)
+	}
+}
+
+func detectTextOf(t *testing.T, payload map[string]any) string {
+	t.Helper()
+	for _, item := range messageList(t, payload) {
+		if item["style"] == "detect" {
+			text, _ := item["text"].(string)
+			return text
+		}
+	}
+	t.Fatalf("detect message missing: %#v", payload)
+	return ""
 }
 
 func TestParseRewriteSuggestions(t *testing.T) {

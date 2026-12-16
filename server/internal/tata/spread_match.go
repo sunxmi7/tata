@@ -4,6 +4,8 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"hash/fnv"
+	"math/rand/v2"
 	"net/http"
 	"sort"
 	"strings"
@@ -194,7 +196,10 @@ func inferIntentStructure(q string) (intent, structure string, dual bool) {
 	case containsAny(strings.ReplaceAll(q, "其他", ""), "关系", "他", "她", "对方", "男友", "女友", "对象", "伴侣", "感情"):
 		return "I13A", "S06", false
 	default:
-		return "I01", "S01", false
+		// No keyword hit is not a yes/no question. Leaving intent empty skips the
+		// matcher so the select screen can vary the two zones instead of always
+		// landing on the I01 pair.
+		return "", "", false
 	}
 }
 
@@ -426,7 +431,7 @@ func recommendSpreadItem(r *http.Request, cand matchCandidate, badge bool) map[s
 	return item
 }
 
-func (a *App) attachRecommendation(r *http.Request, out map[string]any) error {
+func (a *App) attachRecommendation(r *http.Request, readingID int64, out map[string]any, allowModel bool) error {
 	cfg := embeddedSpreadMatchConfig
 	out["recommended_spreads"] = []map[string]any{}
 	out["match_status"] = matchStatusNoMatch
@@ -437,6 +442,13 @@ func (a *App) attachRecommendation(r *http.Request, out map[string]any) error {
 
 	question, _ := out["question"].(string)
 	snap := buildQuestionMatchSnapshot(question)
+	if allowModel {
+		if _, ai, used := a.resolveDetect(r.Context(), readingID, question, ""); used {
+			snap = snapFromAI(snap, ai)
+			out["model_called"] = true
+			out["source"] = "model"
+		}
+	}
 	out["detection_status"] = snap.DetectionStatus
 	out["main_intent"] = snap.MainIntent
 	out["main_structure"] = snap.MainStructure
@@ -453,7 +465,7 @@ func (a *App) attachRecommendation(r *http.Request, out map[string]any) error {
 	out["match_status"] = status
 	basicReal, multiReal := basic.row.ID > 0, multi.row.ID > 0
 	if status != matchStatusMatched {
-		basic, multi = fillUnmatchedZones(cfg, rows, basic, multi)
+		basic, multi = fillUnmatchedZones(rows, basic, multi, snap.FormalQuestion)
 	}
 	if basic.row.ID > 0 && multi.row.ID > 0 {
 		first, second := orderRecommendedPair(basic, multi, basicReal, multiReal)
@@ -476,36 +488,42 @@ func (a *App) attachRecommendation(r *http.Request, out map[string]any) error {
 	return nil
 }
 
-func fillUnmatchedZones(cfg *spreadMatchConfig, rows []dbSpreadRow, basic, multi matchCandidate) (matchCandidate, matchCandidate) {
+// fillUnmatchedZones keeps a real zone pick and fills each empty zone with one
+// catalog spread. The pick is random across questions and stable for the same
+// question, so recommend and spread-choices agree and a refresh does not jump.
+func fillUnmatchedZones(rows []dbSpreadRow, basic, multi matchCandidate, question string) (matchCandidate, matchCandidate) {
 	if basic.row.ID > 0 && multi.row.ID > 0 {
 		return basic, multi
 	}
-	fb := questionMatchSnapshot{
-		DetectionStatus: detectionStatusSpecific,
-		MainIntent:      "I01",
-		MainStructure:   "S01",
-		IntentRelation:  "single",
-	}
-	fbBasic, fbMulti, _ := cfg.matchBothZones(fb, rows)
+	rng := fallbackRand(question)
 	if basic.row.ID == 0 {
-		basic = listedZoneCandidate(fbBasic, rows, zoneBasic)
+		basic = randomZoneCandidate(rows, zoneBasic, rng)
 	}
 	if multi.row.ID == 0 {
-		multi = listedZoneCandidate(fbMulti, rows, zoneMulti)
+		multi = randomZoneCandidate(rows, zoneMulti, rng)
 	}
 	return basic, multi
 }
 
-func listedZoneCandidate(pref matchCandidate, rows []dbSpreadRow, zone string) matchCandidate {
-	if pref.row.ID > 0 && strings.TrimSpace(pref.row.Depth) != "" {
-		return pref
-	}
+func fallbackRand(question string) *rand.Rand {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(strings.TrimSpace(question)))
+	return rand.New(rand.NewPCG(h.Sum64(), 0x9e3779b97f4a7c15))
+}
+
+func randomZoneCandidate(rows []dbSpreadRow, zone string, rng *rand.Rand) matchCandidate {
+	pool := make([]dbSpreadRow, 0, len(rows))
 	for _, row := range rows {
-		if strings.TrimSpace(row.Depth) != "" && inReadingZone(row.Count, zone) {
-			return matchCandidate{row: row, zone: zone}
+		if strings.TrimSpace(row.Depth) == "" || !inReadingZone(row.Count, zone) {
+			continue
 		}
+		pool = append(pool, row)
 	}
-	return pref
+	if len(pool) == 0 {
+		return matchCandidate{}
+	}
+	row := pool[rng.IntN(len(pool))]
+	return matchCandidate{row: row, zone: zone}
 }
 
 func orderRecommendedPair(basic, multi matchCandidate, basicReal, multiReal bool) (matchCandidate, matchCandidate) {

@@ -1078,6 +1078,7 @@ func TestConventionalFlowCoversEveryType(t *testing.T) {
 	vendor := create(t, ts, admin.access, "/api/admin/v1/vendors", map[string]any{
 		"name": "常规流程", "base_url": ts.URL + "/demo/openai/v1", "api_key": "demo", "models": []string{"demo"}, "enabled": true,
 	})
+	withoutDetectBinding(t, store)
 	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/bindings/interpret", map[string]any{"vendor_id": vendor["id"], "model": "demo"})
 	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/bindings/tarotist", map[string]any{"vendor_id": vendor["id"], "model": "demo"})
 	token, uid := registerUser(t, ts, store, "flow")
