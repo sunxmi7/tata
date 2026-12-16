@@ -529,8 +529,20 @@ export function updateAndroidDownload(data: {
   return requestClient.put<AndroidDownload>('/android-download', data);
 }
 
-export function uploadAndroidAPK(file: File) {
-  return requestClient.upload('/android-download/file', { file }) as Promise<AndroidDownload>;
+export function uploadAndroidAPK(file: File, onProgress?: (percent: number) => void) {
+  return requestClient.upload(
+    '/android-download/file',
+    { file },
+    {
+      timeout: 0,
+      onUploadProgress(event) {
+        if (!onProgress || !event.total) {
+          return;
+        }
+        onProgress(Math.min(99, Math.round((event.loaded * 100) / event.total)));
+      },
+    },
+  ) as Promise<AndroidDownload>;
 }
 
 export function updateRedeemCode(

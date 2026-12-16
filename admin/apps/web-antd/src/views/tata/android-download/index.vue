@@ -5,7 +5,7 @@ import { computed, onMounted, ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
 
-import { Button, DatePicker, Form, Input, Switch, Upload, message } from 'ant-design-vue';
+import { Button, DatePicker, Form, Input, Progress, Switch, Upload, message } from 'ant-design-vue';
 import dayjs, { type Dayjs } from 'dayjs';
 
 import { getAndroidDownload, updateAndroidDownload, uploadAndroidAPK } from '#/api/tata';
@@ -15,6 +15,8 @@ import { hasTataWrite } from '../access';
 const canWrite = computed(() => hasTataWrite('content'));
 const loading = ref(false);
 const saving = ref(false);
+const uploading = ref(false);
+const uploadPercent = ref(0);
 const row = ref<AndroidDownload | null>(null);
 const enabled = ref(false);
 const startAt = ref('');
@@ -78,8 +80,19 @@ async function onUpload(file: File) {
     message.error('安装包过大');
     return false;
   }
-  apply(await uploadAndroidAPK(file));
-  message.success('安装包已更新');
+  uploading.value = true;
+  uploadPercent.value = 0;
+  try {
+    apply(await uploadAndroidAPK(file, (percent) => {
+      uploadPercent.value = percent;
+    }));
+    uploadPercent.value = 100;
+    message.success('安装包已更新');
+  } catch {
+    uploadPercent.value = 0;
+  } finally {
+    uploading.value = false;
+  }
   return false;
 }
 
@@ -114,8 +127,12 @@ onMounted(load);
           :show-upload-list="false"
           :before-upload="onUpload"
         >
-          <Button>上传 APK</Button>
+          <Button :disabled="uploading" :loading="uploading">上传 APK</Button>
         </Upload>
+        <div v-if="uploading" class="mt-2">
+          <Progress :percent="uploadPercent" status="active" />
+          <div>{{ uploadPercent >= 99 ? '安装包已传到服务器，正在保存' : '正在上传' }}</div>
+        </div>
       </Form.Item>
       <Form.Item label="开关">
         <Switch v-model:checked="enabled" :disabled="!canWrite || !row?.has_file" />
