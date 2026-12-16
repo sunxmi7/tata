@@ -261,8 +261,22 @@ func TestRecommendLocalMatchAPI(t *testing.T) {
 	if broadRec["match_status"] != matchStatusInputNotMatchable {
 		t.Fatalf("broad should be INPUT_NOT_MATCHABLE: %#v", broadRec)
 	}
-	if items, _ := broadRec["recommended_spreads"].([]any); len(items) != 0 {
-		t.Fatalf("broad must not fabricate recommend: %#v", broadRec)
+	broadItems, _ := broadRec["recommended_spreads"].([]any)
+	if len(broadItems) != 2 || broadItems[0].(map[string]any)["recommended"] != true || broadItems[1].(map[string]any)["recommended"] != false {
+		t.Fatalf("broad should still badge a fallback pair: %#v", broadRec["recommended_spreads"])
+	}
+	if broadItems[0].(map[string]any)["name"] != "单张牌占卜" {
+		t.Fatalf("broad fallback badge: %#v", broadItems[0])
+	}
+
+	week := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "下周的整体运势", "type": "normal"})
+	weekRec := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/recommend", asID(week["id"])), map[string]any{})
+	if weekRec["match_status"] != matchStatusInputNotMatchable {
+		t.Fatalf("week fortune should stay broad: %#v", weekRec["match_status"])
+	}
+	weekItems, _ := weekRec["recommended_spreads"].([]any)
+	if len(weekItems) != 2 || weekItems[0].(map[string]any)["name"] != "单张牌占卜" || weekItems[0].(map[string]any)["recommended"] != true {
+		t.Fatalf("week fortune fallback: %#v", weekRec["recommended_spreads"])
 	}
 
 	invalid := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "????", "type": "normal"})
@@ -273,20 +287,20 @@ func TestRecommendLocalMatchAPI(t *testing.T) {
 	_ = http.StatusOK
 }
 
-func TestSpreadChoicesBroadClearsRecommended(t *testing.T) {
+func TestSpreadChoicesBroadUsesFallbackPair(t *testing.T) {
 	store, ts := newMergeServer(t)
 	token, _ := registerUser(t, ts, store, "choicesfallback")
-	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "最近运势如何", "type": "normal"})
+	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "下周的整体运势", "type": "normal"})
 	choices := listOne(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/spread-choices", asID(reading["id"])))
 	msgs, _ := choices["messages"].([]any)
 	spreads, _ := msgs[0].(map[string]any)["spreads"].([]any)
-	if len(spreads) < 2 {
-		t.Fatalf("broad should keep full catalog for manual pick: %#v", spreads)
+	if len(spreads) != 2 {
+		t.Fatalf("broad choices should be the fallback pair: %#v", spreads)
 	}
-	for _, raw := range spreads {
-		if raw.(map[string]any)["recommended"] == true {
-			t.Fatalf("broad must not show 推荐牌阵 badge: %#v", spreads)
-		}
+	first := spreads[0].(map[string]any)
+	second := spreads[1].(map[string]any)
+	if first["name"] != "单张牌占卜" || first["recommended"] != true || second["recommended"] != false {
+		t.Fatalf("fallback badge: %#v %#v", first, second)
 	}
 }
 

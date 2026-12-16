@@ -423,7 +423,7 @@ components:
           nullable: true
           description: |
             第一张牌缩略图完整 URL。优先单牌图 → 模板 → 默认图 → 内置默认牌背。
-            无牌名时为 null。
+            按抽牌时冻结的牌组出图，不随后来更换的当前牌组变化。无牌名时为 null。
         yi:
           type: string
           nullable: true
@@ -2700,7 +2700,7 @@ components:
         theme_title:
           type: string
           nullable: true
-          description: 年度主题卡上的大标题。8–14 个字，汉字和标点都计入。未生成为 null。与卖点字段 theme 不是同一份文案。
+          description: 年度主题卡上的大标题。不设字数门槛，不直接用牌名。未生成为 null。与卖点字段 theme 不是同一份文案。
         theme_subtitle:
           type: string
           nullable: true
@@ -2708,11 +2708,11 @@ components:
         overview_title:
           type: string
           nullable: true
-          description: 新增。「总览解读」一节自己的小标题，8–14 个字，不重复 theme_title。未生成或旧报告没有时为 null。
+          description: V1.3 起新报告不再生成总览小标题，此字段为 null。旧报告可能仍有小标题。
         theme_body:
           type: string
           nullable: true
-          description: 「总览解读」正文。新报告正好两段，两段之间一个换行 \n，换行不算进字数，两段合计 180–260 字。不要按句号再拆。旧报告可能仍是一句短文。未生成为 null。
+          description: 年度总览正文。不设字数，可以换行。不是十二宫摘要，也不预告四季。旧报告可能仍是一句短文。未生成为 null。
         keywords:
           type: array
           nullable: true
@@ -2722,7 +2722,7 @@ components:
         advice:
           type: array
           nullable: true
-          description: 兼容旧报告。新报告固定为空数组，建议已写进十二宫第二段和四季正文。新界面不要渲染。旧报告可能仍有 2–3 条。
+          description: 兼容旧报告。新报告固定为空数组。有依据的提醒写在对应牌的 readings 里，不要渲染这个数组。旧报告可能仍有 2–3 条。
           items:
             type: string
         letter:
@@ -2735,7 +2735,7 @@ components:
               description: 新增。固定为「写给这一年的你」。旧报告可能没有此字段，客户端用这句固定标题即可。
             paragraphs:
               type: array
-              description: 新报告正好两段，两段合计 100–160 字。按数组顺序展示，不要再合并或拆分。
+              description: 寄语正文。按数组顺序展示，不固定段数。由 letter_content 按换行拆成段。
               items:
                 type: string
             sign:
@@ -2817,16 +2817,22 @@ components:
           description: 新增。仅十二宫，且报告生成后才有。值为「宫位名 + 运势解析」，如「事业运势解析」。四季没有。
         theme_title:
           type: string
-          description: 新增。这一宫或这一季的标题，8–14 个字。报告未生成时没有。
+          description: 这一宫或这一季的标题。不设字数。报告未生成时没有。
         main_reading:
           type: string
-          description: 新增。十二宫第一段，写这个领域的状态。四季只有这一段，写季节状态、机会、留意点和一件可做的事。
+          description: 这一宫或这一季的主要叙事。
         second_reading:
           type: string
-          description: 新增。仅十二宫第二段，写机会、困难和一件具体的事。四季没有。
+          description: 旧报告的十二宫第二段。V1.3 新报告不写此字段。
+        opportunity_challenge:
+          type: string
+          description: 有依据且没有写进 main_reading 的机会或挑战。没有则不返回。不要单独画成固定栏目，有内容时已在 readings 里。
+        action_advice:
+          type: string
+          description: 有依据的一句提醒。没有则不返回。不要单独画成固定栏目，有内容时已在 readings 里。
         readings:
           type: array
-          description: 新增。画面正文。十二宫正好 2 段，四季正好 1 段。按顺序展示。
+          description: 画面正文，按顺序展示。V1.3 依次为 main_reading，以及非空的 opportunity_challenge、action_advice，不固定段数。旧报告十二宫为两段、四季为一段。
           items:
             type: string
         related_palaces:
@@ -3035,7 +3041,7 @@ components:
               description: 年卡牌组权益结束时间。
             pending:
               type: boolean
-              description: 支付宝月卡续接年卡，新的年卡周期尚未开始。iOS 月卡升年卡没有这个挂起。
+              description: 已购下一档尚未开始。月卡或年卡再买月卡、年卡都一样。iOS 与支付宝相同。
             pending_sku_kind:
               type: string
               description: 待生效档位。升年卡时为 year。没有则为空字符串。
@@ -4241,7 +4247,7 @@ components:
         membership:
           type: object
           nullable: true
-          description: 非会员为 null。会员含 sku_kind（month|year）、status=active、expires_at、type_label、auto_renew。支付宝续接且新周期未开始时还有 pending_sku_kind 和 pending_expires_at。iOS 月卡升年卡后 sku_kind=year，不带 pending。
+          description: 非会员为 null。会员含 sku_kind（month|year）、status=active、expires_at、type_label、auto_renew。已有会员再买月卡或年卡且新周期未开始时还有 pending_sku_kind 和 pending_expires_at。当前 sku_kind 仍是正在生效的档位。iOS 与支付宝相同。
         subscription:
           type: object
           nullable: true
@@ -5663,7 +5669,7 @@ components:
         theme_title:
           type: string
           nullable: true
-          description: 年度主题，8–14 字。未生成为 null。
+          description: 年度主题。不设字数门槛。未生成为 null。
         theme_subtitle:
           type: string
           nullable: true
@@ -5671,11 +5677,11 @@ components:
         overview_title:
           type: string
           nullable: true
-          description: 新增。总览解读小标题，8–14 字。未生成或旧报告为 null。
+          description: V1.3 起新报告不再生成总览小标题，此字段为 null。旧报告可能仍有。
         theme_body:
           type: string
           nullable: true
-          description: 总览正文。新报告正好两段，中间一个换行。两段合计 180–260 字。
+          description: 年度总览正文。不设字数，可以换行。不是十二宫摘要，也不预告四季。
         keywords:
           type: array
           nullable: true
@@ -7131,7 +7137,7 @@ paths:
         grant_result：granted 本次入账；already_processed 这笔已经处理过，不重复发放；pending_confirm 待确认；failed 见上，不是外层 code=1。
         credit_status=deferred 表示下一期尚未开始，grant_result 仍是 granted。credit_status=amount_unconfigured 表示发放量未配置，不加额度。
         单牌只解锁订单上的 deck_code。打包解锁建单时冻住的 deck_codes。年运解锁建单时记下的 report_year，跨年入账也用这一年。
-        年卡和年度畅享是同一个订阅商品。iOS 月卡购买年卡立刻升级为年卡，差价由 App Store 退，会员摘要 sku_kind=year。支付宝月卡购买年卡、年卡购买月卡都是续接：当前档位用到原到期日，pending_sku_kind 为后买的档位。
+        年卡和年度畅享是同一个订阅商品。非会员购买月卡或年卡立即生效。已有月卡或年卡时可以连续购买月卡或年卡，每一笔都排在已有档期后面，不会覆盖上一笔。pending_sku_kind 与 pending_expires_at 是下一档；queue 按生效顺序列出全部未开始的档期。下一档额度和年卡牌组在当前会员到期后才生效，credit_status=deferred。iOS 与支付宝相同。
         额度包、会员或升级入账只在响应里带 entitlements，不自动继续挂起的占卜，也不再次扣费或写牌。响应里没有 resumed_tasks。
         线上没有 POST /readings/{id}/paywall，不要调用。用户点「继续」时重新请求当时被拦住的接口，解读是 POST /readings/{id}/interpret 或 /interpret/stream。额度够了会扣费并生成；不够仍是 code=1，data.paywall=true，data.kept=true，data.generated=false。
       requestBody:
@@ -8758,7 +8764,7 @@ paths:
       operationId: appYearlyReport
       summary: 年度运势
       description: |
-        必须登录。路径 id 为年份。年卡有效则 unlocked=true，并落 yearly_reports 行。月卡和非会员 unlocked=false，standalone_purchase=true，需购买 yearly_unlock。单独购买价格取已启用的 yearly_unlock SKU（种子 1990 分）。卖点四段取 app_config yearly.{year}.*，未填 content_status=pending。解锁后三步：rhythm（十二宫，一次一张）→ domains（四季，一次一张）→ generate。出生资料仍可写，但不是一步，也不进入解读。新报告按设计图读取 theme_subtitle、overview_title、letter 和牌上的 readings。兼容旧报告、新界面不要再画的字段：advice、energy、share_blessing、牌上的 summary。
+        必须登录。路径 id 为年份。年卡有效则 unlocked=true，并落 yearly_reports 行。月卡和非会员 unlocked=false，standalone_purchase=true，需购买 yearly_unlock。单独购买价格取已启用的 yearly_unlock SKU（种子 1990 分）。卖点四段取 app_config yearly.{year}.*，未填 content_status=pending。解锁后三步：rhythm（十二宫，一次一张）→ domains（四季，一次一张）→ generate。出生资料仍可写，但不是一步，也不进入解读。新报告按 V1.7 读取 theme_subtitle、theme_body、letter 和牌上的 readings。overview_title 为 null。readings 按自然段展示，related_palaces 不要渲染。正文不设字数下限。兼容旧报告、新界面不要再画的字段：advice、energy、share_blessing、牌上的 summary。
         演示：`?demo=1`/`ready` 返回短样例（非 LLM 全文）或 `?demo=locked`；也可临时配置 `reports.demo=true`（默认 false；正式环境禁止长期开启）。
       parameters:
         - $ref: "#/components/parameters/Authorization"
@@ -8792,7 +8798,7 @@ paths:
       summary: 年运分享报告
       description: |
         必须登录。路径 id 为年份。返回分享图所需的品牌、标题、昵称和已生成报告正文。
-        新报告请用 theme_title、theme_subtitle、overview_title、theme_body、keywords。信纸两段用年度运势接口的 letter.paragraphs，本接口的 blessing 是两段连在一起、中间无换行，不要再拆。
+        新报告请用 theme_title、theme_subtitle、theme_body、keywords。overview_title 仅旧报告有。信纸用年度运势接口的 letter.paragraphs，不固定段数。本接口的 blessing 是各段连在一起、中间无换行，不要再拆。
         energy 新报告不返回。summary 与 theme_subtitle 相同。
       parameters:
         - $ref: "#/components/parameters/Authorization"
@@ -9091,7 +9097,7 @@ paths:
         必须登录。available 含全部已启用牌组，能不能用看每一项的 available 和 access。
         available=true 才能选用。available=false 且 access=locked 表示未解锁，App 可以展示，也可以用 GET /cards?deck= 看 78 张牌面，但不能把它设为当前牌组。
         access：bundle 打包永久、single 单牌永久、year_card 年卡临时、addon 附加、included 默认牌组、locked 未解锁。临时权益带 access_ends_at。年卡过期或退款后，只靠年卡才能用的牌组仍在列表里，标成 locked。
-        bundle_owned 表示这个账号买过四套打包。year_pass.active 为年卡牌组权益是否还在。pending 与 pending_sku_kind 表示支付宝月卡续接年卡、新周期尚未开始。iOS 月卡升年卡后年卡权益立即生效，pending 为 false。
+        bundle_owned 表示这个账号买过四套打包。year_pass.active 为年卡牌组权益是否还在。pending 与 pending_sku_kind 表示已购的下一档尚未开始。iOS 与支付宝相同，当前会员到期后才切换。
         每项还有 name / thumbnail / cover_url / back_url / description / tags。介绍与标签未填时为空串和空数组，不编造。
         预览图未配则用内置默认牌背。78 张牌预览走 GET /cards?deck=。
       responses:

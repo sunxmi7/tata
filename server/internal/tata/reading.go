@@ -254,21 +254,25 @@ func (a *App) appLogin(w http.ResponseWriter, r *http.Request) {
 		DeviceID     string `json:"device_id"`
 		Platform     string `json:"platform"`
 	}
+	fail := func(account, msg string) {
+		a.recordAuth(r.Context(), "app_user", 0, "login_fail", account, msg)
+		writeErr(w, r, http.StatusOK, msg)
+	}
 	if err := decode(r, &req); err != nil {
-		writeErr(w, r, http.StatusOK, "请求字段不正确")
+		fail("", "请求字段不正确")
 		return
 	}
 	if req.Email == "" || req.Code == "" {
-		writeErr(w, r, http.StatusOK, "邮箱和验证码必填")
+		fail(normalizeEmail(req.Email), "邮箱和验证码必填")
 		return
 	}
 	email := normalizeEmail(req.Email)
 	if !validLoginEmail(email) {
-		writeErr(w, r, http.StatusOK, "邮箱不正确")
+		fail(email, "邮箱不正确")
 		return
 	}
 	if err := a.matchEmailCode(r.Context(), "login", email, req.Code); err != nil {
-		writeErr(w, r, http.StatusOK, err.Error())
+		fail(email, err.Error())
 		return
 	}
 	var id int64
@@ -277,33 +281,33 @@ func (a *App) appLogin(w http.ResponseWriter, r *http.Request) {
 	err := a.Store.QueryRow(r.Context(), `SELECT id, cancelled_at FROM app_users WHERE lower(email)=lower($1) AND merged_into IS NULL`, email).Scan(&id, &cancelled)
 	if errors.Is(err, sql.ErrNoRows) {
 		if a.claimed(r, "email", email) {
-			writeErr(w, r, http.StatusOK, "该邮箱已注销，不能重复注册")
+			fail(email, "该邮箱已注销，不能重复注册")
 			return
 		}
 		err = a.Store.QueryRow(r.Context(), `INSERT INTO app_users(email) VALUES ($1) RETURNING id`, email).Scan(&id)
 		if err != nil {
 			err = a.Store.QueryRow(r.Context(), `SELECT id, cancelled_at FROM app_users WHERE lower(email)=lower($1) AND merged_into IS NULL`, email).Scan(&id, &cancelled)
 			if err != nil {
-				writeErr(w, r, http.StatusOK, "邮箱登录失败")
+				fail(email, "邮箱登录失败")
 				return
 			}
 		} else {
 			created = true
 		}
 	} else if err != nil {
-		writeErr(w, r, http.StatusOK, "邮箱登录失败")
+		fail(email, "邮箱登录失败")
 		return
 	}
 	if cancelled != nil {
-		writeErr(w, r, http.StatusOK, "账号已注销")
+		fail(email, "账号已注销")
 		return
 	}
 	if err := a.rememberLoginDevice(r.Context(), id, req.DeviceID); err != nil {
-		writeErr(w, r, http.StatusOK, "注册赠送记录失败")
+		fail(email, "注册赠送记录失败")
 		return
 	}
 	if err := a.finishRegistration(r.Context(), id, created); err != nil {
-		writeErr(w, r, http.StatusOK, "注册赠送记录失败")
+		fail(email, "注册赠送记录失败")
 		return
 	}
 	a.captureRegisterIP(r, id, created)
@@ -316,6 +320,7 @@ func (a *App) appLogin(w http.ResponseWriter, r *http.Request) {
 	a.bindInvite(r.Context(), id, req.DeviceID, req.InviteCode, req.InviteSource)
 	access, _ := a.signAccess("app", id, "")
 	settled := a.settleQuestionStart(r, id)
+	a.recordAuth(r.Context(), "app_user", id, "login", fmtID(id), "email")
 	writeOK(w, map[string]any{"accessToken": access, "id": id, "login": "email", "reward_consumed": settled, "needs_confirm": false})
 }
 
@@ -1177,7 +1182,8 @@ func (a *App) fixNumerologyCards(ctx context.Context, id int64, numbers []int, p
 	if err != nil {
 		return err
 	}
-	tag, err := a.Store.Exec(ctx, `UPDATE readings SET cards=$1, status='CARDS_FIXED', updated_at=now() WHERE id=$2 AND status IN ('SPREAD_SELECTED','SHUFFLING','CUTTING') AND deleted_at IS NULL`, mustJSON(cards), id)
+	deck := a.deckForReading(ctx, id)
+	tag, err := a.Store.Exec(ctx, `UPDATE readings SET cards=$1, deck_code=CASE WHEN deck_code<>'' THEN deck_code ELSE $2 END, status='CARDS_FIXED', updated_at=now() WHERE id=$3 AND status IN ('SPREAD_SELECTED','SHUFFLING','CUTTING') AND deleted_at IS NULL`, mustJSON(cards), deck, id)
 	if err != nil {
 		return err
 	}
@@ -1273,7 +1279,8 @@ func (a *App) appRedraw(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	cards = append(cards, added[0])
-	if _, err := a.Store.Exec(r.Context(), `UPDATE readings SET cards=$1, updated_at=now() WHERE id=$2 AND status='CARDS_FIXED' AND numerology_map=$3`, mustJSON(cards), id, mapRaw); err != nil {
+	deck := a.deckForReading(r.Context(), id)
+	if _, err := a.Store.Exec(r.Context(), `UPDATE readings SET cards=$1, deck_code=CASE WHEN deck_code<>'' THEN deck_code ELSE $2 END, updated_at=now() WHERE id=$3 AND status='CARDS_FIXED' AND numerology_map=$4`, mustJSON(cards), deck, id, mapRaw); err != nil {
 		return err
 	}
 	item, err := a.loadReadingAbs(r.Context(), r, id)
@@ -1327,11 +1334,12 @@ func (a *App) acceptClientCards(ctx context.Context, id, spreadID int64, cards [
 			cards[i].PositionName = positions[i].Name
 		}
 	}
-	tag, err := a.Store.Exec(ctx, `UPDATE readings SET spread_id=$1, spread_name=(SELECT name FROM spreads WHERE id=$1), cards=$2, status='CARDS_FIXED',
+	deck := a.deckForReading(ctx, id)
+	tag, err := a.Store.Exec(ctx, `UPDATE readings SET spread_id=$1, spread_name=(SELECT name FROM spreads WHERE id=$1), cards=$2, deck_code=CASE WHEN deck_code<>'' THEN deck_code ELSE $3 END, status='CARDS_FIXED',
 		spread_selection=CASE WHEN (SELECT recommended FROM spreads WHERE id=$1) THEN 'system_recommendation' ELSE 'manual_selection' END,
 		updated_at=now()
-		WHERE id=$3 AND status IN ('QUESTION_CREATED','SPREAD_SELECTED','SHUFFLING','CUTTING') AND deleted_at IS NULL`,
-		spreadID, mustJSON(cards), id)
+		WHERE id=$4 AND status IN ('QUESTION_CREATED','SPREAD_SELECTED','SHUFFLING','CUTTING') AND deleted_at IS NULL`,
+		spreadID, mustJSON(cards), deck, id)
 	if err != nil {
 		return err
 	}
@@ -1783,8 +1791,9 @@ func (a *App) openDaily(w http.ResponseWriter, r *http.Request, stream bool) (id
 			return 0, target, drawDate, targetDate, nil, false, err
 		}
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE readings SET cards=$1, status='CARDS_FIXED', question=$2, business_date=$3, target_date=$4, updated_at=now() WHERE id=$5`,
-		mustJSON(cards), question, drawDate, targetDate, id); err != nil {
+	deck := a.readingDeckCode(r.Context(), uid)
+	if _, err := tx.Exec(r.Context(), `UPDATE readings SET cards=$1, status='CARDS_FIXED', question=$2, business_date=$3, target_date=$4, deck_code=CASE WHEN deck_code<>'' THEN deck_code ELSE $5 END, updated_at=now() WHERE id=$6`,
+		mustJSON(cards), question, drawDate, targetDate, deck, id); err != nil {
 		return 0, target, drawDate, targetDate, nil, false, err
 	}
 	if err := tx.Commit(r.Context()); err != nil {

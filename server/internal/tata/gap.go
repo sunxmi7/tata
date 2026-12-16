@@ -113,13 +113,17 @@ func (a *App) claimed(r *http.Request, kind, value string) bool {
 
 func (a *App) appWechat(w http.ResponseWriter, r *http.Request) {
 	var req wechatAuthBody
+	fail := func(msg string) {
+		a.recordAuth(r.Context(), "app_user", 0, "login_fail", "", "wechat")
+		writeErr(w, r, http.StatusOK, msg)
+	}
 	if err := decode(r, &req); err != nil {
-		writeErr(w, r, http.StatusOK, "请求字段不正确")
+		fail("请求字段不正确")
 		return
 	}
 	prof, err := a.wechatIdentity(r.Context(), req.Code)
 	if err != nil {
-		writeErr(w, r, http.StatusOK, err.Error())
+		fail(err.Error())
 		return
 	}
 	mergeWeChatHints(&prof, req)
@@ -130,30 +134,30 @@ func (a *App) appWechat(w http.ResponseWriter, r *http.Request) {
 	err = a.Store.QueryRow(r.Context(), `SELECT id, cancelled_at, merged_into FROM app_users WHERE wechat_openid=$1`, prof.ID).Scan(&id, &cancelled, &merged)
 	if err != nil {
 		if a.claimed(r, "wechat", prof.ID) {
-			writeErr(w, r, http.StatusOK, "该微信已注销，不能重复注册")
+			fail("该微信已注销，不能重复注册")
 			return
 		}
 		err = a.Store.QueryRow(r.Context(), `INSERT INTO app_users(wechat_openid) VALUES ($1) RETURNING id`, prof.ID).Scan(&id)
 		if err != nil {
-			writeErr(w, r, http.StatusOK, "微信登录失败")
+			fail("微信登录失败")
 			return
 		}
 		created = true
 	}
 	if cancelled != nil {
-		writeErr(w, r, http.StatusOK, "账号已注销")
+		fail("账号已注销")
 		return
 	}
 	if merged != nil {
-		writeErr(w, r, http.StatusOK, "账号已合并")
+		fail("账号已合并")
 		return
 	}
 	if err := a.rememberLoginDevice(r.Context(), id, req.DeviceID); err != nil {
-		writeErr(w, r, http.StatusOK, "注册赠送记录失败")
+		fail("注册赠送记录失败")
 		return
 	}
 	if err := a.finishRegistration(r.Context(), id, created); err != nil {
-		writeErr(w, r, http.StatusOK, "注册赠送记录失败")
+		fail("注册赠送记录失败")
 		return
 	}
 	a.captureRegisterIP(r, id, created)
@@ -166,6 +170,7 @@ func (a *App) appWechat(w http.ResponseWriter, r *http.Request) {
 	a.bindInvite(r.Context(), id, req.DeviceID, req.InviteCode, req.InviteSource)
 	access, _ := a.signAccess("app", id, "")
 	settled := a.settleQuestionStart(r, id)
+	a.recordAuth(r.Context(), "app_user", id, "login", fmtID(id), "wechat")
 	writeOK(w, map[string]any{"accessToken": access, "id": id, "reward_consumed": settled, "reward_note": T(r.Context(), wechatQuotaNote)})
 }
 
@@ -177,13 +182,17 @@ func (a *App) appApple(w http.ResponseWriter, r *http.Request) {
 		DeviceID      string `json:"device_id"`
 		Platform      string `json:"platform"`
 	}
+	fail := func(msg string) {
+		a.recordAuth(r.Context(), "app_user", 0, "login_fail", "", "apple")
+		writeErr(w, r, http.StatusOK, msg)
+	}
 	if err := decode(r, &req); err != nil {
-		writeErr(w, r, http.StatusOK, "请求字段不正确")
+		fail("请求字段不正确")
 		return
 	}
 	sub, err := a.appleIdentity(r.Context(), req.IdentityToken)
 	if err != nil {
-		writeErr(w, r, http.StatusOK, err.Error())
+		fail(err.Error())
 		return
 	}
 	var id int64
@@ -193,30 +202,30 @@ func (a *App) appApple(w http.ResponseWriter, r *http.Request) {
 	err = a.Store.QueryRow(r.Context(), `SELECT id, cancelled_at, merged_into FROM app_users WHERE apple_sub=$1`, sub).Scan(&id, &cancelled, &merged)
 	if err != nil {
 		if a.claimed(r, "apple", sub) {
-			writeErr(w, r, http.StatusOK, "该苹果账号已注销，不能重复注册")
+			fail("该苹果账号已注销，不能重复注册")
 			return
 		}
 		err = a.Store.QueryRow(r.Context(), `INSERT INTO app_users(apple_sub) VALUES ($1) RETURNING id`, sub).Scan(&id)
 		if err != nil {
-			writeErr(w, r, http.StatusOK, "苹果登录失败")
+			fail("苹果登录失败")
 			return
 		}
 		created = true
 	}
 	if cancelled != nil {
-		writeErr(w, r, http.StatusOK, "账号已注销")
+		fail("账号已注销")
 		return
 	}
 	if merged != nil {
-		writeErr(w, r, http.StatusOK, "账号已合并")
+		fail("账号已合并")
 		return
 	}
 	if err := a.rememberLoginDevice(r.Context(), id, req.DeviceID); err != nil {
-		writeErr(w, r, http.StatusOK, "注册赠送记录失败")
+		fail("注册赠送记录失败")
 		return
 	}
 	if err := a.finishRegistration(r.Context(), id, created); err != nil {
-		writeErr(w, r, http.StatusOK, "注册赠送记录失败")
+		fail("注册赠送记录失败")
 		return
 	}
 	a.captureRegisterIP(r, id, created)
@@ -231,6 +240,7 @@ func (a *App) appApple(w http.ResponseWriter, r *http.Request) {
 	a.applyDeviceForfeit(r.Context(), id, req.DeviceID)
 	a.bindInvite(r.Context(), id, req.DeviceID, req.InviteCode, req.InviteSource)
 	access, _ := a.signAccess("app", id, "")
+	a.recordAuth(r.Context(), "app_user", id, "login", fmtID(id), "apple")
 	writeOK(w, map[string]any{"accessToken": access, "id": id, "login": "apple"})
 }
 
@@ -749,6 +759,14 @@ func ensureUserTurn(ctx context.Context, ex execer, readingID, turn int64, text 
 	return err
 }
 
+func followupFail(turn int64, err error) map[string]any {
+	msg := "生成失败，可重试，未重新扣额度"
+	if inspectionBlocked(err) {
+		msg = contentRefusal
+	}
+	return map[string]any{"turn_id": turn, "error": msg, "cards_unchanged": true, "bubbles": []string{}}
+}
+
 func (a *App) answerFollowup(ctx context.Context, readingID, uid, turn int64, text string) (map[string]any, error) {
 	var cards *string
 	if err := a.Store.QueryRow(ctx, `SELECT cards FROM readings WHERE id=$1`, readingID).Scan(&cards); err != nil {
@@ -764,7 +782,7 @@ func (a *App) answerFollowup(ctx context.Context, readingID, uid, turn int64, te
 	ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "followup", ChargeKey: "followup:" + fmtID(turn)})
 	output, err := a.generateFollowupText(ctx, readingID, system, prompt, text)
 	if err != nil {
-		return map[string]any{"turn_id": turn, "error": "生成失败，可重试，未重新扣额度", "cards_unchanged": true, "bubbles": []string{}}, nil
+		return followupFail(turn, err), nil
 	}
 	return a.storeFollowupAnswer(ctx, readingID, turn, text, output)
 }
@@ -786,7 +804,7 @@ func (a *App) answerFollowupStreaming(ctx context.Context, readingID, uid, turn 
 	ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "followup", ChargeKey: "followup:" + fmtID(turn)})
 	output, err := a.generateFollowupText(ctx, readingID, system, prompt, text)
 	if err != nil {
-		return map[string]any{"turn_id": turn, "error": "生成失败，可重试，未重新扣额度", "cards_unchanged": true, "bubbles": []string{}}, nil
+		return followupFail(turn, err), nil
 	}
 	if onChunk != nil && output != "" {
 		emit, pending := consumeFollowupStream("", output)
@@ -1186,16 +1204,15 @@ func asInt64OK(v any) (int64, bool) {
 }
 
 // applyLocalRecommendToSpreadChoices overlays 牌阵检测规则 dual-zone picks.
-// On MATCHED: return only the two zone picks (fit order), one recommended=true badge.
-// Otherwise: clear badges and keep the full catalog for manual pick / 更多牌阵.
+// A real match and the default-pair fallback both return two spreads and one recommended=true badge.
+// If those two are not in this catalog, clear badges and keep the full list.
 func (a *App) applyLocalRecommendToSpreadChoices(r *http.Request, readingID int64, question string, spreads []map[string]any) ([]map[string]any, int64) {
 	payload := map[string]any{"question": strings.TrimSpace(question)}
 	if err := a.attachRecommendation(r, payload); err != nil {
 		return spreads, 0
 	}
-	status, _ := payload["match_status"].(string)
 	list, _ := payload["recommended_spreads"].([]map[string]any)
-	if status != matchStatusMatched || len(list) != 2 {
+	if len(list) != 2 {
 		for _, item := range spreads {
 			item["recommended"] = false
 		}
@@ -1438,9 +1455,10 @@ func pageMessages(all []map[string]any, limit, offset int) ([]map[string]any, bo
 func (a *App) loadConversation(r *http.Request, id int64) ([]map[string]any, error) {
 	var question, cardsRaw, interpretation, readingType string
 	var spreadCount int
-	if err := a.Store.QueryRow(r.Context(), `SELECT type, question, COALESCE(cards,''), COALESCE(interpretation,''),
+	var deckCode string
+	if err := a.Store.QueryRow(r.Context(), `SELECT type, question, COALESCE(cards,''), COALESCE(interpretation,''), COALESCE(deck_code,''),
 		COALESCE((SELECT card_count FROM spreads WHERE id=readings.spread_id), 0)
-		FROM readings WHERE id=$1`, id).Scan(&readingType, &question, &cardsRaw, &interpretation, &spreadCount); err != nil {
+		FROM readings WHERE id=$1`, id).Scan(&readingType, &question, &cardsRaw, &interpretation, &deckCode, &spreadCount); err != nil {
 		return nil, err
 	}
 	rows, err := a.Store.Query(r.Context(), `SELECT turn_id, seq, role, kind, style, content FROM reading_messages WHERE reading_id=$1 ORDER BY turn_id, seq`, id)
@@ -1474,7 +1492,7 @@ func (a *App) loadConversation(r *http.Request, id int64) ([]map[string]any, err
 	if text := strings.TrimSpace(question); text != "" && readingType != "daily" {
 		messages = append(messages, labeledQuestion(r.Context(), text))
 	}
-	cards := a.conversationCards(r, cardsRaw)
+	cards := a.conversationCards(r, cardsRaw, deckCode)
 	if hasClarifier && spreadCount > 0 && len(cards) > spreadCount {
 		cards = cards[:spreadCount]
 	}
@@ -1511,7 +1529,7 @@ func (a *App) loadConversation(r *http.Request, id int64) ([]map[string]any, err
 			flush(cur)
 		}
 		cur = item.turn
-		if msg := a.storedConversationMessage(r, item.turn, item.seq, item.role, item.kind, item.style, item.content); msg != nil {
+		if msg := a.storedConversationMessage(r, item.turn, item.seq, item.role, item.kind, item.style, item.content, deckCode); msg != nil {
 			batch = append(batch, msg)
 		}
 	}
@@ -1582,7 +1600,7 @@ func redrawActions(ctx context.Context) []map[string]any {
 	}
 }
 
-func (a *App) storedConversationMessage(r *http.Request, turn int64, seq int, role, kind, style, content string) map[string]any {
+func (a *App) storedConversationMessage(r *http.Request, turn int64, seq int, role, kind, style, content, deckCode string) map[string]any {
 	switch style {
 	case "redraw":
 		return redrawOfferView(r.Context(), content, turn)
@@ -1591,7 +1609,7 @@ func (a *App) storedConversationMessage(r *http.Request, turn int64, seq int, ro
 		if err := json.Unmarshal([]byte(content), &card); err != nil {
 			return nil
 		}
-		return singleCard(r.Context(), turn, a.conversationCardItems(r, []drawnCard{card}))
+		return singleCard(r.Context(), turn, a.conversationCardItems(r, []drawnCard{card}, deckCode))
 	case "chip", "option", "followup", "recommend", "detect", "guide", "error", "pick", "choose":
 		return structuredConversationMessage(r.Context(), turn, style, content)
 	case "bubble":
@@ -1800,7 +1818,7 @@ func structuredConversationMessage(ctx context.Context, turn int64, style, conte
 	}
 }
 
-func (a *App) conversationCards(r *http.Request, raw string) []map[string]any {
+func (a *App) conversationCards(r *http.Request, raw, deckCode string) []map[string]any {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || raw == "[]" {
 		return nil
@@ -1809,16 +1827,15 @@ func (a *App) conversationCards(r *http.Request, raw string) []map[string]any {
 	if err := json.Unmarshal([]byte(raw), &cards); err != nil || len(cards) == 0 {
 		return nil
 	}
-	return a.conversationCardItems(r, cards)
+	return a.conversationCardItems(r, cards, deckCode)
 }
 
-func (a *App) conversationCardItems(r *http.Request, cards []drawnCard) []map[string]any {
-	cfg := a.cardConfig(r.Context())
+func (a *App) conversationCardItems(r *http.Request, cards []drawnCard, deckCode string) []map[string]any {
+	ctx := context.Background()
 	if r != nil {
-		if uid, err := a.appActor(r); err == nil && uid > 0 {
-			cfg = a.cardConfigForUser(r.Context(), uid)
-		}
+		ctx = r.Context()
 	}
+	cfg := a.faceConfig(ctx, r, deckCode)
 	out := make([]map[string]any, 0, len(cards))
 	for _, card := range cards {
 		image := ""
@@ -2087,7 +2104,8 @@ func (a *App) appFollowupRedraw(w http.ResponseWriter, r *http.Request) error {
 		if drawErr != nil {
 			return drawErr
 		}
-		if _, err := tx.Exec(r.Context(), `UPDATE readings SET cards=$1, updated_at=now() WHERE id=$2`, mustJSON(cards), id); err != nil {
+		deck := a.deckForReading(r.Context(), id)
+		if _, err := tx.Exec(r.Context(), `UPDATE readings SET cards=$1, deck_code=CASE WHEN deck_code<>'' THEN deck_code ELSE $2 END, updated_at=now() WHERE id=$3`, mustJSON(cards), deck, id); err != nil {
 			return err
 		}
 		var seq int
@@ -2099,7 +2117,7 @@ func (a *App) appFollowupRedraw(w http.ResponseWriter, r *http.Request) error {
 			VALUES ($1,$2,$3,'assistant','cards','single',$4)`, id, turn, seq, string(payload)); err != nil {
 			return err
 		}
-		body["card"] = singleCard(r.Context(), turn, a.conversationCardItems(r, []drawnCard{card}))
+		body["card"] = singleCard(r.Context(), turn, a.conversationCardItems(r, []drawnCard{card}, deck))
 	}
 	if err := tx.Commit(r.Context()); err != nil {
 		return err
@@ -2189,7 +2207,7 @@ func (a *App) appCalendar(w http.ResponseWriter, r *http.Request) error {
 	if typ != "" && typ != "normal" && typ != "tarotist" && typ != "explore" && typ != "daily" {
 		return biz("type 不正确")
 	}
-	q := `SELECT r.id, r.type, r.question, r.status, r.business_date, COALESCE(r.target_date,''), r.updated_at, r.created_at, r.cards, r.interpretation, r.tarotist_id, COALESCE(r.theme_key,''), COALESCE(r.draw_mode,''), r.skip_detect, COALESCE(t.name,''), COALESCE(t.avatar_url,'')
+	q := `SELECT r.id, r.type, r.question, r.status, r.business_date, COALESCE(r.target_date,''), r.updated_at, r.created_at, r.cards, r.interpretation, r.tarotist_id, COALESCE(r.theme_key,''), COALESCE(r.draw_mode,''), r.skip_detect, COALESCE(t.name,''), COALESCE(t.avatar_url,''), COALESCE(r.deck_code,'')
 FROM readings r
 LEFT JOIN tarotists t ON t.id = r.tarotist_id
 WHERE r.user_id=$1 AND r.deleted_at IS NULL AND r.business_date<>''`
@@ -2209,19 +2227,19 @@ WHERE r.user_id=$1 AND r.deleted_at IS NULL AND r.business_date<>''`
 	}
 	defer rows.Close()
 	list := []map[string]any{}
-	cfg := a.cardConfigForUser(r.Context(), uid)
 	cycle := a.userCycle(r, uid)
 	for rows.Next() {
 		var id int64
-		var typ, question, status, day, targetDate, themeKey, drawMode string
+		var typ, question, status, day, targetDate, themeKey, drawMode, deckCode string
 		var skipDetect bool
 		var updated, created time.Time
 		var cards, interp *string
 		var tarotistID *int64
 		var tarotistName, tarotistAvatar string
-		if err := rows.Scan(&id, &typ, &question, &status, &day, &targetDate, &updated, &created, &cards, &interp, &tarotistID, &themeKey, &drawMode, &skipDetect, &tarotistName, &tarotistAvatar); err != nil {
+		if err := rows.Scan(&id, &typ, &question, &status, &day, &targetDate, &updated, &created, &cards, &interp, &tarotistID, &themeKey, &drawMode, &skipDetect, &tarotistName, &tarotistAvatar, &deckCode); err != nil {
 			return err
 		}
+		cfg := a.faceConfig(r.Context(), r, deckCode)
 		label, next := progressOfReading(status, skipDetect, drawMode)
 		item := map[string]any{
 			"id": id, "type": typ, "question": question, "status": status, "business_date": day,
@@ -2246,10 +2264,10 @@ WHERE r.user_id=$1 AND r.deleted_at IS NULL AND r.business_date<>''`
 	}
 	// Fortune-day lookup for home/calendar day detail: reuse advance-drawn rows by target_date
 	// without moving the draw-day bucket in days[].
-	if cycleDaily := a.calendarDailyByFortuneDay(r, uid, cycle, cfg); cycleDaily != nil {
+	if cycleDaily := a.calendarDailyByFortuneDay(r, uid, cycle); cycleDaily != nil {
 		out["cycle_daily"] = cycleDaily
 	}
-	if tomorrowDaily := a.calendarDailyByFortuneDay(r, uid, tomorrow, cfg); tomorrowDaily != nil {
+	if tomorrowDaily := a.calendarDailyByFortuneDay(r, uid, tomorrow); tomorrowDaily != nil {
 		out["tomorrow_daily"] = tomorrowDaily
 	}
 	writeOK(w, out)
@@ -2257,7 +2275,7 @@ WHERE r.user_id=$1 AND r.deleted_at IS NULL AND r.business_date<>''`
 }
 
 // calendarDailyByFortuneDay returns one daily reading whose fortune day is fortuneDay (target_date reuse).
-func (a *App) calendarDailyByFortuneDay(r *http.Request, uid int64, fortuneDay string, cfg map[string]string) map[string]any {
+func (a *App) calendarDailyByFortuneDay(r *http.Request, uid int64, fortuneDay string) map[string]any {
 	prevDay, err := prevBusinessDate(fortuneDay)
 	if err != nil {
 		return nil
@@ -2269,13 +2287,14 @@ func (a *App) calendarDailyByFortuneDay(r *http.Request, uid int64, fortuneDay s
 	var cards, interp *string
 	var tarotistID *int64
 	var tarotistName, tarotistAvatar string
-	err = a.Store.QueryRow(r.Context(), `SELECT r.id, r.type, r.question, r.status, r.business_date, COALESCE(r.target_date,''), r.updated_at, r.created_at, r.cards, r.interpretation, r.tarotist_id, COALESCE(r.theme_key,''), COALESCE(r.draw_mode,''), r.skip_detect, COALESCE(t.name,''), COALESCE(t.avatar_url,'')
+	var deckCode string
+	err = a.Store.QueryRow(r.Context(), `SELECT r.id, r.type, r.question, r.status, r.business_date, COALESCE(r.target_date,''), r.updated_at, r.created_at, r.cards, r.interpretation, r.tarotist_id, COALESCE(r.theme_key,''), COALESCE(r.draw_mode,''), r.skip_detect, COALESCE(t.name,''), COALESCE(t.avatar_url,''), COALESCE(r.deck_code,'')
 		FROM readings r
 		LEFT JOIN tarotists t ON t.id = r.tarotist_id
 		WHERE r.user_id=$1 AND r.type='daily' AND r.deleted_at IS NULL AND r.cards IS NOT NULL AND r.cards<>''
 			AND `+dailyFortuneMatchSQL+`
 		ORDER BY CASE WHEN r.target_date=$2 THEN 0 ELSE 1 END, r.id DESC LIMIT 1`, uid, fortuneDay, prevDay).
-		Scan(&id, &typ, &question, &status, &day, &targetDate, &updated, &created, &cards, &interp, &tarotistID, &themeKey, &drawMode, &skipDetect, &tarotistName, &tarotistAvatar)
+		Scan(&id, &typ, &question, &status, &day, &targetDate, &updated, &created, &cards, &interp, &tarotistID, &themeKey, &drawMode, &skipDetect, &tarotistName, &tarotistAvatar, &deckCode)
 	if err != nil {
 		return nil
 	}
@@ -2288,7 +2307,7 @@ func (a *App) calendarDailyByFortuneDay(r *http.Request, uid int64, fortuneDay s
 	}
 	cycle := a.userCycle(r, uid)
 	attachConversationMeta(item, cycle)
-	attachCalendarPreview(r, item, cfg, tarotistName, tarotistAvatar)
+	attachCalendarPreview(r, item, a.faceConfig(r.Context(), r, deckCode), tarotistName, tarotistAvatar)
 	// Home / day-detail pointers need the full解读正文; days[] list still strips it.
 	if interp != nil {
 		item["interpretation"] = *interp

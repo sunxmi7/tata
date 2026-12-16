@@ -35,7 +35,7 @@ func (a *App) modelSpec(ctx context.Context, task string) (readingflow.ModelSpec
 	if timeout != nil && *timeout > 0 {
 		wait = time.Duration(*timeout) * time.Second
 	}
-	return readingflow.ModelSpec{
+	spec := readingflow.ModelSpec{
 		Vendor:      name,
 		VendorID:    vendorID,
 		Model:       model,
@@ -44,7 +44,17 @@ func (a *App) modelSpec(ctx context.Context, task string) (readingflow.ModelSpec
 		Timeout:     wait,
 		Transport:   holdTransport{base: http.DefaultTransport},
 		ExtraFields: a.bailianFields(ctx, vendorID, base, model),
-	}, nil
+	}
+	if n, ok := ctx.Value(modelMaxTokenKey{}).(int); ok && n > 0 {
+		spec.MaxTokens = n
+	}
+	return spec, nil
+}
+
+type modelMaxTokenKey struct{}
+
+func withModelMaxTokens(ctx context.Context, n int) context.Context {
+	return context.WithValue(ctx, modelMaxTokenKey{}, n)
 }
 
 // bailianFields 只给百炼地址带 enable_thinking。不传时百炼默认开思考。
@@ -96,11 +106,23 @@ func (a *App) runEino(ctx context.Context, task, userPrompt string) (string, str
 }
 
 func (a *App) runEinoVars(ctx context.Context, task string, vars map[string]any) (string, string, string, error) {
-	spec, err := a.modelSpec(ctx, task)
-	if err != nil {
+	started := time.Now()
+	ctx = ensureTrace(ctx)
+	user, full := promptTexts(task, vars)
+	if err := a.rejectModel(ctx, task, user, full, started); err != nil {
 		return "", "", "", err
 	}
+	spec, err := a.modelSpec(ctx, task)
+	if err != nil {
+		a.writeModelLog(ctx, task, user, full, "", "通过", "fail", err.Error(), "", "", "", started)
+		return "", "", "", err
+	}
+	box := &llmBox{}
+	ctx = withLLMBox(ctx, box)
+	spec.Transport = wrapTraceTransport(spec.Transport)
 	text, err := readingflow.RunTask(a.watchUsage(ctx), spec, task, vars)
+	audit, status, msg := modelOutcome(err)
+	a.writeModelLog(ctx, task, user, full, text, audit, status, msg, spec.Vendor, spec.Model, box.get(), started)
 	return spec.Vendor, spec.Model, text, err
 }
 
@@ -110,11 +132,23 @@ func (a *App) runEinoStream(ctx context.Context, task, userPrompt string, onChun
 }
 
 func (a *App) runEinoStreamVars(ctx context.Context, task string, vars map[string]any, onChunk func(string) error) (string, string, string, error) {
-	spec, err := a.modelSpec(ctx, task)
-	if err != nil {
+	started := time.Now()
+	ctx = ensureTrace(ctx)
+	user, full := promptTexts(task, vars)
+	if err := a.rejectModel(ctx, task, user, full, started); err != nil {
 		return "", "", "", err
 	}
+	spec, err := a.modelSpec(ctx, task)
+	if err != nil {
+		a.writeModelLog(ctx, task, user, full, "", "通过", "fail", err.Error(), "", "", "", started)
+		return "", "", "", err
+	}
+	box := &llmBox{}
+	ctx = withLLMBox(ctx, box)
+	spec.Transport = wrapTraceTransport(spec.Transport)
 	text, err := readingflow.RunTaskStream(a.watchUsage(ctx), spec, task, vars, onChunk)
+	audit, status, msg := modelOutcome(err)
+	a.writeModelLog(ctx, task, user, full, text, audit, status, msg, spec.Vendor, spec.Model, box.get(), started)
 	return spec.Vendor, spec.Model, text, err
 }
 
@@ -123,21 +157,32 @@ func (a *App) einoChat(ctx context.Context, baseURL, apiKey, model string, timeo
 	if timeoutSec != nil && *timeoutSec > 0 {
 		wait = time.Duration(*timeoutSec) * time.Second
 	}
+	started := time.Now()
+	ctx = ensureTrace(ctx)
 	bill, _ := ctx.Value(aiBillKey{}).(aiBill)
 	if bill.Kind == "" {
 		ctx = mergeAIBill(ctx, aiBill{Kind: "probe"})
 		bill, _ = ctx.Value(aiBillKey{}).(aiBill)
 	}
-	return readingflow.RunTask(a.watchUsage(ctx), readingflow.ModelSpec{
+	prompt := system + "\n" + user
+	if err := a.rejectModel(ctx, "interpret", prompt, prompt, started); err != nil {
+		return "", err
+	}
+	box := &llmBox{}
+	ctx = withLLMBox(ctx, box)
+	text, err := readingflow.RunTask(a.watchUsage(ctx), readingflow.ModelSpec{
 		Vendor:      bill.Vendor,
 		VendorID:    bill.VendorID,
 		Model:       model,
 		BaseURL:     baseURL,
 		APIKey:      apiKey,
 		Timeout:     wait,
-		Transport:   holdTransport{base: http.DefaultTransport},
+		Transport:   wrapTraceTransport(holdTransport{base: http.DefaultTransport}),
 		ExtraFields: bailianThinkingFields(baseURL, thinking),
-	}, "interpret", map[string]any{"question": system + "\n" + user})
+	}, "interpret", map[string]any{"question": prompt})
+	audit, status, msg := modelOutcome(err)
+	a.writeModelLog(ctx, "interpret", prompt, prompt, text, audit, status, msg, bill.Vendor, model, box.get(), started)
+	return text, err
 }
 
 func (a *App) workflowSpecs(ctx context.Context) map[string]readingflow.ModelSpec {

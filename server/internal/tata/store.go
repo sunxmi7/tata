@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/url"
 	"strings"
 	"time"
@@ -331,6 +332,20 @@ ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS pending_expires_at TIMESTAMPT
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS pending_quota INT;
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS pending_order_id BIGINT;
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS pending_sku_kind TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS subscription_queue (
+  id BIGSERIAL PRIMARY KEY,
+  subscription_id BIGINT NOT NULL,
+  user_id BIGINT NOT NULL,
+  sku_kind TEXT NOT NULL,
+  sku_id BIGINT,
+  order_id BIGINT,
+  quota INT,
+  starts_at TIMESTAMPTZ NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS subscription_queue_sub_idx ON subscription_queue(subscription_id, expires_at, id);
+CREATE UNIQUE INDEX IF NOT EXISTS subscription_queue_order_idx ON subscription_queue(order_id) WHERE order_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS subscriptions_store_txn_idx ON subscriptions(user_id, platform, store_original_transaction_id);
 CREATE TABLE IF NOT EXISTS iap_skus (
   id BIGSERIAL PRIMARY KEY,
@@ -1056,6 +1071,25 @@ ALTER TABLE rewards ADD COLUMN IF NOT EXISTS invite_remaining INT NOT NULL DEFAU
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS onboard_experience BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS device_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS theme_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE readings ADD COLUMN IF NOT EXISTS deck_code TEXT NOT NULL DEFAULT '';
+-- Freeze already-drawn readings to the deck the user has now, so a later switch does not repaint them.
+UPDATE readings AS r
+SET deck_code = CASE
+  WHEN u.custom_deck_id IS NOT NULL AND u.custom_deck_id > 0 THEN 'custom:' || u.custom_deck_id::text
+  WHEN COALESCE(u.deck_code, '') <> '' THEN u.deck_code
+  ELSE 'rider-waite'
+END
+FROM app_users AS u
+WHERE r.user_id = u.id
+  AND r.deck_code = ''
+  AND r.cards IS NOT NULL
+  AND r.cards NOT IN ('', '[]', 'null');
+UPDATE readings
+SET deck_code = 'rider-waite'
+WHERE deck_code = ''
+  AND user_id IS NULL
+  AND cards IS NOT NULL
+  AND cards NOT IN ('', '[]', 'null');
 CREATE TABLE IF NOT EXISTS device_experiences (
   device_id TEXT PRIMARY KEY,
   user_id BIGINT,
@@ -1243,6 +1277,7 @@ COMMENT ON COLUMN app_users.deck_code IS '当前官方牌面风格 code，须对
 COMMENT ON COLUMN app_users.gender IS '档案性别。入库值：女性 / 男性 / 其他 / 不愿透露。PUT /profile 另接受女、男。';
 COMMENT ON COLUMN app_users.explore_preferences IS '探索偏好 JSON 字符串数组。对应个人档案多选项，PUT /profile。';
 COMMENT ON COLUMN app_users.custom_deck_id IS '当前使用的自定义牌组。空则用 deck_code 官方风格。';
+COMMENT ON COLUMN readings.deck_code IS '抽牌时冻结的牌组。官方牌组为 decks.code，自定义牌组为 custom:加 id。历史记录、占卜日历和解读详情按这个牌组出图，不跟随后来更换的当前牌组。空表示还没抽牌。';
 COMMENT ON COLUMN app_users.merged_into IS '历史并账标记。新请求不再合并；非空的旧账号仍不能登录。';
 COMMENT ON COLUMN app_users.register_ip IS '注册时客户端 IP，用于异步解析地区。';
 COMMENT ON COLUMN app_users.region_province IS '注册 IP 用内置 IP 库回填的省份；空为未知。';
@@ -1255,7 +1290,7 @@ COMMENT ON TABLE identity_claims IS '已占用的登录身份（email/phone/wech
 
 COMMENT ON TABLE spreads IS '牌阵。普通占卜与探索共用。theme_key 为空是普通占卜和推荐角标；非空是探索主题下的牌阵。对应 GET /spreads 与 GET /explore/topics。';
 COMMENT ON COLUMN spreads.positions IS 'JSON 牌位：index/name/meaning。';
-COMMENT ON COLUMN spreads.recommended IS '已上架普通牌阵里标成推荐的牌阵，可以有多张。映射表未冻结前，推荐接口返回这些牌阵，用户可以改选。一张都没有时不兜底。';
+COMMENT ON COLUMN spreads.recommended IS '库内运营标记，不再当选阵角标。正式匹配失败时，推荐接口用默认双区牌阵兜底，并只标一条 recommended=true。';
 COMMENT ON COLUMN spreads.name_en IS '牌阵英文名。更多牌阵文字稿里的英文名称。空则未填。';
 COMMENT ON COLUMN spreads.thumbnail IS '选阵屏牌阵示意图。空则 App 选阵仍用内置牌背占位；管理端列表不把牌背当成示意图。';
 COMMENT ON COLUMN spreads.theme_key IS '探索主题键，如 yes_or_no。空则不是探索牌阵。同一主题下可有多套。';
@@ -1442,7 +1477,66 @@ COMMENT ON TABLE idempotency IS '写接口幂等键。';
 	if err != nil {
 		return err
 	}
+	if err := s.migrateAuditTrail(ctx); err != nil {
+		return err
+	}
 	return s.backfillAIUsagePrices(ctx)
+}
+
+// migrateAuditTrail 补网络访问日志、模型调用审计，以及审计行不可改删。
+// 业务库账号仍可插入；删除和更新由触发器拒绝。真正的角色隔离要在数据库权限上再收一层。
+func (s *Store) migrateAuditTrail(ctx context.Context) error {
+	_, err := s.Exec(ctx, `
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS client_ip TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS trace_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE ai_jobs ADD COLUMN IF NOT EXISTS trace_id TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS access_logs (
+  id BIGSERIAL PRIMARY KEY,
+  trace_id TEXT NOT NULL,
+  client_ip TEXT NOT NULL DEFAULT '',
+  user_agent TEXT NOT NULL DEFAULT '',
+  method TEXT NOT NULL,
+  path TEXT NOT NULL,
+  status INT NOT NULL,
+  cost_ms INT NOT NULL,
+  user_id BIGINT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS access_logs_trace_idx ON access_logs (trace_id);
+CREATE TABLE IF NOT EXISTS ai_call_logs (
+  id BIGSERIAL PRIMARY KEY,
+  trace_id TEXT NOT NULL,
+  llm_request_id TEXT NOT NULL DEFAULT '',
+  client_ip TEXT NOT NULL DEFAULT '',
+  user_id BIGINT,
+  reading_id BIGINT,
+  job_id BIGINT,
+  task TEXT NOT NULL DEFAULT '',
+  vendor_name TEXT NOT NULL DEFAULT '',
+  model_name TEXT NOT NULL DEFAULT '',
+  user_query TEXT NOT NULL DEFAULT '',
+  prompt TEXT NOT NULL DEFAULT '',
+  model_reply TEXT NOT NULL DEFAULT '',
+  content_audit TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL,
+  error_text TEXT NOT NULL DEFAULT '',
+  cost_ms INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ai_call_logs_trace_idx ON ai_call_logs (trace_id);
+CREATE OR REPLACE FUNCTION forbid_audit_mutation() RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'audit row is append-only';
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS access_logs_no_mutation ON access_logs;
+CREATE TRIGGER access_logs_no_mutation BEFORE UPDATE OR DELETE ON access_logs
+  FOR EACH ROW EXECUTE FUNCTION forbid_audit_mutation();
+DROP TRIGGER IF EXISTS ai_call_logs_no_mutation ON ai_call_logs;
+CREATE TRIGGER ai_call_logs_no_mutation BEFORE UPDATE OR DELETE ON ai_call_logs
+  FOR EACH ROW EXECUTE FUNCTION forbid_audit_mutation();
+`)
+	return err
 }
 
 // backfillAIUsagePrices 给历史 ai_usages 补 vendor_id 与按 model_prices 算出的金额。
@@ -1794,8 +1888,19 @@ func (s *Store) ensureOperator(ctx context.Context, user, pass, role string) err
 }
 
 func (s *Store) audit(ctx context.Context, operatorID int64, action, objectType, objectID, detail string) {
-	_, _ = s.Exec(ctx, `INSERT INTO audit_log(operator_id, action, object_type, object_id, detail) VALUES ($1,$2,$3,$4,$5)`,
-		operatorID, action, objectType, objectID, detail)
+	s.auditAs(ctx, operatorID, action, objectType, objectID, detail, "operator")
+}
+
+func (s *Store) auditAs(ctx context.Context, operatorID int64, action, objectType, objectID, detail, actorKind string) {
+	if actorKind == "" {
+		actorKind = "operator"
+	}
+	_, err := s.Exec(ctx, `INSERT INTO audit_log(operator_id, action, object_type, object_id, detail, actor_kind, client_ip, trace_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		operatorID, action, objectType, objectID, detail, actorKind, ipFrom(ctx), traceFrom(ctx))
+	if err != nil {
+		log.Printf("audit: %v", err)
+	}
 }
 
 func (s *Store) encrypt(plain string) ([]byte, error) {

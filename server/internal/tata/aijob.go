@@ -301,10 +301,15 @@ var errInterpretAlreadyDone = errors.New("interpret already done")
 
 func (a *App) insertAIJob(ctx context.Context, kind string, readingID int64, userID int64, year, turn int) int64 {
 	var id int64
-	_ = a.Store.QueryRow(ctx, `INSERT INTO ai_jobs(kind, reading_id, user_id, yearly_year, followup_turn, status, started_at)
-		VALUES ($1,$2,$3,$4,$5,'running',now()) RETURNING id`,
-		kind, nullIfZero(readingID), nullIfZero(userID), nullIfZeroInt(year), nullIfZeroInt(turn)).Scan(&id)
+	_ = a.Store.QueryRow(ctx, `INSERT INTO ai_jobs(kind, reading_id, user_id, yearly_year, followup_turn, status, started_at, trace_id)
+		VALUES ($1,$2,$3,$4,$5,'running',now(),$6) RETURNING id`,
+		kind, nullIfZero(readingID), nullIfZero(userID), nullIfZeroInt(year), nullIfZeroInt(turn), traceFrom(ctx)).Scan(&id)
 	return id
+}
+
+func (a *App) clearBlockedReading(ctx context.Context, id int64) error {
+	_, err := a.Store.Exec(ctx, `UPDATE readings SET status='FAILED_RETRYABLE', interpretation='', fail_reason=$1, updated_at=now() WHERE id=$2`, "内容未通过审核", id)
+	return err
 }
 
 func (a *App) persistJobPartial(ctx context.Context, jobID int64, text string) {
@@ -424,7 +429,7 @@ func (a *App) ensureInterpretJob(ctx context.Context, id int64, adminRetry bool)
 		}
 		return nil, err
 	}
-	go a.executeInterpret(id)
+	go a.executeInterpret(ctx, id)
 	return run, nil
 }
 
@@ -478,10 +483,10 @@ func (a *App) claimInterpret(ctx context.Context, id int64) error {
 	return nil
 }
 
-func (a *App) executeInterpret(id int64) {
+func (a *App) executeInterpret(ctx context.Context, id int64) {
 	key := "interpret:" + fmtID(id)
 	run := a.jobs().ensure(key)
-	bg := context.Background()
+	bg := ensureTrace(detachAudit(ctx))
 	fail := func(err error) {
 		a.persistJobDone(bg, run.jobID, err, run.snapshot())
 		run.finish(err, nil)
@@ -585,6 +590,12 @@ func (a *App) executeInterpret(id int64) {
 		return nil
 	})
 	if callErr != nil {
+		if inspectionBlocked(callErr) {
+			_ = a.clearBlockedReading(bg, id)
+			a.persistJobDone(bg, run.jobID, biz(contentRefusal), "")
+			run.finish(biz(contentRefusal), nil)
+			return
+		}
 		_, _ = a.Store.Exec(bg, `UPDATE readings SET status='FAILED_RETRYABLE', fail_reason=$1, updated_at=now() WHERE id=$2`, callErr.Error(), id)
 		fail(biz("解读失败，可重试，未重新扣费"))
 		return
@@ -640,14 +651,14 @@ func (a *App) ensureDetectJob(ctx context.Context, id int64, question string) (*
 		return run, nil
 	}
 	a.jobs().forgetLater(key, run)
-	go a.executeDetect(id, question)
+	go a.executeDetect(ctx, id, question)
 	return run, nil
 }
 
-func (a *App) executeDetect(id int64, question string) {
+func (a *App) executeDetect(ctx context.Context, id int64, question string) {
 	key := "detect:" + fmtID(id)
 	run := a.jobs().ensure(key)
-	bg := context.Background()
+	bg := ensureTrace(detachAudit(ctx))
 	run.jobID = a.insertAIJob(bg, "detect", id, 0, 0, 0)
 	var uid int64
 	_ = a.Store.QueryRow(bg, `SELECT COALESCE(user_id, 0) FROM readings WHERE id=$1`, id).Scan(&uid)
@@ -722,14 +733,14 @@ func (a *App) ensureFollowupJob(ctx context.Context, readingID, uid, turn int64,
 		WHERE reading_id=$2 AND kind='followup' AND followup_turn=$3 AND status='running'`, "生成中断，可重试", readingID, turn)
 	run.jobID = a.insertAIJob(ctx, "followup", readingID, uid, 0, int(turn))
 	_, _ = a.Store.Exec(ctx, `UPDATE readings SET updated_at=now() WHERE id=$1`, readingID)
-	go a.executeFollowup(readingID, uid, turn, text)
+	go a.executeFollowup(ctx, readingID, uid, turn, text)
 	return run, nil
 }
 
-func (a *App) executeFollowup(readingID, uid, turn int64, text string) {
+func (a *App) executeFollowup(ctx context.Context, readingID, uid, turn int64, text string) {
 	key := fmt.Sprintf("followup:%d:%d", readingID, turn)
 	run := a.jobs().ensure(key)
-	bg := context.Background()
+	bg := ensureTrace(detachAudit(ctx))
 	if run.jobID == 0 {
 		run.jobID = a.insertAIJob(bg, "followup", readingID, uid, 0, int(turn))
 	}
@@ -827,14 +838,14 @@ func (a *App) launchYearlyJob(ctx context.Context, uid int64, year int, row year
 		run.finish(nil, nil)
 		return finishedRun(nil, nil), nil
 	}
-	go a.executeYearly(uid, year, row)
+	go a.executeYearly(ctx, uid, year, row)
 	return run, nil
 }
 
-func (a *App) executeYearly(uid int64, year int, row yearlyRow) {
+func (a *App) executeYearly(ctx context.Context, uid int64, year int, row yearlyRow) {
 	key := fmt.Sprintf("yearly:%d:%d", uid, year)
 	run := a.jobs().ensure(key)
-	bg := context.Background()
+	bg := ensureTrace(detachAudit(ctx))
 	fail := func(err error) {
 		_, _ = a.Store.Exec(bg, `UPDATE yearly_reports SET report_status='failed', fail_reason=$1, updated_at=now() WHERE user_id=$2 AND year=$3`, err.Error(), uid, year)
 		a.persistJobDone(bg, run.jobID, err, run.snapshot())
@@ -856,38 +867,22 @@ func (a *App) executeYearly(uid int64, year int, row yearlyRow) {
 	}
 	run.jobID = a.insertAIJob(bg, "yearly", 0, uid, year, 0)
 	bg = mergeAIBill(bg, aiBill{UserID: uid, JobID: run.jobID, Kind: "yearly", ChargeKey: key})
-	// 年报使用独立长报告规则。任务名仍是 interpret，沿用解读供应商绑定。
-	prompt := buildYearlyPrompt(year, row.rhythmJSON, row.domainJSON)
-	lastWrite := time.Now().Add(-time.Second)
-	_, _, text, callErr := a.runEinoStreamVars(bg, "interpret", map[string]any{
-		"question": prompt,
-		"system":   readingflow.YearlySystem(),
-	}, func(chunk string) error {
-		partial := run.appendDelta(chunk)
-		if time.Since(lastWrite) >= 200*time.Millisecond {
-			lastWrite = time.Now()
-			a.persistJobPartial(bg, run.jobID, partial)
-			_, _ = a.Store.Exec(bg, `UPDATE yearly_reports SET report=$1, updated_at=now() WHERE user_id=$2 AND year=$3 AND report_status='generating'`, partial, uid, year)
-		}
-		return nil
-	})
+	// 年报按 V1.7 分模块生成。任务名仍是 interpret，沿用解读供应商绑定。
+	text, detail, callErr := a.composeYearly(bg, run, uid, year, row.rhythmJSON, row.domainJSON)
 	if callErr != nil {
+		if inspectionBlocked(callErr) {
+			_, _ = a.Store.Exec(bg, `UPDATE yearly_reports SET report='', report_status='failed', fail_reason=$1, updated_at=now() WHERE user_id=$2 AND year=$3`, "内容未通过审核", uid, year)
+			a.persistJobDone(bg, run.jobID, biz(contentRefusal), "")
+			run.finish(biz(contentRefusal), nil)
+			return
+		}
+		_, _ = a.Store.Exec(bg, `UPDATE yearly_reports SET report='', report_status='failed', updated_at=now() WHERE user_id=$1 AND year=$2`, uid, year)
 		fail(callErr)
 		return
 	}
-	houses, houseErr := parseYearlyDrawn(row.rhythmJSON)
-	seasons, seasonErr := parseYearlyDrawn(row.domainJSON)
-	detail, parseErr := parseYearlyModel(text, houses, seasons)
-	if houseErr != nil || seasonErr != nil || parseErr != nil {
-		reason := parseErr
-		if reason == nil {
-			reason = houseErr
-		}
-		if reason == nil {
-			reason = seasonErr
-		}
+	if issues := yearlyDeliveryIssues(detail); len(issues) > 0 {
 		_, _ = a.Store.Exec(bg, `UPDATE yearly_reports SET report='', report_status='failed', updated_at=now() WHERE user_id=$1 AND year=$2`, uid, year)
-		fail(fmt.Errorf("解读输出异常:%v", reason))
+		fail(fmt.Errorf("解读未完成:%s", strings.Join(issues, "；")))
 		return
 	}
 	blob, err := json.Marshal(detail)

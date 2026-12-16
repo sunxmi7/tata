@@ -111,6 +111,9 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/admin/v1/users/stats/export", a.h(a.adminExportUserStats))
 	mux.HandleFunc("POST /api/admin/v1/users/regions/backfill", a.h(a.adminBackfillUserRegions))
 	mux.HandleFunc("GET /api/admin/v1/users/{id}", a.h(a.adminGetUser))
+	mux.HandleFunc("GET /api/admin/v1/security/trace/{traceId}", a.h(a.adminGetTrace))
+	mux.HandleFunc("GET /api/admin/v1/security/ai-generation", a.h(a.adminGetAIGeneration))
+	mux.HandleFunc("PUT /api/admin/v1/security/ai-generation", a.h(a.adminPutAIGeneration))
 	mux.HandleFunc("GET /api/admin/v1/audit", a.h(a.adminListAudit))
 	mux.HandleFunc("GET /api/admin/v1/audit/export", a.h(a.adminExportAudit))
 	mux.HandleFunc("GET /api/admin/v1/account-merges", a.h(a.adminListAccountMerges))
@@ -217,16 +220,16 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/app/v1/help/articles", a.h(a.appHelpArticles))
 	mux.HandleFunc("GET /api/app/v1/help/articles/{id}", a.h(a.appHelpArticle))
 
-	return withAppLanguage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return a.auditHTTP(withAppLanguage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, Accept-Language, X-Language, Accept")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, Accept-Language, X-Language, Accept, X-Trace-Id")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		mux.ServeHTTP(w, r)
-	}))
+	})))
 }
 
 func (a *App) Bind(s *ghttp.Server) {

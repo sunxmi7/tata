@@ -27,9 +27,11 @@ func (a *App) adminLogin(w http.ResponseWriter, r *http.Request) {
 	var disabled bool
 	err := a.Store.QueryRow(r.Context(), `SELECT id, password_hash, role, disabled FROM operators WHERE username=$1`, req.Username).Scan(&id, &hash, &role, &disabled)
 	if err != nil || disabled || bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)) != nil {
+		a.recordAuth(r.Context(), "operator", 0, "login_fail", req.Username, "")
 		writeErr(w, r, http.StatusOK, "用户名或密码错误")
 		return
 	}
+	a.recordAuth(r.Context(), "operator", id, "login", fmtID(id), req.Username)
 	access, err := a.signAccess("admin", id, role)
 	if err != nil {
 		writeErr(w, r, http.StatusOK, "内部错误")
@@ -60,12 +62,27 @@ func (a *App) adminLogout(w http.ResponseWriter, r *http.Request) {
 		RefreshToken string `json:"refreshToken"`
 	}
 	_ = decode(r, &req)
-	if req.RefreshToken != "" {
-		_, _ = a.Store.Exec(r.Context(), `UPDATE refresh_tokens SET revoked=true WHERE id=$1`, req.RefreshToken)
-	}
+	operatorID := int64(0)
 	if sub, _, err := a.parseAccess(r, "admin"); err == nil {
+		operatorID = sub
 		a.dropSessions("admin", sub)
 	}
+	if req.RefreshToken != "" {
+		if operatorID == 0 {
+			var aud string
+			var sub int64
+			err := a.Store.QueryRow(r.Context(), `SELECT audience, subject_id FROM refresh_tokens WHERE id=$1`, req.RefreshToken).Scan(&aud, &sub)
+			if err == nil && aud == "admin" {
+				operatorID = sub
+			}
+		}
+		_, _ = a.Store.Exec(r.Context(), `UPDATE refresh_tokens SET revoked=true WHERE id=$1`, req.RefreshToken)
+	}
+	objectID := ""
+	if operatorID > 0 {
+		objectID = fmtID(operatorID)
+	}
+	a.recordAuth(r.Context(), "operator", operatorID, "logout", objectID, "admin")
 	writeOK(w, true)
 }
 

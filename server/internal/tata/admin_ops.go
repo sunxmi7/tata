@@ -353,7 +353,7 @@ func (a *App) adminListAudit(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	args = append(args, page.Limit, page.Offset)
-	rows, err := a.Store.Query(r.Context(), `SELECT id, operator_id, action, object_type, object_id, detail, created_at, actor_kind
+	rows, err := a.Store.Query(r.Context(), `SELECT id, operator_id, action, object_type, object_id, detail, created_at, actor_kind, client_ip, trace_id
 		FROM audit_log WHERE `+where+` ORDER BY id DESC LIMIT $`+strconv.Itoa(len(args)-1)+` OFFSET $`+strconv.Itoa(len(args)), args...)
 	if err != nil {
 		return err
@@ -362,14 +362,15 @@ func (a *App) adminListAudit(w http.ResponseWriter, r *http.Request) error {
 	list := []map[string]any{}
 	for rows.Next() {
 		var id, op int64
-		var action, objectType, objectID, detail, actorKind string
+		var action, objectType, objectID, detail, actorKind, clientIP, traceID string
 		var created time.Time
-		if err := rows.Scan(&id, &op, &action, &objectType, &objectID, &detail, &created, &actorKind); err != nil {
+		if err := rows.Scan(&id, &op, &action, &objectType, &objectID, &detail, &created, &actorKind, &clientIP, &traceID); err != nil {
 			return err
 		}
 		list = append(list, map[string]any{
 			"id": id, "operator_id": op, "action": action, "object_type": objectType,
 			"object_id": objectID, "detail": detail, "actor_kind": actorKind, "created_at": created,
+			"client_ip": clientIP, "trace_id": traceID,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -389,7 +390,7 @@ func (a *App) adminExportAudit(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	args = append(args, 10000)
-	rows, err := a.Store.Query(r.Context(), `SELECT id, operator_id, action, object_type, object_id, detail, created_at, actor_kind
+	rows, err := a.Store.Query(r.Context(), `SELECT id, operator_id, action, object_type, object_id, detail, created_at, actor_kind, client_ip, trace_id
 		FROM audit_log WHERE `+where+` ORDER BY id DESC LIMIT $`+strconv.Itoa(len(args)), args...)
 	if err != nil {
 		return err
@@ -398,20 +399,20 @@ func (a *App) adminExportAudit(w http.ResponseWriter, r *http.Request) error {
 	csvRows := [][]string{}
 	for rows.Next() {
 		var id, op int64
-		var action, objectType, objectID, detail, actorKind string
+		var action, objectType, objectID, detail, actorKind, clientIP, traceID string
 		var created time.Time
-		if err := rows.Scan(&id, &op, &action, &objectType, &objectID, &detail, &created, &actorKind); err != nil {
+		if err := rows.Scan(&id, &op, &action, &objectType, &objectID, &detail, &created, &actorKind, &clientIP, &traceID); err != nil {
 			return err
 		}
 		csvRows = append(csvRows, []string{
-			strconv.FormatInt(id, 10), strconv.FormatInt(op, 10), action, objectType, objectID, detail, actorKind, created.Format(time.RFC3339),
+			strconv.FormatInt(id, 10), strconv.FormatInt(op, 10), action, objectType, objectID, detail, actorKind, clientIP, traceID, created.Format(time.RFC3339),
 		})
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
 	a.Store.audit(r.Context(), act.id, "export", "audit_log", "", fmt.Sprintf("rows=%d", len(csvRows)))
-	return writeTable(w, r, "audit.csv", []string{"id", "operator_id", "action", "object_type", "object_id", "detail", "actor_kind", "created_at"}, csvRows)
+	return writeTable(w, r, "audit.csv", []string{"id", "operator_id", "action", "object_type", "object_id", "detail", "actor_kind", "client_ip", "trace_id", "created_at"}, csvRows)
 }
 
 func adminAuditFilter(r *http.Request) (where string, args []any, err error) {

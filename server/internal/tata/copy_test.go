@@ -457,3 +457,89 @@ func TestDefaultCardThumbnailFile(t *testing.T) {
 		t.Fatalf("not png: %x", buf)
 	}
 }
+
+func TestHistoryKeepsDrawDeck(t *testing.T) {
+	store, app, ts := newMergeApp(t)
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	token, _ := registerUser(t, ts, store, "deckfreeze"+fmt.Sprint(time.Now().UnixNano()))
+	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/decks", map[string]any{
+		"code": "test-deck", "name": "测试牌面", "enabled": true,
+		"faces": []map[string]any{{"card_id": 0, "image_url": "https://cdn.example.test/old-fool.png"}},
+	})
+	must(t, ts, token, http.MethodPut, "/api/app/v1/deck-preference", map[string]any{"code": "test-deck"})
+
+	spreadID := ensureTimeFlow(t, store)
+	var count int
+	if err := store.QueryRow(t.Context(), `SELECT card_count FROM spreads WHERE id=$1`, spreadID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"愚者", "魔术师", "女祭司", "女皇", "皇帝", "教皇", "恋人", "战车", "力量", "隐者"}
+	if count < 1 || count > len(names) {
+		t.Fatalf("spread size: %d", count)
+	}
+	hand := make([]drawnCard, count)
+	for i := range count {
+		hand[i] = drawnCard{Name: names[i], Orientation: "upright"}
+	}
+	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "换牌组后牌面还在吗", "type": "normal"})
+	rid := asID(reading["id"])
+	must(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", rid), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	if err := app.acceptClientCards(t.Context(), rid, spreadID, hand); err != nil {
+		t.Fatal(err)
+	}
+	var saved string
+	if err := store.QueryRow(t.Context(), `SELECT deck_code FROM readings WHERE id=$1`, rid).Scan(&saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved != "test-deck" {
+		t.Fatalf("frozen deck: %s", saved)
+	}
+
+	must(t, ts, token, http.MethodPut, "/api/app/v1/deck-preference", map[string]any{"code": "rider-waite"})
+	if _, err := store.Exec(t.Context(), `INSERT INTO deck_faces(deck_code, card_id, image_url) VALUES ('rider-waite', 0, 'https://cdn.example.test/current-fool.png')
+		ON CONFLICT (deck_code, card_id) DO UPDATE SET image_url=EXCLUDED.image_url`); err != nil {
+		t.Fatal(err)
+	}
+	view := listOne(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d", rid))
+	if view["deck_code"] != "test-deck" || view["card_thumbnail"] != "https://cdn.example.test/old-fool.png" {
+		t.Fatalf("detail face followed the new deck: %#v %#v", view["deck_code"], view["card_thumbnail"])
+	}
+	msgs, _ := view["messages"].([]any)
+	image := ""
+	for _, raw := range msgs {
+		msg := raw.(map[string]any)
+		if msg["kind"] != "cards" {
+			continue
+		}
+		cards, _ := msg["cards"].([]any)
+		if len(cards) > 0 {
+			image = fmt.Sprint(cards[0].(map[string]any)["image"])
+		}
+	}
+	if image != "https://cdn.example.test/old-fool.png" {
+		t.Fatalf("detail cards image: %s", image)
+	}
+	page := listOne(t, ts, token, "/api/app/v1/readings?limit=10")
+	hist, _ := page["items"].([]any)
+	if len(hist) == 0 || hist[0].(map[string]any)["card_thumbnail"] != "https://cdn.example.test/old-fool.png" {
+		t.Fatalf("history face: %#v", hist)
+	}
+	day := time.Now().In(time.FixedZone("CST", 8*3600)).Format("2006-01-02")
+	if _, err := store.Exec(t.Context(), `UPDATE readings SET business_date=$2 WHERE id=$1`, rid, day); err != nil {
+		t.Fatal(err)
+	}
+	cal := listOne(t, ts, token, "/api/app/v1/calendar")
+	days, _ := cal["days"].([]any)
+	for _, raw := range days {
+		row := raw.(map[string]any)
+		if asID(row["id"]) != rid {
+			continue
+		}
+		thumbs, _ := row["card_thumbnails"].([]any)
+		if len(thumbs) == 0 || thumbs[0] != "https://cdn.example.test/old-fool.png" {
+			t.Fatalf("calendar face: %#v", thumbs)
+		}
+		return
+	}
+	t.Fatal("calendar missing the reading")
+}

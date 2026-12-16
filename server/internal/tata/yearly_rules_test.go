@@ -84,11 +84,14 @@ func TestParseYearlyModelMatchesDraw(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if detail.ThemeTitle != "在变化中，找到平衡" || detail.OverviewTitle != "十六张牌，看同一年" || len(detail.Keywords) != 3 || len(detail.Letter) != 2 || detail.LetterTitle != "写给这一年的你" {
+	if detail.ThemeTitle != "在变化中，找到平衡" || detail.OverviewTitle != "" || len(detail.Keywords) != 3 || len(detail.Letter) != 2 || detail.LetterTitle != "写给这一年的你" {
 		t.Fatalf("%#v", detail)
 	}
-	if detail.Houses[9].ThemeTitle != "深耕积累，稳步成长" || detail.Houses[9].SecondReading == "" || len(detail.Seasons[0].Related) != 1 || detail.Seasons[0].Related[0] != 10 {
-		t.Fatalf("sections: %#v %#v", detail.Houses[9], detail.Seasons[0])
+	if detail.Houses[9].ThemeTitle != "深耕积累，稳步成长" || detail.Houses[9].Opportunity == "" || detail.Houses[9].SecondReading != "" || detail.Houses[0].Opportunity != "" {
+		t.Fatalf("palace: %#v %#v", detail.Houses[9], detail.Houses[0])
+	}
+	if detail.Seasons[0].ActionAdvice == "" || len(detail.Seasons[0].Related) != 1 || detail.Seasons[0].Related[0] != 10 || len(detail.Advice) != 0 {
+		t.Fatalf("season: %#v advice=%#v", detail.Seasons[0], detail.Advice)
 	}
 	if _, err := parseYearlyModel(raw, houses[:11], seasons); err == nil {
 		t.Fatal("short houses should fail")
@@ -140,8 +143,11 @@ func TestBuildYearlyPromptUsesCardsNotBirth(t *testing.T) {
 	if strings.Contains(system, "整体叙事式解读") {
 		t.Fatalf("yearly system still uses short narrative form")
 	}
-	if !strings.Contains(system, "8–14 个汉字为宜") || !strings.Contains(system, "建议 150–220 字") || !strings.Contains(system, "建议 100–160 字") {
-		t.Fatal("yearly system dropped the document length guidance")
+	if !strings.Contains(system, "不以字数作为生成目标") || !strings.Contains(system, "opportunity_challenge") || !strings.Contains(system, "letter_content") || !strings.Contains(system, "不要输出 overview_title") {
+		t.Fatal("yearly system missing 1.3 rules")
+	}
+	if strings.Contains(system, "8–14 个汉字为宜") || strings.Contains(system, "建议 150–220 字") {
+		t.Fatal("yearly system still sets a length band")
 	}
 	if strings.Contains(system, "必须正好两段") || strings.Contains(system, "不能多也不能少") {
 		t.Fatal("yearly system still rejects length as a hard rule")
@@ -160,7 +166,7 @@ func TestYearlyAcceptsSuggestedLengthMiss(t *testing.T) {
 	}
 	doc["annual_theme_title"] = "沉淀中重塑秩序"
 	doc["annual_overview"] = "这一年先看清已经松动的部分，再决定把力气放在哪里。"
-	doc["letter_paragraphs"] = []string{"这一年不必急着推倒重来。"}
+	doc["letter_content"] = "这一年不必急着推倒重来。"
 	body, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
@@ -171,5 +177,8 @@ func TestYearlyAcceptsSuggestedLengthMiss(t *testing.T) {
 	}
 	if detail.ThemeTitle != "沉淀中重塑秩序" || strings.Contains(detail.ThemeBody, "\n") || len(detail.Letter) != 1 {
 		t.Fatalf("%#v", detail)
+	}
+	if len(yearlyDeliveryIssues(detail)) == 0 {
+		t.Fatal("one-paragraph overview should be split")
 	}
 }

@@ -122,16 +122,12 @@ func (a *App) loadYearlySections(ctx context.Context, year int) ([]map[string]an
 }
 
 func (a *App) applyCardThumbnails(ctx context.Context, r *http.Request, items ...map[string]any) {
-	cfg := a.cardConfig(ctx)
-	if r != nil {
-		if uid, err := a.appActor(r); err == nil && uid > 0 {
-			cfg = a.cardConfigForUser(ctx, uid)
-		}
-	}
 	for _, item := range items {
 		if item == nil {
 			continue
 		}
+		deck, _ := item["deck_code"].(string)
+		cfg := a.faceConfig(ctx, r, deck)
 		name, _ := item["card_name"].(string)
 		if name == "" {
 			name = firstCardName(item["cards"])
@@ -145,12 +141,8 @@ func (a *App) applyCardThumbnails(ctx context.Context, r *http.Request, items ..
 
 func (a *App) attachDailyHome(ctx context.Context, r *http.Request, item map[string]any, target, drawDate, targetDate string) {
 	name := firstCardName(item["cards"])
-	cfg := a.cardConfig(ctx)
-	if r != nil {
-		if uid, err := a.appActor(r); err == nil && uid > 0 {
-			cfg = a.cardConfigForUser(ctx, uid)
-		}
-	}
+	deck, _ := item["deck_code"].(string)
+	cfg := a.faceConfig(ctx, r, deck)
 	yi := item["yi"]
 	var message any
 	thumb := item["card_thumbnail"]

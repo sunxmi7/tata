@@ -246,11 +246,14 @@ func upsertRedeemMembership(ctx context.Context, tx Tx, uid int64, sku *redeemSK
 		return false, err
 	}
 	now := time.Now().UTC()
-	if curStatus == "active" && curExp.After(now) && end.After(curExp) {
-		_, err = tx.Exec(ctx, `UPDATE subscriptions
-			SET pending_expires_at=$1, pending_quota=NULL, pending_order_id=NULL, pending_sku_kind=$2
-			WHERE id=$3`, end, skuKind, id)
-		return true, err
+	if curStatus == "active" && curExp.After(now) {
+		iap := &iapSKU{ID: sku.ID, Kind: sku.Kind, PeriodUnit: sku.PeriodUnit, PeriodCount: sku.PeriodCount}
+		// Redeem quota is granted immediately by the caller. The parked row must
+		// not grant it again when the period starts.
+		if _, err = enqueueMembership(ctx, tx, id, uid, skuKind, sku.ID, 0, sql.NullInt64{}, end, iap); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	_, err = tx.Exec(ctx, `UPDATE subscriptions
 		SET sku_kind=$1, status='active', expires_at=$2, sku_id=$3,

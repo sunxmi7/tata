@@ -9,13 +9,13 @@ import (
 )
 
 // InterpretRulesVersion pins the product rules pack used to build system prompts.
-// Source: 《塔塔解读规则》1.0.4。多牌深度只用于多张牌的普通占卜和探索；今日、明日沿用第四、五章。不设固定字数。
+// Source: 《塔塔解读规则》1.0.5。多张牌仍用整体叙事，补上自然表达，避免报告腔。明日运势不写具体日期，用「当日」不用「今日」。不设固定字数。
 // 追问仍用第十二章与第十四章。年度运势与 AI 塔罗师不纳入。
-const InterpretRulesVersion = "interpret-rules-1.0.4"
+const InterpretRulesVersion = "interpret-rules-1.0.5"
 
 // YearlyRulesVersion pins the yearly-report rules. They are not part of the short-reading pack.
-// 《年度运势牌阵解读规则》：总览、十二宫、四季、寄语。
-const YearlyRulesVersion = "yearly-rules-1.1.0"
+// 《塔塔年度运势牌阵解读规则》V1.7：沿用牌阵与字段，以解读完成度和信息增量控制篇幅，不设字数下限。
+const YearlyRulesVersion = "yearly-rules-1.7.0"
 
 // FollowupRulesVersion pins follow-up rules for normal, daily and explore. Tarotist stays on its persona prompt.
 // 第十二章与第十四章未改。1.0.3 只要求追问沿用牌位优先、正逆位和预测边界，不套普通占卜篇幅。

@@ -313,9 +313,9 @@ func scanReading(sc interface{ Scan(...any) error }) (map[string]any, error) {
 	var quota, first bool
 	var created, updated time.Time
 	var deleted *time.Time
-	var drawMode, themeKey, businessDate, targetDate string
+	var drawMode, themeKey, businessDate, targetDate, deckCode string
 	var skipDetect bool
-	err := sc.Scan(&id, &userID, &typ, &question, &spreadID, &tarotistID, &status, &cards, &interpretation, &vendor, &model, &fail, &quota, &first, &created, &updated, &deleted, &drawMode, &themeKey, &businessDate, &targetDate, &skipDetect)
+	err := sc.Scan(&id, &userID, &typ, &question, &spreadID, &tarotistID, &status, &cards, &interpretation, &vendor, &model, &fail, &quota, &first, &created, &updated, &deleted, &drawMode, &themeKey, &businessDate, &targetDate, &skipDetect, &deckCode)
 	if err != nil {
 		return nil, err
 	}
@@ -330,7 +330,7 @@ func scanReading(sc interface{ Scan(...any) error }) (map[string]any, error) {
 		"interpretation": interpretation, "vendor_name": vendor, "model_name": model, "fail_reason": fail,
 		"quota_consumed": quota, "first_experience": first, "created_at": created, "updated_at": updated, "deleted_at": deleted,
 		"draw_mode": drawMode, "theme_key": themeKey, "business_date": businessDate, "target_date": targetDate,
-		"skip_detect": skipDetect, "progress": label, "continue": next,
+		"skip_detect": skipDetect, "deck_code": deckCode, "progress": label, "continue": next,
 	}
 	attachReadingPreview(item)
 	attachConversationMeta(item, "")
