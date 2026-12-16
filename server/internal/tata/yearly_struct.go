@@ -104,8 +104,8 @@ func parseYearlyModel(raw string, houses, seasons []drawnCard) (yearlyDetail, er
 	return detail, nil
 }
 
-// yearlyDeliveryIssues reports the V1.7 checks the backend must make.
-// Overview must break into natural paragraphs. Season text must not name a palace.
+// yearlyDeliveryIssues reports the V1.11 checks the backend must make.
+// Each palace body is five paragraphs and each season body is seven, split by a blank line.
 func yearlyDeliveryIssues(detail yearlyDetail) []string {
 	var issues []string
 	if !strings.Contains(detail.ThemeBody, "\n") {
@@ -114,13 +114,38 @@ func yearlyDeliveryIssues(detail yearlyDetail) []string {
 	if len(detail.Letter) > 1 {
 		issues = append(issues, "寄语只留一个短自然段")
 	}
+	for _, line := range detail.Houses {
+		if n := len(bodyParagraphs(line.MainReading)); n != 5 {
+			issues = append(issues, fmt.Sprintf("第%d宫正文是 %d 段，必须正好五段", line.Position, n))
+		}
+	}
 	for _, line := range detail.Seasons {
 		body := line.ThemeTitle + line.MainReading + line.Opportunity + line.ActionAdvice
+		if n := len(bodyParagraphs(line.MainReading)); n != 7 {
+			issues = append(issues, fmt.Sprintf("%s正文是 %d 段，必须正好七段", seasonName(line.Position), n))
+		}
 		if seasonCitesPalace(body) {
 			issues = append(issues, seasonName(line.Position)+"正文写了宫位来源，不要出现宫位编号或宫名")
 		}
 	}
 	return issues
+}
+
+// bodyParagraphs splits a body on blank lines. A single newline stays inside one paragraph.
+func bodyParagraphs(text string) []string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil
+	}
+	var out []string
+	for _, part := range strings.Split(text, "\n\n") {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func seasonName(position int) string {
@@ -590,7 +615,7 @@ func demoYearlyDocument() (string, bool) {
 	palace := func(n int, title string) yearlyPalaceInput {
 		return yearlyPalaceInput{
 			Number: n, ThemeTitle: title,
-			Main: hanPad(350),
+			Main: blankParas(5),
 		}
 	}
 	palaces := make([]yearlyPalaceInput, 12)
@@ -602,7 +627,7 @@ func demoYearlyDocument() (string, bool) {
 	season := func(name, title string, related []int) yearlySeasonInput {
 		return yearlySeasonInput{
 			Season: name, ThemeTitle: title, Related: related,
-			Main: hanPad(650),
+			Main: blankParas(7),
 		}
 	}
 	spring := season("春", "定下能开始的方向", []int{10})
@@ -627,6 +652,14 @@ func demoYearlyDocument() (string, bool) {
 		return "", false
 	}
 	return string(raw), true
+}
+
+func blankParas(n int) string {
+	parts := make([]string, n)
+	for i := range parts {
+		parts[i] = hanPad(40)
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func hanPad(n int) string {

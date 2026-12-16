@@ -4058,7 +4058,7 @@ paths:
         解锁后三步：rhythm（十二宫）→ domains（四季）→ generate。step 指出当前步。出生资料仍可写，但不是一步，也不进入解读。
         新客户端在本地洗牌、切牌、逐张翻开，抽满后再调抽牌接口，一次提交整组 cards。十二宫 12 张，四季 4 张。orientation 原样保存：upright 正位，reversed 逆位。再次进入、生成报告和分享都读这一份，不会改方向。牌面图只有正位一张，逆位由客户端按 orientation 转 180 度。
         旧客户端仍可一次抽一张。mode=pick 配 numbers 时，正逆位由服务端写成 upright。
-        新报告按 V1.10 读取：主题用 theme_title、theme_subtitle、keywords；总览用 theme_body 的自然段，overview_title 为 null；十二宫和四季用 readings 按段展示，不要把换行合并成一段，也不要给机会、挑战、建议单独加小标题。related_palaces 不要渲染，也不要据此显示宫位标签。寄语用 letter.title、letter.paragraphs、letter.sign，新报告的寄语只有一段。正文不设字数下限。
+        新报告按 V1.11 读取：主题用 theme_title、theme_subtitle、keywords；总览用 theme_body 的自然段，overview_title 为 null；十二宫 readings 为正文五段，四季 readings 为正文七段，段间保留空行，不要并成一段，也不要给机会、挑战、建议单独加小标题。related_palaces 不要渲染，也不要据此显示宫位标签。寄语用 letter.title、letter.paragraphs、letter.sign，只有一段。正文不设字数下限。
         兼容旧报告、新界面不要再画的字段：advice（新报告为空数组）、energy（新报告不返回）、share_blessing（两段寄语拼在一起）、牌上的 summary（等于第一段正文）。旧报告可能没有 theme_subtitle、overview_title、readings，这些字段为 null 或不出现。
         演示：`?demo=1`/`ready` 返回已生成短样例（非 LLM 全文），`?demo=locked` 返回未解锁卖点页；或临时配置 `reports.demo=true`（默认 false；开启后不再读 yearly_reports.report，正式环境禁止长期开启）。
       parameters:

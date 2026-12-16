@@ -116,7 +116,7 @@ func (a *App) yearlyOverview(ctx context.Context, run *jobRun, uid int64, year i
 func (a *App) yearlyPalaces(ctx context.Context, run *jobRun, uid int64, year int, system, cards, overview string) ([]yearlyPalaceDoc, error) {
 	var all []yearlyPalaceDoc
 	for n := 1; n <= 12; n++ {
-		ask := fmt.Sprintf("%s\n已接受的总览：\n%s\n%s\n本次只生成第%d宫。只输出 JSON：{\"palaces\":[这一宫]}。含 palace_number、theme_title、main_reading、opportunity_challenge、action_advice。\n读者要能找到这一宫的独特判断、牌面依据、一个能辨认的生活细节，以及会改变判断的条件。最后三宫和前三宫同一标准。不得把总览已经展开的判断再解释一遍，最多留一句很短的衔接。opportunity_challenge 和 action_advice 只有 main_reading 完全没写到、且确有额外依据时才填，否则必须是空字符串。不要写成一件要做的事。写清楚就停，不要为了变长扩写。",
+		ask := fmt.Sprintf("%s\n已接受的总览：\n%s\n%s\n本次只生成第%d宫。只输出 JSON：{\"palaces\":[这一宫]}。含 palace_number、theme_title、main_reading、opportunity_challenge、action_advice。\nmain_reading 必须正好五个自然段，段与段之间空一行。每段讲清一个判断和它的原因或后果，不要小标题，不要序号，不要把一句话单独成段。五个段落讲透两个彼此相关的判断，第九到十二宫和前面各宫同一标准。不得把总览或相邻宫已经展开的判断再写一遍。opportunity_challenge 和 action_advice 只有 main_reading 完全没写到、且确有额外依据时才填，否则必须是空字符串。不要用重复凑满五段。",
 			cards, overview, palaceBrief(all), n)
 		var one yearlyPalaceDoc
 		err := a.yearlyModule(ctx, run, uid, year, system, ask, 4096, func(raw string) error {
@@ -138,7 +138,7 @@ func (a *App) yearlyPalaces(ctx context.Context, run *jobRun, uid int64, year in
 func (a *App) yearlySeasonText(ctx context.Context, run *jobRun, uid int64, year int, system, cards, overview string, palaces []yearlyPalaceDoc) ([]yearlySeasonDoc, error) {
 	var lines []yearlySeasonDoc
 	for _, name := range []string{"春", "夏", "秋", "冬"} {
-		ask := fmt.Sprintf("%s\n已接受的总览：\n%s\n已接受的十二宫正文：\n%s\n%s\n本次只生成%s季。只输出 JSON：{\"seasons\":[这一季]}。含 season、theme_title、main_reading、opportunity_challenge、action_advice、related_palaces。\n选这一季最重要的变化写透：进入本季时什么还不确定，当季牌为什么让它重要，用一个具体场景分清进展和停滞，以及这会影响接下来哪项选择。拿掉季节名之后如果放到任意一季都成立，就按本季的牌和上一季留下的条件重写。标题和正文不要出现宫位编号、宫名或来源牌的交叉说明。related_palaces 只放编号，没有就给空数组。不要大段复述十二宫。opportunity_challenge 和 action_advice 没有超出正文的新内容就给空字符串。写清楚就停，不要为了变长扩写，不要拆成逐月预测。",
+		ask := fmt.Sprintf("%s\n已接受的总览：\n%s\n已接受的十二宫正文：\n%s\n%s\n本次只生成%s季。只输出 JSON：{\"seasons\":[这一季]}。含 season、theme_title、main_reading、opportunity_challenge、action_advice、related_palaces。\nmain_reading 必须正好七个自然段，段与段之间空一行。七段分别写这一季的主导倾向、起点或前期条件、最相关的现实情境、容易误读的细节、发展后的影响、可以分辨的不同走向、季末仍要观察的事。顺序可以调整，不要写成七句提纲，不要把一句话单独成段。拿掉季节名之后如果放到任意一季都成立，就按本季的牌重写。标题和正文不要出现宫位名、宫位编号或其他牌名。related_palaces 只放编号。不要大段复述十二宫。opportunity_challenge 和 action_advice 没有超出正文的新内容就给空字符串。不要用重复凑满七段，不要拆成逐月预测。",
 			cards, overview, palaceFull(palaces), seasonBrief(lines), name)
 		var one yearlySeasonDoc
 		err := a.yearlyModule(ctx, run, uid, year, system, ask, 4096, func(raw string) error {
@@ -210,7 +210,7 @@ func (a *App) reviewYearlyPalaces(ctx context.Context, run *jobRun, uid int64, y
 		if err != nil {
 			return nil, err
 		}
-		ask := fmt.Sprintf("%s\n已接受的总览：\n%s\n待复核宫位：\n%s\n本次只生成第%d宫。若这一宫已经有独特判断、牌面依据、生活细节和会改变判断的条件，原样返回。否则只补这个缺口。总览已经展开的判断删掉，最多留一句衔接。opportunity_challenge 和 action_advice 如果只是重复正文或布置一件要做的事，改成空字符串。不要为了变长扩写。只输出 JSON：{\"palaces\":[这一宫]}。",
+		ask := fmt.Sprintf("%s\n已接受的总览：\n%s\n待复核宫位：\n%s\n本次只生成第%d宫。main_reading 必须正好五个自然段，段间空一行。若已经是五段且每段有不同判断，只修正空段、重复段和总览里已经写过的句子。opportunity_challenge 和 action_advice 如果只是重复正文或布置一件要做的事，改成空字符串。不要用重复凑段。只输出 JSON：{\"palaces\":[这一宫]}。",
 			cards, overview, string(raw), line.Number)
 		var one yearlyPalaceDoc
 		err = a.yearlyModule(ctx, run, uid, year, system, ask, 4096, func(text string) error {
@@ -237,7 +237,7 @@ func (a *App) reviewYearlySeasons(ctx context.Context, run *jobRun, uid int64, y
 		if err != nil {
 			return nil, err
 		}
-		ask := fmt.Sprintf("%s\n已接受的总览：\n%s\n已接受的十二宫正文：\n%s\n待复核这一季：\n%s\n本次只生成%s季。若拿掉季节名之后放到任意一季都成立，按本季的牌和上一季留下的条件重写。删掉宫位编号、宫名和来源牌说明。删掉大段复述十二宫的句子。opportunity_challenge 和 action_advice 如果只是重复正文或布置一件要做的事，改成空字符串。已经写清的判断保留，不要为了变长扩写。只输出 JSON：{\"seasons\":[这一季]}。",
+		ask := fmt.Sprintf("%s\n已接受的总览：\n%s\n已接受的十二宫正文：\n%s\n待复核这一季：\n%s\n本次只生成%s季。main_reading 必须正好七个自然段，段间空一行。若拿掉季节名之后放到任意一季都成立，按本季的牌重写。删掉宫位名、其他牌名和大段复述十二宫的句子。不要把七段写成七句提纲。opportunity_challenge 和 action_advice 如果只是重复正文，改成空字符串。不要用重复凑段。只输出 JSON：{\"seasons\":[这一季]}。",
 			cards, overview, palaceFull(palaces), string(raw), line.Season)
 		var one yearlySeasonDoc
 		err = a.yearlyModule(ctx, run, uid, year, system, ask, 4096, func(text string) error {
@@ -270,6 +270,9 @@ func onePalace(raw string, n int) (yearlyPalaceDoc, error) {
 	if strings.TrimSpace(line.Title) == "" || strings.TrimSpace(line.Main) == "" {
 		return yearlyPalaceDoc{}, fmt.Errorf("第%d宫正文为空", n)
 	}
+	if npara := len(bodyParagraphs(line.Main)); npara != 5 {
+		return yearlyPalaceDoc{}, fmt.Errorf("第%d宫正文是 %d 段，必须正好五段，段间空一行", n, npara)
+	}
 	return line, nil
 }
 
@@ -286,6 +289,9 @@ func oneSeason(raw, name string) (yearlySeasonDoc, error) {
 	}
 	if strings.TrimSpace(line.Title) == "" || strings.TrimSpace(line.Main) == "" {
 		return yearlySeasonDoc{}, fmt.Errorf("%s正文为空", name)
+	}
+	if npara := len(bodyParagraphs(line.Main)); npara != 7 {
+		return yearlySeasonDoc{}, fmt.Errorf("%s正文是 %d 段，必须正好七段，段间空一行", name, npara)
 	}
 	if seasonCitesPalace(line.Title + line.Main + line.Opportunity + line.Action) {
 		return yearlySeasonDoc{}, fmt.Errorf("%s正文写了宫位来源", name)

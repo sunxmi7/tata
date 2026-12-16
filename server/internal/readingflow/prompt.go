@@ -14,8 +14,8 @@ import (
 const InterpretRulesVersion = "interpret-rules-1.0.5"
 
 // YearlyRulesVersion pins the yearly-report rules. They are not part of the short-reading pack.
-// 《塔塔年度运势牌阵解读规则》V1.10：每次只写一个单元，每宫每季单独写完，寄语只留一个短段。不设字数下限。
-const YearlyRulesVersion = "yearly-rules-1.10.0"
+// 《塔塔年度运势牌阵解读规则》V1.11：每宫正文五段，每季正文七段，段间空一行。不设字数下限。
+const YearlyRulesVersion = "yearly-rules-1.11.0"
 
 // FollowupRulesVersion pins follow-up rules for normal, daily and explore. Tarotist stays on its persona prompt.
 // 第十二章与第十四章未改。1.0.3 只要求追问沿用牌位优先、正逆位和预测边界，不套普通占卜篇幅。
