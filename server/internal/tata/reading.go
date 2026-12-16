@@ -1629,8 +1629,21 @@ func (a *App) appDeleteReading(w http.ResponseWriter, r *http.Request) error {
 	if err := a.ownReading(r.Context(), id, uid, ""); err != nil {
 		return err
 	}
-	_, err = a.Store.Exec(r.Context(), `UPDATE readings SET deleted_at=now(), updated_at=now() WHERE id=$1 AND deleted_at IS NULL`, id)
+	tx, err := a.Store.Begin(r.Context())
 	if err != nil {
+		return err
+	}
+	defer tx.Rollback(r.Context())
+	tag, err := tx.Exec(r.Context(), `UPDATE readings SET deleted_at=now(), updated_at=now() WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL`, id, uid)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() > 0 {
+		if err := writeAudit(r.Context(), tx.Exec, uid, "delete", "reading", fmtID(id), "", "app_user"); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(r.Context()); err != nil {
 		return err
 	}
 	writeOK(w, true)

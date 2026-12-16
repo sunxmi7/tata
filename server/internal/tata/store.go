@@ -1483,7 +1483,7 @@ COMMENT ON TABLE idempotency IS '写接口幂等键。';
 	return s.backfillAIUsagePrices(ctx)
 }
 
-// migrateAuditTrail 补网络访问日志、模型调用审计，以及审计行不可改删。
+// migrateAuditTrail 补网络访问日志、模型调用审计，以及 audit_log、access_logs、ai_call_logs 不可改删。
 // 业务库账号仍可插入；删除和更新由触发器拒绝。真正的角色隔离要在数据库权限上再收一层。
 func (s *Store) migrateAuditTrail(ctx context.Context) error {
 	_, err := s.Exec(ctx, `
@@ -1534,6 +1534,9 @@ CREATE TRIGGER access_logs_no_mutation BEFORE UPDATE OR DELETE ON access_logs
   FOR EACH ROW EXECUTE FUNCTION forbid_audit_mutation();
 DROP TRIGGER IF EXISTS ai_call_logs_no_mutation ON ai_call_logs;
 CREATE TRIGGER ai_call_logs_no_mutation BEFORE UPDATE OR DELETE ON ai_call_logs
+  FOR EACH ROW EXECUTE FUNCTION forbid_audit_mutation();
+DROP TRIGGER IF EXISTS audit_log_no_mutation ON audit_log;
+CREATE TRIGGER audit_log_no_mutation BEFORE UPDATE OR DELETE ON audit_log
   FOR EACH ROW EXECUTE FUNCTION forbid_audit_mutation();
 `)
 	return err
@@ -1892,15 +1895,20 @@ func (s *Store) audit(ctx context.Context, operatorID int64, action, objectType,
 }
 
 func (s *Store) auditAs(ctx context.Context, operatorID int64, action, objectType, objectID, detail, actorKind string) {
+	if err := writeAudit(ctx, s.Exec, operatorID, action, objectType, objectID, detail, actorKind); err != nil {
+		log.Printf("audit: %v", err)
+	}
+}
+
+// writeAudit 追加一行审计。调用方决定失败是否中断；auditAs 只把错误打到日志。
+func writeAudit(ctx context.Context, exec func(context.Context, string, ...any) (tagResult, error), operatorID int64, action, objectType, objectID, detail, actorKind string) error {
 	if actorKind == "" {
 		actorKind = "operator"
 	}
-	_, err := s.Exec(ctx, `INSERT INTO audit_log(operator_id, action, object_type, object_id, detail, actor_kind, client_ip, trace_id)
+	_, err := exec(ctx, `INSERT INTO audit_log(operator_id, action, object_type, object_id, detail, actor_kind, client_ip, trace_id)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
 		operatorID, action, objectType, objectID, detail, actorKind, ipFrom(ctx), traceFrom(ctx))
-	if err != nil {
-		log.Printf("audit: %v", err)
-	}
+	return err
 }
 
 func (s *Store) encrypt(plain string) ([]byte, error) {

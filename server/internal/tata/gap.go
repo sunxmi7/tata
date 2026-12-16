@@ -113,8 +113,9 @@ func (a *App) claimed(r *http.Request, kind, value string) bool {
 
 func (a *App) appWechat(w http.ResponseWriter, r *http.Request) {
 	var req wechatAuthBody
+	account := ""
 	fail := func(msg string) {
-		a.recordAuth(r.Context(), "app_user", 0, "login_fail", "", "wechat")
+		a.recordAuth(r.Context(), "app_user", 0, "login_fail", account, "wechat")
 		writeErr(w, r, http.StatusOK, msg)
 	}
 	if err := decode(r, &req); err != nil {
@@ -126,6 +127,7 @@ func (a *App) appWechat(w http.ResponseWriter, r *http.Request) {
 		fail(err.Error())
 		return
 	}
+	account = strings.TrimSpace(prof.ID)
 	mergeWeChatHints(&prof, req)
 	var id int64
 	var cancelled *time.Time
@@ -182,8 +184,9 @@ func (a *App) appApple(w http.ResponseWriter, r *http.Request) {
 		DeviceID      string `json:"device_id"`
 		Platform      string `json:"platform"`
 	}
+	account := ""
 	fail := func(msg string) {
-		a.recordAuth(r.Context(), "app_user", 0, "login_fail", "", "apple")
+		a.recordAuth(r.Context(), "app_user", 0, "login_fail", account, "apple")
 		writeErr(w, r, http.StatusOK, msg)
 	}
 	if err := decode(r, &req); err != nil {
@@ -195,6 +198,7 @@ func (a *App) appApple(w http.ResponseWriter, r *http.Request) {
 		fail(err.Error())
 		return
 	}
+	account = strings.TrimSpace(sub)
 	var id int64
 	var cancelled *time.Time
 	var merged *int64
@@ -293,6 +297,29 @@ func (a *App) appBindWechat(w http.ResponseWriter, r *http.Request) error {
 	return a.bindWithConfirm(w, r, bindSpec{kind: "wechat", value: prof.ID, wechat: prof})
 }
 
+func cancelAuditDetail(email, openid, apple, phone *string) (string, error) {
+	detail := map[string]string{}
+	put := func(key string, v *string) {
+		if v == nil {
+			return
+		}
+		s := strings.TrimSpace(*v)
+		if s == "" {
+			return
+		}
+		detail[key] = s
+	}
+	put("email", email)
+	put("wechat_openid", openid)
+	put("apple_sub", apple)
+	put("phone", phone)
+	raw, err := json.Marshal(detail)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
 func (a *App) appCancel(w http.ResponseWriter, r *http.Request) error {
 	uid, err := a.appActor(r)
 	if err != nil {
@@ -305,6 +332,10 @@ func (a *App) appCancel(w http.ResponseWriter, r *http.Request) error {
 	if err := a.Store.QueryRow(r.Context(), `SELECT email, wechat_openid, apple_sub, phone FROM app_users WHERE id=$1 AND cancelled_at IS NULL`, uid).Scan(&email, &openid, &apple, &phone); err != nil {
 		return biz("账号已注销")
 	}
+	detail, err := cancelAuditDetail(email, openid, apple, phone)
+	if err != nil {
+		return err
+	}
 	claim := func(kind string, v *string) {
 		if v == nil || *v == "" {
 			return
@@ -316,8 +347,22 @@ func (a *App) appCancel(w http.ResponseWriter, r *http.Request) error {
 	claim("apple", apple)
 	claim("phone", phone)
 	a.claimDevices(r.Context(), uid)
-	_, err = a.Store.Exec(r.Context(), `UPDATE app_users SET cancelled_at=now(), email=NULL, wechat_openid=NULL, apple_sub=NULL, phone=NULL, password_hash=NULL WHERE id=$1`, uid)
+	tx, err := a.Store.Begin(r.Context())
 	if err != nil {
+		return err
+	}
+	defer tx.Rollback(r.Context())
+	if err := writeAudit(r.Context(), tx.Exec, uid, "account_cancel", "app_user", fmtID(uid), detail, "app_user"); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(r.Context(), `UPDATE app_users SET cancelled_at=now(), email=NULL, wechat_openid=NULL, apple_sub=NULL, phone=NULL, password_hash=NULL WHERE id=$1 AND cancelled_at IS NULL`, uid)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return biz("账号已注销")
+	}
+	if err := tx.Commit(r.Context()); err != nil {
 		return err
 	}
 	_, _ = a.Store.Exec(r.Context(), `UPDATE refresh_tokens SET revoked=true WHERE audience='app' AND subject_id=$1`, uid)
