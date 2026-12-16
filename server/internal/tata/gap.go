@@ -113,13 +113,17 @@ func (a *App) claimed(r *http.Request, kind, value string) bool {
 
 func (a *App) appWechat(w http.ResponseWriter, r *http.Request) {
 	var req wechatAuthBody
+	fail := func(msg string) {
+		a.recordAuth(r.Context(), "app_user", 0, "login_fail", "", "wechat")
+		writeErr(w, r, http.StatusOK, msg)
+	}
 	if err := decode(r, &req); err != nil {
-		writeErr(w, r, http.StatusOK, "请求字段不正确")
+		fail("请求字段不正确")
 		return
 	}
 	prof, err := a.wechatIdentity(r.Context(), req.Code)
 	if err != nil {
-		writeErr(w, r, http.StatusOK, err.Error())
+		fail(err.Error())
 		return
 	}
 	mergeWeChatHints(&prof, req)
@@ -130,30 +134,30 @@ func (a *App) appWechat(w http.ResponseWriter, r *http.Request) {
 	err = a.Store.QueryRow(r.Context(), `SELECT id, cancelled_at, merged_into FROM app_users WHERE wechat_openid=$1`, prof.ID).Scan(&id, &cancelled, &merged)
 	if err != nil {
 		if a.claimed(r, "wechat", prof.ID) {
-			writeErr(w, r, http.StatusOK, "该微信已注销，不能重复注册")
+			fail("该微信已注销，不能重复注册")
 			return
 		}
 		err = a.Store.QueryRow(r.Context(), `INSERT INTO app_users(wechat_openid) VALUES ($1) RETURNING id`, prof.ID).Scan(&id)
 		if err != nil {
-			writeErr(w, r, http.StatusOK, "微信登录失败")
+			fail("微信登录失败")
 			return
 		}
 		created = true
 	}
 	if cancelled != nil {
-		writeErr(w, r, http.StatusOK, "账号已注销")
+		fail("账号已注销")
 		return
 	}
 	if merged != nil {
-		writeErr(w, r, http.StatusOK, "账号已合并")
+		fail("账号已合并")
 		return
 	}
 	if err := a.rememberLoginDevice(r.Context(), id, req.DeviceID); err != nil {
-		writeErr(w, r, http.StatusOK, "注册赠送记录失败")
+		fail("注册赠送记录失败")
 		return
 	}
 	if err := a.finishRegistration(r.Context(), id, created); err != nil {
-		writeErr(w, r, http.StatusOK, "注册赠送记录失败")
+		fail("注册赠送记录失败")
 		return
 	}
 	a.captureRegisterIP(r, id, created)
@@ -166,6 +170,7 @@ func (a *App) appWechat(w http.ResponseWriter, r *http.Request) {
 	a.bindInvite(r.Context(), id, req.DeviceID, req.InviteCode, req.InviteSource)
 	access, _ := a.signAccess("app", id, "")
 	settled := a.settleQuestionStart(r, id)
+	a.recordAuth(r.Context(), "app_user", id, "login", fmtID(id), "wechat")
 	writeOK(w, map[string]any{"accessToken": access, "id": id, "reward_consumed": settled, "reward_note": T(r.Context(), wechatQuotaNote)})
 }
 
@@ -177,13 +182,17 @@ func (a *App) appApple(w http.ResponseWriter, r *http.Request) {
 		DeviceID      string `json:"device_id"`
 		Platform      string `json:"platform"`
 	}
+	fail := func(msg string) {
+		a.recordAuth(r.Context(), "app_user", 0, "login_fail", "", "apple")
+		writeErr(w, r, http.StatusOK, msg)
+	}
 	if err := decode(r, &req); err != nil {
-		writeErr(w, r, http.StatusOK, "请求字段不正确")
+		fail("请求字段不正确")
 		return
 	}
 	sub, err := a.appleIdentity(r.Context(), req.IdentityToken)
 	if err != nil {
-		writeErr(w, r, http.StatusOK, err.Error())
+		fail(err.Error())
 		return
 	}
 	var id int64
@@ -193,30 +202,30 @@ func (a *App) appApple(w http.ResponseWriter, r *http.Request) {
 	err = a.Store.QueryRow(r.Context(), `SELECT id, cancelled_at, merged_into FROM app_users WHERE apple_sub=$1`, sub).Scan(&id, &cancelled, &merged)
 	if err != nil {
 		if a.claimed(r, "apple", sub) {
-			writeErr(w, r, http.StatusOK, "该苹果账号已注销，不能重复注册")
+			fail("该苹果账号已注销，不能重复注册")
 			return
 		}
 		err = a.Store.QueryRow(r.Context(), `INSERT INTO app_users(apple_sub) VALUES ($1) RETURNING id`, sub).Scan(&id)
 		if err != nil {
-			writeErr(w, r, http.StatusOK, "苹果登录失败")
+			fail("苹果登录失败")
 			return
 		}
 		created = true
 	}
 	if cancelled != nil {
-		writeErr(w, r, http.StatusOK, "账号已注销")
+		fail("账号已注销")
 		return
 	}
 	if merged != nil {
-		writeErr(w, r, http.StatusOK, "账号已合并")
+		fail("账号已合并")
 		return
 	}
 	if err := a.rememberLoginDevice(r.Context(), id, req.DeviceID); err != nil {
-		writeErr(w, r, http.StatusOK, "注册赠送记录失败")
+		fail("注册赠送记录失败")
 		return
 	}
 	if err := a.finishRegistration(r.Context(), id, created); err != nil {
-		writeErr(w, r, http.StatusOK, "注册赠送记录失败")
+		fail("注册赠送记录失败")
 		return
 	}
 	a.captureRegisterIP(r, id, created)
@@ -231,6 +240,7 @@ func (a *App) appApple(w http.ResponseWriter, r *http.Request) {
 	a.applyDeviceForfeit(r.Context(), id, req.DeviceID)
 	a.bindInvite(r.Context(), id, req.DeviceID, req.InviteCode, req.InviteSource)
 	access, _ := a.signAccess("app", id, "")
+	a.recordAuth(r.Context(), "app_user", id, "login", fmtID(id), "apple")
 	writeOK(w, map[string]any{"accessToken": access, "id": id, "login": "apple"})
 }
 
@@ -749,6 +759,14 @@ func ensureUserTurn(ctx context.Context, ex execer, readingID, turn int64, text 
 	return err
 }
 
+func followupFail(turn int64, err error) map[string]any {
+	msg := "生成失败，可重试，未重新扣额度"
+	if inspectionBlocked(err) {
+		msg = contentRefusal
+	}
+	return map[string]any{"turn_id": turn, "error": msg, "cards_unchanged": true, "bubbles": []string{}}
+}
+
 func (a *App) answerFollowup(ctx context.Context, readingID, uid, turn int64, text string) (map[string]any, error) {
 	var cards *string
 	if err := a.Store.QueryRow(ctx, `SELECT cards FROM readings WHERE id=$1`, readingID).Scan(&cards); err != nil {
@@ -764,7 +782,7 @@ func (a *App) answerFollowup(ctx context.Context, readingID, uid, turn int64, te
 	ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "followup", ChargeKey: "followup:" + fmtID(turn)})
 	output, err := a.generateFollowupText(ctx, readingID, system, prompt, text)
 	if err != nil {
-		return map[string]any{"turn_id": turn, "error": "生成失败，可重试，未重新扣额度", "cards_unchanged": true, "bubbles": []string{}}, nil
+		return followupFail(turn, err), nil
 	}
 	return a.storeFollowupAnswer(ctx, readingID, turn, text, output)
 }
@@ -786,7 +804,7 @@ func (a *App) answerFollowupStreaming(ctx context.Context, readingID, uid, turn 
 	ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "followup", ChargeKey: "followup:" + fmtID(turn)})
 	output, err := a.generateFollowupText(ctx, readingID, system, prompt, text)
 	if err != nil {
-		return map[string]any{"turn_id": turn, "error": "生成失败，可重试，未重新扣额度", "cards_unchanged": true, "bubbles": []string{}}, nil
+		return followupFail(turn, err), nil
 	}
 	if onChunk != nil && output != "" {
 		emit, pending := consumeFollowupStream("", output)

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/url"
 	"strings"
 	"time"
@@ -1476,7 +1477,66 @@ COMMENT ON TABLE idempotency IS '写接口幂等键。';
 	if err != nil {
 		return err
 	}
+	if err := s.migrateAuditTrail(ctx); err != nil {
+		return err
+	}
 	return s.backfillAIUsagePrices(ctx)
+}
+
+// migrateAuditTrail 补网络访问日志、模型调用审计，以及审计行不可改删。
+// 业务库账号仍可插入；删除和更新由触发器拒绝。真正的角色隔离要在数据库权限上再收一层。
+func (s *Store) migrateAuditTrail(ctx context.Context) error {
+	_, err := s.Exec(ctx, `
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS client_ip TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS trace_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE ai_jobs ADD COLUMN IF NOT EXISTS trace_id TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS access_logs (
+  id BIGSERIAL PRIMARY KEY,
+  trace_id TEXT NOT NULL,
+  client_ip TEXT NOT NULL DEFAULT '',
+  user_agent TEXT NOT NULL DEFAULT '',
+  method TEXT NOT NULL,
+  path TEXT NOT NULL,
+  status INT NOT NULL,
+  cost_ms INT NOT NULL,
+  user_id BIGINT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS access_logs_trace_idx ON access_logs (trace_id);
+CREATE TABLE IF NOT EXISTS ai_call_logs (
+  id BIGSERIAL PRIMARY KEY,
+  trace_id TEXT NOT NULL,
+  llm_request_id TEXT NOT NULL DEFAULT '',
+  client_ip TEXT NOT NULL DEFAULT '',
+  user_id BIGINT,
+  reading_id BIGINT,
+  job_id BIGINT,
+  task TEXT NOT NULL DEFAULT '',
+  vendor_name TEXT NOT NULL DEFAULT '',
+  model_name TEXT NOT NULL DEFAULT '',
+  user_query TEXT NOT NULL DEFAULT '',
+  prompt TEXT NOT NULL DEFAULT '',
+  model_reply TEXT NOT NULL DEFAULT '',
+  content_audit TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL,
+  error_text TEXT NOT NULL DEFAULT '',
+  cost_ms INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ai_call_logs_trace_idx ON ai_call_logs (trace_id);
+CREATE OR REPLACE FUNCTION forbid_audit_mutation() RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'audit row is append-only';
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS access_logs_no_mutation ON access_logs;
+CREATE TRIGGER access_logs_no_mutation BEFORE UPDATE OR DELETE ON access_logs
+  FOR EACH ROW EXECUTE FUNCTION forbid_audit_mutation();
+DROP TRIGGER IF EXISTS ai_call_logs_no_mutation ON ai_call_logs;
+CREATE TRIGGER ai_call_logs_no_mutation BEFORE UPDATE OR DELETE ON ai_call_logs
+  FOR EACH ROW EXECUTE FUNCTION forbid_audit_mutation();
+`)
+	return err
 }
 
 // backfillAIUsagePrices 给历史 ai_usages 补 vendor_id 与按 model_prices 算出的金额。
@@ -1828,8 +1888,19 @@ func (s *Store) ensureOperator(ctx context.Context, user, pass, role string) err
 }
 
 func (s *Store) audit(ctx context.Context, operatorID int64, action, objectType, objectID, detail string) {
-	_, _ = s.Exec(ctx, `INSERT INTO audit_log(operator_id, action, object_type, object_id, detail) VALUES ($1,$2,$3,$4,$5)`,
-		operatorID, action, objectType, objectID, detail)
+	s.auditAs(ctx, operatorID, action, objectType, objectID, detail, "operator")
+}
+
+func (s *Store) auditAs(ctx context.Context, operatorID int64, action, objectType, objectID, detail, actorKind string) {
+	if actorKind == "" {
+		actorKind = "operator"
+	}
+	_, err := s.Exec(ctx, `INSERT INTO audit_log(operator_id, action, object_type, object_id, detail, actor_kind, client_ip, trace_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		operatorID, action, objectType, objectID, detail, actorKind, ipFrom(ctx), traceFrom(ctx))
+	if err != nil {
+		log.Printf("audit: %v", err)
+	}
 }
 
 func (s *Store) encrypt(plain string) ([]byte, error) {

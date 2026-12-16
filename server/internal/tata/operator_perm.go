@@ -54,7 +54,7 @@ func adminModuleOf(path string) string {
 		return adminModuleAI
 	case "readings", "ledger", "messages", "calendar", "wishlists", "feedback":
 		return adminModuleRecords
-	case "users", "operators", "audit", "account-merges", "onboarding":
+	case "users", "operators", "audit", "account-merges", "onboarding", "security":
 		return adminModuleAccounts
 	case "iap", "grants", "memberships", "redeem-codes", "invites", "registration-gifts", "quota-lots", "yearly-qualifications":
 		return adminModulePay

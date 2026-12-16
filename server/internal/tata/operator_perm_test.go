@@ -37,6 +37,7 @@ func TestAdminModuleOf(t *testing.T) {
 		"/api/admin/v1/iap/revenue":           adminModuleStats,
 		"/api/admin/v1/operators/2":           adminModuleAccounts,
 		"/api/admin/v1/audit":                 adminModuleAccounts,
+		"/api/admin/v1/security/trace/x":      adminModuleAccounts,
 		"/api/admin/v1/account-merges":        adminModuleAccounts,
 		"/api/admin/v1/iap/skus":              adminModulePay,
 		"/api/admin/v1/grants":                adminModulePay,

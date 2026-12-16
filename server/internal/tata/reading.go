@@ -254,21 +254,25 @@ func (a *App) appLogin(w http.ResponseWriter, r *http.Request) {
 		DeviceID     string `json:"device_id"`
 		Platform     string `json:"platform"`
 	}
+	fail := func(account, msg string) {
+		a.recordAuth(r.Context(), "app_user", 0, "login_fail", account, msg)
+		writeErr(w, r, http.StatusOK, msg)
+	}
 	if err := decode(r, &req); err != nil {
-		writeErr(w, r, http.StatusOK, "请求字段不正确")
+		fail("", "请求字段不正确")
 		return
 	}
 	if req.Email == "" || req.Code == "" {
-		writeErr(w, r, http.StatusOK, "邮箱和验证码必填")
+		fail(normalizeEmail(req.Email), "邮箱和验证码必填")
 		return
 	}
 	email := normalizeEmail(req.Email)
 	if !validLoginEmail(email) {
-		writeErr(w, r, http.StatusOK, "邮箱不正确")
+		fail(email, "邮箱不正确")
 		return
 	}
 	if err := a.matchEmailCode(r.Context(), "login", email, req.Code); err != nil {
-		writeErr(w, r, http.StatusOK, err.Error())
+		fail(email, err.Error())
 		return
 	}
 	var id int64
@@ -277,33 +281,33 @@ func (a *App) appLogin(w http.ResponseWriter, r *http.Request) {
 	err := a.Store.QueryRow(r.Context(), `SELECT id, cancelled_at FROM app_users WHERE lower(email)=lower($1) AND merged_into IS NULL`, email).Scan(&id, &cancelled)
 	if errors.Is(err, sql.ErrNoRows) {
 		if a.claimed(r, "email", email) {
-			writeErr(w, r, http.StatusOK, "该邮箱已注销，不能重复注册")
+			fail(email, "该邮箱已注销，不能重复注册")
 			return
 		}
 		err = a.Store.QueryRow(r.Context(), `INSERT INTO app_users(email) VALUES ($1) RETURNING id`, email).Scan(&id)
 		if err != nil {
 			err = a.Store.QueryRow(r.Context(), `SELECT id, cancelled_at FROM app_users WHERE lower(email)=lower($1) AND merged_into IS NULL`, email).Scan(&id, &cancelled)
 			if err != nil {
-				writeErr(w, r, http.StatusOK, "邮箱登录失败")
+				fail(email, "邮箱登录失败")
 				return
 			}
 		} else {
 			created = true
 		}
 	} else if err != nil {
-		writeErr(w, r, http.StatusOK, "邮箱登录失败")
+		fail(email, "邮箱登录失败")
 		return
 	}
 	if cancelled != nil {
-		writeErr(w, r, http.StatusOK, "账号已注销")
+		fail(email, "账号已注销")
 		return
 	}
 	if err := a.rememberLoginDevice(r.Context(), id, req.DeviceID); err != nil {
-		writeErr(w, r, http.StatusOK, "注册赠送记录失败")
+		fail(email, "注册赠送记录失败")
 		return
 	}
 	if err := a.finishRegistration(r.Context(), id, created); err != nil {
-		writeErr(w, r, http.StatusOK, "注册赠送记录失败")
+		fail(email, "注册赠送记录失败")
 		return
 	}
 	a.captureRegisterIP(r, id, created)
@@ -316,6 +320,7 @@ func (a *App) appLogin(w http.ResponseWriter, r *http.Request) {
 	a.bindInvite(r.Context(), id, req.DeviceID, req.InviteCode, req.InviteSource)
 	access, _ := a.signAccess("app", id, "")
 	settled := a.settleQuestionStart(r, id)
+	a.recordAuth(r.Context(), "app_user", id, "login", fmtID(id), "email")
 	writeOK(w, map[string]any{"accessToken": access, "id": id, "login": "email", "reward_consumed": settled, "needs_confirm": false})
 }
 
