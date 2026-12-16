@@ -141,8 +141,9 @@ func (a *App) yearlyDraw(w http.ResponseWriter, r *http.Request, kind string) er
 		return err
 	}
 	var req struct {
-		Mode    string `json:"mode"`
-		Numbers []int  `json:"numbers"`
+		Mode    string          `json:"mode"`
+		Numbers []int           `json:"numbers"`
+		Cards   json.RawMessage `json:"cards"`
 	}
 	if err := decode(r, &req); err != nil {
 		return err
@@ -152,6 +153,10 @@ func (a *App) yearlyDraw(w http.ResponseWriter, r *http.Request, kind string) er
 	}
 	if err := a.ensureYearlyRow(r.Context(), uid, year, ""); err != nil {
 		return err
+	}
+	// 新客户端抽满后一次提交 cards。有这个字段就只校验保存，不走随机抽牌。
+	if yearlyCardsFieldPresent(req.Cards) {
+		return a.yearlyDrawClientCards(w, r, uid, year, kind, strings.TrimSpace(req.Mode), req.Cards)
 	}
 	row, err := a.loadYearlyRow(r.Context(), uid, year)
 	if err != nil {
@@ -220,6 +225,174 @@ func (a *App) yearlyDraw(w http.ResponseWriter, r *http.Request, kind string) er
 		col = "domain_cards"
 	}
 	if _, err := a.Store.Exec(r.Context(), `UPDATE yearly_reports SET `+col+`=$1 WHERE user_id=$2 AND year=$3`, mustJSON(cards), uid, year); err != nil {
+		return err
+	}
+	view, err := a.buildYearlyReport(r.Context(), uid, year, r)
+	if err != nil {
+		return err
+	}
+	writeOK(w, view)
+	return nil
+}
+
+// yearlyClientCard is one face the App already flipped. Number follows the
+// existing 1–78 numerology order. Position and orientation are the client's.
+type yearlyClientCard struct {
+	Number      int    `json:"number"`
+	Position    int    `json:"position"`
+	Orientation string `json:"orientation"`
+}
+
+func yearlyCardsFieldPresent(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	return s != "" && s != "null"
+}
+
+// acceptYearlyClientCards checks a full spread and builds the stored cards.
+// Names and position names come from the server. Orientation is kept as sent.
+// A validation error is returned before any write.
+func acceptYearlyClientCards(raw json.RawMessage, positions []position) ([]drawnCard, error) {
+	var cards []yearlyClientCard
+	if err := json.Unmarshal(raw, &cards); err != nil {
+		return nil, bizCode("yearly_cards_invalid", "牌面数据异常")
+	}
+	n := len(positions)
+	if len(cards) != n {
+		if n == 12 {
+			return nil, bizCode("yearly_cards_count", "十二宫必须提交 12 张牌")
+		}
+		return nil, bizCode("yearly_cards_count", "四季必须提交 4 张牌")
+	}
+	all := deck()
+	seenNum := map[int]bool{}
+	seenPos := map[int]bool{}
+	out := make([]drawnCard, n)
+	for _, card := range cards {
+		if card.Number < 1 || card.Number > 78 {
+			return nil, bizCode("yearly_cards_number", "灵数须为 1 到 78 的整数")
+		}
+		if seenNum[card.Number] {
+			return nil, bizCode("yearly_cards_duplicate", "灵数不能重复")
+		}
+		seenNum[card.Number] = true
+		ori := strings.TrimSpace(card.Orientation)
+		if ori != "upright" && ori != "reversed" {
+			return nil, bizCode("yearly_cards_orientation", "正逆位不正确")
+		}
+		if card.Position < 1 || card.Position > n || seenPos[card.Position] {
+			return nil, bizCode("yearly_cards_position", "牌位必须从 1 连续排列且不能重复")
+		}
+		seenPos[card.Position] = true
+		def := all[card.Number-1]
+		pos := positions[card.Position-1]
+		out[card.Position-1] = drawnCard{
+			Position:     pos.Index,
+			PositionName: pos.Name,
+			CardID:       def.ID,
+			Name:         def.Name,
+			Orientation:  ori,
+			Number:       card.Number,
+		}
+	}
+	return out, nil
+}
+
+// decideYearlyClientCards says whether to write the submitted spread.
+// An identical full set is reused. A different full set is rejected.
+// A partial old draw is completed only when every saved card still matches.
+func decideYearlyClientCards(kind string, existing, submitted []drawnCard) (bool, error) {
+	if len(existing) == 0 {
+		return true, nil
+	}
+	if len(existing) >= len(submitted) {
+		if len(existing) == len(submitted) && yearlySameDraw(existing, submitted) {
+			return false, nil
+		}
+		if kind == "rhythm" {
+			return false, bizCode("yearly_cards_fixed", "十二宫牌已固定")
+		}
+		return false, bizCode("yearly_cards_fixed", "四季牌已固定")
+	}
+	if yearlyPartialMatches(existing, submitted) {
+		return true, nil
+	}
+	return false, bizCode("yearly_cards_partial", "已有抽牌进度，不能覆盖已保存的牌面")
+}
+
+func yearlySameDraw(existing, submitted []drawnCard) bool {
+	if len(existing) != len(submitted) {
+		return false
+	}
+	return yearlyPartialMatches(existing, submitted)
+}
+
+func yearlyPartialMatches(existing, submitted []drawnCard) bool {
+	byPos := make(map[int]drawnCard, len(submitted))
+	for _, card := range submitted {
+		byPos[card.Position] = card
+	}
+	for _, card := range existing {
+		got, ok := byPos[card.Position]
+		if !ok || got.CardID != card.CardID || got.Orientation != card.Orientation {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) yearlyDrawClientCards(w http.ResponseWriter, r *http.Request, uid int64, year int, kind, mode string, raw json.RawMessage) error {
+	if mode != "" && mode != "normal" && mode != "pick" {
+		return biz("抽牌方式不正确")
+	}
+	var positions []position
+	col := "rhythm_cards"
+	switch kind {
+	case "rhythm":
+		positions = yearlyHousePositions
+	case "domains":
+		positions = yearlySeasonPositions
+		col = "domain_cards"
+	default:
+		return biz("抽牌步骤不正确")
+	}
+	submitted, err := acceptYearlyClientCards(raw, positions)
+	if err != nil {
+		return err
+	}
+	tx, err := a.Store.Begin(r.Context())
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(r.Context())
+	var rhythmJSON, domainJSON string
+	err = tx.QueryRow(r.Context(), `SELECT COALESCE(rhythm_cards,''), COALESCE(domain_cards,'')
+		FROM yearly_reports WHERE user_id=$1 AND year=$2 FOR UPDATE`, uid, year).Scan(&rhythmJSON, &domainJSON)
+	if err != nil {
+		return err
+	}
+	if kind == "domains" {
+		if err := checkYearlySpread(mustDraw(rhythmJSON), yearlyHousePositions, map[int]bool{}); err != nil {
+			return biz("请先抽完十二宫牌阵")
+		}
+	}
+	existingRaw := rhythmJSON
+	if kind == "domains" {
+		existingRaw = domainJSON
+	}
+	existing, err := loadYearlyDrawn(existingRaw)
+	if err != nil {
+		return err
+	}
+	save, err := decideYearlyClientCards(kind, existing, submitted)
+	if err != nil {
+		return err
+	}
+	if save {
+		if _, err := tx.Exec(r.Context(), `UPDATE yearly_reports SET `+col+`=$1 WHERE user_id=$2 AND year=$3`, mustJSON(submitted), uid, year); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(r.Context()); err != nil {
 		return err
 	}
 	view, err := a.buildYearlyReport(r.Context(), uid, year, r)

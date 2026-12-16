@@ -39,7 +39,7 @@ info:
     语言偏好**不上云**（无 `profile.locale`）。客户端本地保存；App 请求携带 **`Accept-Language`**（推荐 `zh-Hans`、`zh-Hant`、`en`、`ja`、`ko`），亦可传 **`X-Language`**。未带头或无法识别时按 **`zh-Hans`**。服务端用该头查 `server/internal/tata/i18n/*.json`（简体原文为 key），本地化错误 `message`、额度提示、状态/类型标签、牌名、牌组名、预设问题和固定空状态文案；用户协议与隐私政策正文读 `server/internal/tata/legal/*.md`。运营 CMS（帮助正文、活动详情、占卜师文案）和 AI 解读原文仍按入库语言返回。`error_code` 不随语言变化。
 
     ## 未配置的价格、验单与占位
-    - 种子 SKU（金额单位分，启动时按价目表写回）：`sub_month` 1990 / `tarot.himoou.member.month`，开通额度 100；`sub_year` 8800 / `tarot.himoou.member.year`，开通额度 1500，`is_recommended=true`。`pack_quota_20/60/100` 为 2000/6000/10000，额度 50/160/300，商品号 `tarot.himoou.limit.20/60/100`。`unlock_yearly` 1990 / `tarot.himoou.annual.19.9`。四套单牌共用 `tarot.himoou.tarot.6.6`（680），四套打包 `tarot.himoou.tarot.12`（1200）。年度畅享不单独售卖，包含在年卡里。未配置字段保持 null，不编造。
+    - 种子 SKU（金额单位分，启动时按价目表写回）：`sub_month` 1990 / `tarot.himoou.member.month`；`sub_year` 8800 / `tarot.himoou.member.year`，`is_recommended=true`。`pack_quota_20/60/100` 为 2000/6000/10000，商品号 `tarot.himoou.limit.20/60/100`。大约解读次数 `quota_grant` 和实际额度 `actual_quota` 不由种子写入，只在价位里改。`unlock_yearly` 1990 / `tarot.himoou.annual.19.9`。四套单牌共用 `tarot.himoou.tarot.6.6`（680），四套打包 `tarot.himoou.tarot.12`（1200）。年度畅享不单独售卖，包含在年卡里。未配置字段保持 null，不编造。
     - `quota_settings.quota_cost` 现为会员每次扣额度的单价，默认为 null。未配置时会员扣费停住：`quota_outcome=quota_cost_unconfigured`，不猜测单次消耗。
     - IAP：订阅发放写入统一 `quota_balance`（累加）；`quota_pack` 仅会员可买；`consumable_pack` 已停用。
     - 注册奖励已下线。免费用户扣费顺序：今日免费（全局 1 次）→ 邀请奖励 → 人工补发 → 开通会员。会员只扣统一额度。
@@ -51,7 +51,7 @@ info:
 
     1. **登录。** `POST /api/app/v1/auth/login`（或微信、苹果登录）取 `data.accessToken`。之后 Header 写 `Authorization: Bearer <accessToken>`（Bearer 后有一个空格）。缺失或无效为 HTTP 401，`message` 为「未登录或令牌无效」，`error_code=unauthorized`。
     2. **开关。** `GET /api/app/v1/iap/config` 不需要登录。只看 `data.alipay_enabled`。为 false 时不要展示支付宝，prepay 与 query 都会返回「支付宝未配置」。`channels` 里出现 `alipay` 只说明服务端认识这个渠道。
-    3. **商品。** `GET /api/app/v1/iap/skus` 不需要登录。下单用返回的 `code`（种子月卡 `sub_month`，1990 分，`quota_grant=100`；年卡 `sub_year`，8800 分，`quota_grant=1500`）。价格以本接口为准。`price_currency` 必须是 CNY。`quota_grant` 为 null 时，付款后 `credit_status=amount_unconfigured`，不加额度。非会员列表没有 `quota_pack`。
+    3. **商品。** `GET /api/app/v1/iap/skus` 不需要登录。下单用返回的 `code`（种子月卡 `sub_month`，1990 分；年卡 `sub_year`，8800 分）。`quota_grant` 和 `actual_quota` 不由种子写入。价格以本接口为准。`price_currency` 必须是 CNY。`quota_grant` 为 null 时，付款后 `credit_status=amount_unconfigured`，不加额度。非会员列表没有 `quota_pack`。
     4. **预下单。** `POST /api/app/v1/iap/alipay/prepay`，JSON 里传 `sku_code`，或 `product_id`，或已有 pending 单的 `order_uuid`。单牌再传 `deck_code`，年运可传 `report_year`。成功时 `data.status=pending`，同时 `data.order_str` 已经能拉起。`status=pending` 不是「支付确认中」。拿到非空 `order_str` 后马上交给 `PayTask.payV2`，不要先查单。不要解码、重排、改金额或自己签名。`total_amount` 是元，两位小数字符串，只用于展示；实付以 `order_str` 内已签名的金额为准。
     5. **查单。** 用户从支付宝回来之后再 `POST /api/app/v1/iap/alipay/query`（`order_uuid` 或 `out_trade_no`）。客户端 SDK 的结果码不发放权益。拉起之前查到 `trade_status=TRADE_NOT_EXIST` 是正常的：`code=0`、`fulfilled=false`、没有 `order`，表示支付宝里还没有这笔交易。不要显示成支付确认中，也不要因此不调用 `PayTask.payV2`。
        - 未支付：`fulfilled=false`，有 `trade_status`（如 `WAIT_BUYER_PAY`、`TRADE_NOT_EXIST`），没有 `order`。
@@ -2553,7 +2553,7 @@ paths:
         grant_result：granted 本次入账；already_processed 这笔已经处理过，不重复发放；pending_confirm 待确认；failed 见上，不是外层 code=1。
         credit_status=deferred 表示下一期尚未开始，grant_result 仍是 granted。credit_status=amount_unconfigured 表示发放量未配置，不加额度。
         单牌只解锁订单上的 deck_code。打包解锁建单时冻住的 deck_codes。年运解锁建单时记下的 report_year，跨年入账也用这一年。
-        年卡和年度畅享是同一个订阅商品。非会员购买月卡或年卡立即生效。已有月卡或年卡时可以连续购买月卡或年卡，每一笔都排在已有档期后面，不会覆盖上一笔。pending_sku_kind 与 pending_expires_at 是下一档；queue 按生效顺序列出全部未开始的档期。下一档额度和年卡牌组在当前会员到期后才生效，credit_status=deferred。iOS 与支付宝相同。
+        年卡和年度畅享是同一个订阅商品。非会员购买月卡或年卡立即生效。已有月卡或年卡时可以连续购买，不会覆盖正在生效的一档。pending_sku_kind 与 pending_expires_at 是下一档；queue 按生效顺序列出全部未开始的档期。下一档额度和年卡牌组在当前会员到期后才生效，credit_status=deferred。支付宝和兑换码按商品周期接在上一档后面。苹果再买时，排队截止只用票据的 expiresDate，不再把上一档截止加上一个周期；票据到期不晚于已经排到的截止时间时，不新增档期，credit_status=none，verify_message 为「票据有效期未超过当前会员」。
         额度包、会员或升级入账只在响应里带 entitlements，不自动继续挂起的占卜，也不再次扣费或写牌。响应里没有 resumed_tasks。
         线上没有 POST /readings/{id}/paywall，不要调用。用户点「继续」时重新请求当时被拦住的接口，解读是 POST /readings/{id}/interpret 或 /interpret/stream。额度够了会扣费并生成；不够仍是 code=1，data.paywall=true，data.kept=true，data.generated=false。
       requestBody:
@@ -2768,12 +2768,12 @@ paths:
         只返回 enabled=true。kind 可按类型过滤：month_subscription、year_subscription、quota_pack、yearly_unlock、deck_*。
         每条带 purchase_ready。为 false 时不要拉起购买：商品未启用、没有 App Store 商品号、价格未配置或不是 CNY、会员或额度包没有发放量、单牌或打包没有牌组列表。
         非会员隐藏 `quota_pack`。年卡隐藏 `yearly_unlock`（年卡免费解锁）。月卡和非会员都返回 `yearly_unlock`，可以购买。牌组不在此目录（走 `/deck-shop`）。
-        会员字段要点：`is_recommended`（年卡种子 true）、`quota_grant`（月 100 / 年 1500，null 前端不展示且验单不入账）、
+        会员字段要点：`is_recommended`（年卡种子 true）、`quota_grant`（大约解读次数，给 App 展示，不由种子写入）、`actual_quota`（实际额度，入账并扣使用量，不由种子写入；未配置时回退 quota_grant）、
         年卡 `benefits` 含 `campaign_perk`（`body` 取 `copy`，种子 `copy_status=ready`）；月卡不含 `campaign_perk`。
         种子已填价目表金额（分）和 App Store 商品号。
         Android 支付宝下单用 `code` 作为 POST /iap/alipay/prepay 的 sku_code。
         `price_amount_minor` 单位是分，`price_currency` 必须为 CNY。客户端不要另写价格。
-        `quota_grant` 是到账额度；为 null 时付款后 credit_status=amount_unconfigured，不加额度。
+        `quota_grant` 是大约解读次数。到账看 `actual_quota`，未配置时才用 `quota_grant`。两者都空时付款后 credit_status=amount_unconfigured，不加额度。
         只有 `product_id` 下单时，服务端按 `app_store_product_id` 查找，不按 `play_product_id`。
       parameters:
         - name: kind
@@ -4185,8 +4185,23 @@ paths:
       operationId: appYearlyRhythm
       summary: 年运抽十二宫牌阵
       description: |
-        mode=normal 或不传 numbers 随机一张。mode=pick 时 numbers 为 1 到剩余宫数个、1–78 且不重复的数字，按顺序落入接下来的宫位。
-        未翻开的牌不会下发。同一套内不能重复。抽满 12 张后不可再抽。响应 rhythm_cards 与 house_cards 同为已翻开的牌。
+        两条抽牌方式。抽牌接口本身不扣费。
+
+        新客户端：本地洗牌、切牌、逐张翻开，抽满后点「确认牌面」，一次提交 mode=pick 和 cards（12 张）。逐张翻牌期间不要调这个接口。
+        服务端按 number、position、orientation 原样保存，不重新抽牌、不改牌位、不改正逆位。牌名和牌图用编号匹配，宫位名用 position 匹配。
+        number 为 1–78：1 是愚者，card_id = number - 1。1–22 为大阿尔卡纳（9 是力量，12 是正义），其后依次是权杖、圣杯、宝剑、星币，每种从王牌到国王。
+        同一套内编号不能重复。position 必须是 1 到 12 各一次。orientation 只能是 upright 或 reversed。
+        cards 存在但内容不合法时直接返回业务错误，不会改成随机抽牌。校验失败不写库。
+
+        重复提交同一组牌返回已保存结果。牌面已固定后提交不同牌面返回 error_code=yearly_cards_fixed，不覆盖。
+        旧记录如果只抽了一部分：提交的整组里，已保存的每一张牌号和正逆位都一致时，补齐其余牌位；有任何一张不同则 error_code=yearly_cards_partial，不覆盖。旧的 numbers 方式仍可继续抽剩余牌位。
+        请求超时后用 GET /yearly-reports/{year} 取已保存牌面。
+
+        错误码：yearly_cards_count、yearly_cards_number、yearly_cards_duplicate、yearly_cards_position、yearly_cards_orientation、yearly_cards_invalid、yearly_cards_fixed、yearly_cards_partial。业务失败仍是 HTTP 200、code=1。
+
+        旧客户端：mode=normal 或不传 numbers 时随机一张。mode=pick 时 numbers 为 1 到剩余宫数个、1–78 且不重复的数字，按顺序落入接下来的宫位，正逆位由服务端写成 upright。抽满 12 张后不可再抽。
+
+        响应 rhythm_cards 与 house_cards 相同，都是已保存的牌面和 orientation。未提交前为空数组。
       parameters:
         - $ref: '#/components/parameters/Authorization'
         - $ref: '#/components/parameters/PathId'
@@ -4197,13 +4212,32 @@ paths:
             schema:
               $ref: '#/components/schemas/YearlyDrawBody'
             examples:
-              成功:
-                summary: 抽取十二宫牌
+              旧版随机一张:
+                summary: 旧客户端随机抽一张
                 value:
                   mode: normal
+              确认十二宫:
+                summary: 新客户端一次提交 12 张，正逆位以客户端为准
+                value:
+                  mode: pick
+                  cards:
+                    - {number: 1, position: 1, orientation: upright}
+                    - {number: 2, position: 2, orientation: reversed}
+                    - {number: 3, position: 3, orientation: upright}
+                    - {number: 4, position: 4, orientation: reversed}
+                    - {number: 5, position: 5, orientation: upright}
+                    - {number: 6, position: 6, orientation: reversed}
+                    - {number: 7, position: 7, orientation: upright}
+                    - {number: 8, position: 8, orientation: reversed}
+                    - {number: 9, position: 9, orientation: upright}
+                    - {number: 10, position: 10, orientation: reversed}
+                    - {number: 11, position: 11, orientation: upright}
+                    - {number: 12, position: 12, orientation: reversed}
       responses:
         '200':
-          description: data 为 YearlyReport。
+          description: |
+            data 为 YearlyReport。rhythm_cards 与 house_cards 相同。
+            上面这组请求保存后，第 2 张仍是魔术师逆位，重新进入和生成报告都读这组牌。
           content:
             application/json:
               schema:
@@ -4215,6 +4249,40 @@ paths:
                           data:
                             $ref: '#/components/schemas/YearlyReport'
                   - $ref: '#/components/schemas/ErrorEnvelope'
+              examples:
+                十二宫已保存:
+                  summary: 正逆位与请求一致
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      step: domains
+                      house_cards:
+                        - {position: 1, position_name: 自我, card_id: 0, name: 愚者, orientation: upright, number: 1}
+                        - {position: 2, position_name: 财富, card_id: 1, name: 魔术师, orientation: reversed, number: 2}
+                        - {position: 3, position_name: 沟通, card_id: 2, name: 女祭司, orientation: upright, number: 3}
+                        - {position: 4, position_name: 家庭, card_id: 3, name: 女皇, orientation: reversed, number: 4}
+                        - {position: 5, position_name: 创造, card_id: 4, name: 皇帝, orientation: upright, number: 5}
+                        - {position: 6, position_name: 日常, card_id: 5, name: 教皇, orientation: reversed, number: 6}
+                        - {position: 7, position_name: 伴侣, card_id: 6, name: 恋人, orientation: upright, number: 7}
+                        - {position: 8, position_name: 深层, card_id: 7, name: 战车, orientation: reversed, number: 8}
+                        - {position: 9, position_name: 远行, card_id: 8, name: 力量, orientation: upright, number: 9}
+                        - {position: 10, position_name: 事业, card_id: 9, name: 隐者, orientation: reversed, number: 10}
+                        - {position: 11, position_name: 社群, card_id: 10, name: 命运之轮, orientation: upright, number: 11}
+                        - {position: 12, position_name: 潜意识, card_id: 11, name: 正义, orientation: reversed, number: 12}
+                      rhythm_cards:
+                        - {position: 1, position_name: 自我, card_id: 0, name: 愚者, orientation: upright, number: 1}
+                        - {position: 2, position_name: 财富, card_id: 1, name: 魔术师, orientation: reversed, number: 2}
+                        - {position: 3, position_name: 沟通, card_id: 2, name: 女祭司, orientation: upright, number: 3}
+                        - {position: 4, position_name: 家庭, card_id: 3, name: 女皇, orientation: reversed, number: 4}
+                        - {position: 5, position_name: 创造, card_id: 4, name: 皇帝, orientation: upright, number: 5}
+                        - {position: 6, position_name: 日常, card_id: 5, name: 教皇, orientation: reversed, number: 6}
+                        - {position: 7, position_name: 伴侣, card_id: 6, name: 恋人, orientation: upright, number: 7}
+                        - {position: 8, position_name: 深层, card_id: 7, name: 战车, orientation: reversed, number: 8}
+                        - {position: 9, position_name: 远行, card_id: 8, name: 力量, orientation: upright, number: 9}
+                        - {position: 10, position_name: 事业, card_id: 9, name: 隐者, orientation: reversed, number: 10}
+                        - {position: 11, position_name: 社群, card_id: 10, name: 命运之轮, orientation: upright, number: 11}
+                        - {position: 12, position_name: 潜意识, card_id: 11, name: 正义, orientation: reversed, number: 12}
         '401':
           $ref: '#/components/responses/Unauthorized'
   /api/app/v1/yearly-reports/{id}/domains:
@@ -4223,9 +4291,17 @@ paths:
       operationId: appYearlyDomains
       summary: 年运抽四季牌阵
       description: |
-        十二宫抽满后，一次翻开下一季。四季和十二宫可以出现同一张牌。四季内部不能重复。
-        mode=pick 时 numbers 为 1 到剩余季数个、1–78 且不重复的数字。抽满 4 张后不可再抽。
-        响应 domain_cards 与 season_cards 同为已翻开的牌。
+        十二宫抽满后才能抽四季。四季和十二宫可以出现同一张牌，四季内部编号不能重复。抽牌接口本身不扣费。
+
+        新客户端抽满 4 张后一次提交 mode=pick 和 cards。规则与十二宫相同：按客户端的编号、牌位、正逆位保存，不重新抽牌。
+        position 必须是 1 到 4。牌名按 number 匹配，季节名按 position 匹配（1 春、2 夏、3 秋、4 冬）。
+        重复提交相同内容返回原结果。已固定后提交不同牌面返回 yearly_cards_fixed。已有部分进度且与提交不一致时返回 yearly_cards_partial，不覆盖。
+        cards 不合法时返回 yearly_cards_count、yearly_cards_number、yearly_cards_duplicate、yearly_cards_position、yearly_cards_orientation 或 yearly_cards_invalid，不写库，也不降级成随机抽牌。
+        十二宫未抽完返回「请先抽完十二宫牌阵」。
+
+        旧客户端仍可用 mode=normal 随机一张，或 mode=pick 加 numbers。pick 的正逆位由服务端写成 upright。
+
+        响应 domain_cards 与 season_cards 相同。生成报告、再次进入和分享都读这组已保存的牌面与 orientation。
       parameters:
         - $ref: '#/components/parameters/Authorization'
         - $ref: '#/components/parameters/PathId'
@@ -4236,13 +4312,24 @@ paths:
             schema:
               $ref: '#/components/schemas/YearlyDrawBody'
             examples:
-              成功:
-                summary: 抽取四季牌
+              旧版随机一张:
+                summary: 旧客户端随机抽一张
                 value:
                   mode: normal
+              确认四季:
+                summary: 新客户端一次提交 4 张
+                value:
+                  mode: pick
+                  cards:
+                    - {number: 1, position: 1, orientation: upright}
+                    - {number: 16, position: 2, orientation: reversed}
+                    - {number: 35, position: 3, orientation: upright}
+                    - {number: 68, position: 4, orientation: reversed}
       responses:
         '200':
-          description: data 为 YearlyReport。
+          description: |
+            data 为 YearlyReport。domain_cards 与 season_cards 相同。
+            这组请求里夏是恶魔逆位，冬是星币四逆位。重新进入和生成报告后仍然是逆位。
           content:
             application/json:
               schema:
@@ -4254,6 +4341,24 @@ paths:
                           data:
                             $ref: '#/components/schemas/YearlyReport'
                   - $ref: '#/components/schemas/ErrorEnvelope'
+              examples:
+                四季已保存:
+                  summary: 正逆位与请求一致
+                  value:
+                    code: 0
+                    message: ''
+                    data:
+                      step: generate
+                      season_cards:
+                        - {position: 1, position_name: 春, card_id: 0, name: 愚者, orientation: upright, number: 1}
+                        - {position: 2, position_name: 夏, card_id: 15, name: 恶魔, orientation: reversed, number: 16}
+                        - {position: 3, position_name: 秋, card_id: 34, name: 权杖王后, orientation: upright, number: 35}
+                        - {position: 4, position_name: 冬, card_id: 67, name: 星币四, orientation: reversed, number: 68}
+                      domain_cards:
+                        - {position: 1, position_name: 春, card_id: 0, name: 愚者, orientation: upright, number: 1}
+                        - {position: 2, position_name: 夏, card_id: 15, name: 恶魔, orientation: reversed, number: 16}
+                        - {position: 3, position_name: 秋, card_id: 34, name: 权杖王后, orientation: upright, number: 35}
+                        - {position: 4, position_name: 冬, card_id: 67, name: 星币四, orientation: reversed, number: 68}
         '401':
           $ref: '#/components/responses/Unauthorized'
   /api/app/v1/yearly-reports/{id}/generate:
@@ -6165,7 +6270,10 @@ components:
           description: 牌名。
         orientation:
           type: string
-          description: upright 或 reversed。
+          description: upright 或 reversed。客户端 cards 提交的值会原样保存，查询、生成和分享都用这一份。
+        number:
+          type: integer
+          description: 客户端 cards 提交时的 1–78 编号。旧的逐张抽牌记录没有此字段。
         summary:
           type: string
           description: 兼容旧报告。新报告仍返回：十二宫等于 main_reading，四季等于那一段解释。旧报告只有这一句，没有 readings。新界面优先用 readings。报告未生成时没有此字段。
@@ -6230,10 +6338,32 @@ components:
         mode:
           type: string
           enum: ['', normal, pick]
+          description: 旧客户端 normal 随机一张，pick 配 numbers。新客户端提交 cards 时传 pick；有 cards 时不再随机抽牌。
         numbers:
           type: array
+          description: 旧客户端灵数，1–78。有 cards 时忽略。
           items:
             type: integer
+        cards:
+          type: array
+          description: 抽满后一次提交的完整牌面。十二宫 12 张，四季 4 张。有此字段时以客户端牌面为准。
+          items:
+            type: object
+            additionalProperties: false
+            required: [number, position, orientation]
+            properties:
+              number:
+                type: integer
+                minimum: 1
+                maximum: 78
+                description: 1–78。1 是愚者，card_id = number - 1。
+              position:
+                type: integer
+                description: 从 1 连续到牌阵张数，不能重复。宫位和季节名由服务端填写。
+              orientation:
+                type: string
+                enum: [upright, reversed]
+                description: upright 正位，reversed 逆位。
     DeckShop:
       type: object
       description: GET /deck-shop 的 data。价格单位是分。未登录时 bundle_owned 为 false，decks.unlocked 只反映公开状态。
@@ -6398,7 +6528,7 @@ components:
               description: 年卡牌组权益结束时间。
             pending:
               type: boolean
-              description: 已购下一档尚未开始。月卡或年卡再买月卡、年卡都一样。iOS 与支付宝相同。
+              description: 已购下一档尚未开始。苹果的截止时间是票据 expiresDate；支付宝和兑换码按商品周期接在上一档后面。
             pending_sku_kind:
               type: string
               description: 待生效档位。升年卡时为 year。没有则为空字符串。
@@ -7162,7 +7292,7 @@ components:
           description: UI 展示名。month→月度会员，year→年度会员。
         pending_sku_kind:
           type: string
-          description: 已有会员再买月卡或年卡且新周期未开始时为后买档位。没有待生效档位时不返回。iOS 与支付宝相同。
+          description: 已有会员再买且新周期未开始时为后买档位。没有待生效档期时不返回。苹果的截止时间是票据 expiresDate；支付宝和兑换码按商品周期接在上一档后面。
         pending_expires_at:
           type: string
           format: date-time
@@ -7413,7 +7543,11 @@ components:
         quota_grant:
           type: integer
           nullable: true
-          description: 会员开通赠送和额度补充包入账的额度，都进 quota_balance。种子月卡 100、年卡 1500。未配置为 null。年运和牌组为 null。
+          description: App 展示的大约解读次数。不参与扣费。配置了 actual_quota 时购买和兑换不按本列入账；未配置时仍按本列入账。不由种子写入，只在价位里改。未配置为 null。年运和牌组为 null。
+        actual_quota:
+          type: integer
+          nullable: true
+          description: 实际额度，进 quota_balance，使用量按 token 从这里扣。不由种子写入，只在价位里改。未配置时回退 quota_grant。年运和牌组为 null。
         is_recommended:
           type: boolean
           description: true 展示「推荐」角标；false 或不返回则不展示。种子年卡 true。
@@ -7434,7 +7568,7 @@ components:
           type: boolean
           description: |
             商品是否完整，可以拉起购买。需要已启用、有 App Store 商品号、价格大于 0、币种为空或 CNY。
-            月卡、年卡、额度包还要 quota_grant 大于 0。单牌和打包还要有牌组列表。年度畅享和附加牌组恒为 false。
+            月卡、年卡、额度包还要有可入账额度（actual_quota，未配置时用 quota_grant）。单牌和打包还要有牌组列表。年度畅享和附加牌组恒为 false。
         unit:
           type: string
           example: quota

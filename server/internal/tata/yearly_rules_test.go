@@ -182,3 +182,96 @@ func TestYearlyAcceptsSuggestedLengthMiss(t *testing.T) {
 		t.Fatal("one-paragraph overview should be split")
 	}
 }
+
+func TestAcceptYearlyClientCards(t *testing.T) {
+	raw := mustJSON([]yearlyClientCard{
+		{Number: 68, Position: 4, Orientation: "reversed"},
+		{Number: 16, Position: 2, Orientation: "reversed"},
+		{Number: 1, Position: 1, Orientation: "upright"},
+		{Number: 35, Position: 3, Orientation: "upright"},
+	})
+	got, err := acceptYearlyClientCards(json.RawMessage(raw), yearlySeasonPositions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 || got[0].Name != "愚者" || got[0].Orientation != "upright" || got[0].PositionName != "春" || got[0].Number != 1 {
+		t.Fatalf("spring: %#v", got[0])
+	}
+	if got[1].Name != "恶魔" || got[1].CardID != 15 || got[1].Orientation != "reversed" || got[1].PositionName != "夏" {
+		t.Fatalf("summer: %#v", got[1])
+	}
+	if got[2].Name != "权杖王后" || got[2].Orientation != "upright" || got[2].PositionName != "秋" {
+		t.Fatalf("autumn: %#v", got[2])
+	}
+	if got[3].Name != "星币四" || got[3].Orientation != "reversed" || got[3].PositionName != "冬" {
+		t.Fatalf("winter: %#v", got[3])
+	}
+	prompt := buildYearlyPrompt(2026, mustJSON(yearlyFixtureHouses()), mustJSON(got))
+	if !strings.Contains(prompt, "恶魔 逆位") || !strings.Contains(prompt, "星币四 逆位") || !strings.Contains(prompt, "愚者 正位") {
+		t.Fatalf("prompt dropped orientation: %s", prompt)
+	}
+
+	cases := []struct {
+		name string
+		raw  string
+		code string
+	}{
+		{"count", `[{"number":1,"position":1,"orientation":"upright"}]`, "yearly_cards_count"},
+		{"number", `[{"number":0,"position":1,"orientation":"upright"},{"number":2,"position":2,"orientation":"upright"},{"number":3,"position":3,"orientation":"upright"},{"number":4,"position":4,"orientation":"upright"}]`, "yearly_cards_number"},
+		{"duplicate", `[{"number":1,"position":1,"orientation":"upright"},{"number":1,"position":2,"orientation":"reversed"},{"number":3,"position":3,"orientation":"upright"},{"number":4,"position":4,"orientation":"upright"}]`, "yearly_cards_duplicate"},
+		{"position", `[{"number":1,"position":1,"orientation":"upright"},{"number":2,"position":2,"orientation":"upright"},{"number":3,"position":2,"orientation":"upright"},{"number":4,"position":4,"orientation":"upright"}]`, "yearly_cards_position"},
+		{"orientation", `[{"number":1,"position":1,"orientation":"sideways"},{"number":2,"position":2,"orientation":"upright"},{"number":3,"position":3,"orientation":"upright"},{"number":4,"position":4,"orientation":"upright"}]`, "yearly_cards_orientation"},
+		{"json", `{"number":1}`, "yearly_cards_invalid"},
+	}
+	for _, tc := range cases {
+		_, err := acceptYearlyClientCards(json.RawMessage(tc.raw), yearlySeasonPositions)
+		be, ok := err.(*bizError)
+		if !ok || be.code != tc.code {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+	}
+}
+
+func yearlyFixtureHouses() []drawnCard {
+	houses, _ := yearlyFixture()
+	return houses
+}
+
+func TestDecideYearlyClientCards(t *testing.T) {
+	submitted, err := acceptYearlyClientCards(json.RawMessage(mustJSON([]yearlyClientCard{
+		{Number: 1, Position: 1, Orientation: "upright"},
+		{Number: 16, Position: 2, Orientation: "reversed"},
+		{Number: 35, Position: 3, Orientation: "upright"},
+		{Number: 68, Position: 4, Orientation: "reversed"},
+	})), yearlySeasonPositions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save, err := decideYearlyClientCards("domains", nil, submitted)
+	if err != nil || !save {
+		t.Fatalf("empty: save=%v %v", save, err)
+	}
+	save, err = decideYearlyClientCards("domains", submitted, submitted)
+	if err != nil || save {
+		t.Fatalf("same: save=%v %v", save, err)
+	}
+	other := append([]drawnCard(nil), submitted...)
+	other[3].Orientation = "upright"
+	save, err = decideYearlyClientCards("domains", submitted, other)
+	be, ok := err.(*bizError)
+	if save || !ok || be.code != "yearly_cards_fixed" {
+		t.Fatalf("fixed: save=%v %v", save, err)
+	}
+	partial := submitted[:2]
+	save, err = decideYearlyClientCards("domains", partial, submitted)
+	if err != nil || !save {
+		t.Fatalf("continue: save=%v %v", save, err)
+	}
+	conflict := append([]drawnCard(nil), partial...)
+	conflict[0].Orientation = "reversed"
+	_, err = decideYearlyClientCards("domains", conflict, submitted)
+	be, ok = err.(*bizError)
+	if !ok || be.code != "yearly_cards_partial" {
+		t.Fatalf("partial: %v", err)
+	}
+}
