@@ -207,6 +207,7 @@ components:
           description: |
             稳定错误码，供客户端按码分支（不随语言变化）。有界推进中：
             已归类 unauthorized、invalid_request_body、invalid_path_id、reading_not_found、reading_deleted、reading_forbidden、internal；
+            年运整组提交另有 yearly_cards_count、yearly_cards_number、yearly_cards_duplicate、yearly_cards_position、yearly_cards_orientation、yearly_cards_invalid、yearly_cards_fixed、yearly_cards_partial。
             其余尚未归类的业务错误为空字符串，仅凭 message。
         data:
           nullable: true
@@ -8797,7 +8798,7 @@ paths:
       operationId: appYearlyReport
       summary: 年度运势
       description: |
-        必须登录。路径 id 为年份。年卡有效则 unlocked=true，并落 yearly_reports 行。月卡和非会员 unlocked=false，standalone_purchase=true，需购买 yearly_unlock。单独购买价格取已启用的 yearly_unlock SKU（种子 1990 分）。卖点四段取 app_config yearly.{year}.*，未填 content_status=pending。解锁后三步：rhythm（十二宫，一次一张）→ domains（四季，一次一张）→ generate。出生资料仍可写，但不是一步，也不进入解读。新报告按 V1.10 读取 theme_subtitle、theme_body、letter 和牌上的 readings。overview_title 为 null。readings 按自然段展示，related_palaces 不要渲染。寄语只有一段。正文不设字数下限。兼容旧报告、新界面不要再画的字段：advice、energy、share_blessing、牌上的 summary。
+        必须登录。路径 id 为年份。年卡有效则 unlocked=true，并落 yearly_reports 行。月卡和非会员 unlocked=false，standalone_purchase=true，需购买 yearly_unlock。单独购买价格取已启用的 yearly_unlock SKU（种子 1990 分）。卖点四段取 app_config yearly.{year}.*，未填 content_status=pending。解锁后三步：rhythm（十二宫）→ domains（四季）→ generate。新客户端抽满后一次提交 cards，orientation 原样保存，再次进入、生成和分享都不改方向。旧客户端仍可一次抽一张；mode=pick 配 numbers 时正逆位写成 upright。出生资料仍可写，但不是一步，也不进入解读。新报告按 V1.10 读取 theme_subtitle、theme_body、letter 和牌上的 readings。overview_title 为 null。readings 按自然段展示，related_palaces 不要渲染。寄语只有一段。正文不设字数下限。兼容旧报告、新界面不要再画的字段：advice、energy、share_blessing、牌上的 summary。
         演示：`?demo=1`/`ready` 返回短样例（非 LLM 全文）或 `?demo=locked`；也可临时配置 `reports.demo=true`（默认 false；正式环境禁止长期开启）。
       parameters:
         - $ref: "#/components/parameters/Authorization"
@@ -9041,7 +9042,7 @@ paths:
       operationId: appYearlyGenerate
       summary: 生成年度报告
       description: |
-        必须已抽完十二宫 12 + 四季 4。走 interpret 供应商生成，不编造。已生成则原样返回。
+        必须已抽完十二宫 12 + 四季 4。走 interpret 供应商生成，不编造，也不改已保存的牌面和正逆位。已生成则原样返回。
         JSON 等完整报告；打字机请用 `/generate/stream`，或本接口加 `Accept: text/event-stream` / `?stream=1`。
       parameters:
         - $ref: "#/components/parameters/Authorization"
