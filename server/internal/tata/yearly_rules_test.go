@@ -84,7 +84,7 @@ func TestParseYearlyModelMatchesDraw(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if detail.ThemeTitle != "在变化中，找到平衡" || detail.OverviewTitle != "" || len(detail.Keywords) != 3 || len(detail.Letter) != 2 || detail.LetterTitle != "写给这一年的你" {
+	if detail.ThemeTitle != "在变化中，找到平衡" || detail.OverviewTitle != "" || len(detail.Keywords) != 3 || len(detail.Letter) != 1 || detail.LetterTitle != "写给这一年的你" {
 		t.Fatalf("%#v", detail)
 	}
 	if detail.Houses[9].ThemeTitle != "深耕积累，稳步成长" || detail.Houses[9].Opportunity == "" || detail.Houses[9].SecondReading != "" || detail.Houses[0].Opportunity != "" {
@@ -118,7 +118,7 @@ func TestParseYearlyAcceptsStringLetterAndTrimsLongLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(detail.Letter) != 2 || strings.Contains(detail.Letter[0], "\n") || strings.Contains(detail.Letter[1], "\n") {
+	if len(detail.Letter) != 1 || strings.Contains(detail.Letter[0], "\n") {
 		t.Fatalf("letter: %#v", detail.Letter)
 	}
 	if got := detail.Houses[1].MainReading; !strings.Contains(got, "物质安全感可能波动") || !strings.Contains(got, "分开看") {
@@ -143,7 +143,7 @@ func TestBuildYearlyPromptUsesCardsNotBirth(t *testing.T) {
 	if strings.Contains(system, "整体叙事式解读") {
 		t.Fatalf("yearly system still uses short narrative form")
 	}
-	if !strings.Contains(system, "不以字数作为生成目标") || !strings.Contains(system, "opportunity_challenge") || !strings.Contains(system, "letter_content") || !strings.Contains(system, "不要输出 overview_title") {
+	if !strings.Contains(system, "不以字数作为生成目标") || !strings.Contains(system, "只写一个短自然段") || !strings.Contains(system, "opportunity_challenge") || !strings.Contains(system, "letter_content") || !strings.Contains(system, "不要输出 overview_title") {
 		t.Fatal("yearly system missing 1.3 rules")
 	}
 	if strings.Contains(system, "8–14 个汉字为宜") || strings.Contains(system, "建议 150–220 字") {

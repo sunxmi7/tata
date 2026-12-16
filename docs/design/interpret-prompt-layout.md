@@ -22,7 +22,7 @@
 | `readingflow/prompts/explore.md` | 探索；单张不扩写，多张且牌位完整才叠加深度，不设字数 |
 | `readingflow.InterpretRulesVersion` | `interpret-rules-1.0.5` |
 
-塔罗师仍用人设短提示（规则适用范围不含塔罗师）。年报不纳入短篇规则包，系统提示是 `readingflow/prompts/yearly.md`（`YearlySystem`，版本 `yearly-rules-1.7.0`），用户材料在 `buildYearlyPrompt`。生成前由 `validateYearlyCards` 核对 16 张牌。V1.7 沿用牌阵和字段，以解读完成度控制篇幅，不设字数下限；机会、挑战和建议只在有依据时写进 `opportunity_challenge` 和 `action_advice`。四季正文不写宫位编号或宫名。
+塔罗师仍用人设短提示（规则适用范围不含塔罗师）。年报不纳入短篇规则包，系统提示是 `readingflow/prompts/yearly.md`（`YearlySystem`，版本 `yearly-rules-1.10.0`），用户材料在 `buildYearlyPrompt`。生成前由 `validateYearlyCards` 核对 16 张牌。V1.10 每次只写一个单元，每宫每季单独写完，寄语只留一个短段，不设字数下限。四季正文不写宫位编号或宫名。
 
 追问（普通占卜、今日、明日、探索）使用 `readingflow/prompts/followup.md`（`FollowupSystem`，版本 `followup-rules-1.0.3`）。用户材料在 `buildFollowupPrompt`。追问不重新抽牌，一次追问只落成一条回复，不套用普通占卜的篇幅区间。塔罗师追问仍走人设提示，不套用这套追问规则。
 

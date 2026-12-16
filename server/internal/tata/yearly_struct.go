@@ -111,6 +111,9 @@ func yearlyDeliveryIssues(detail yearlyDetail) []string {
 	if !strings.Contains(detail.ThemeBody, "\n") {
 		issues = append(issues, "总览需要按观点自然分段")
 	}
+	if len(detail.Letter) > 1 {
+		issues = append(issues, "寄语只留一个短自然段")
+	}
 	for _, line := range detail.Seasons {
 		body := line.ThemeTitle + line.MainReading + line.Opportunity + line.ActionAdvice
 		if seasonCitesPalace(body) {
@@ -511,6 +514,17 @@ func demoYearlyReply(prompt string) (string, bool) {
 	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
 		return "", false
 	}
+	if seasonName, ok := demoSeasonName(prompt); ok {
+		all, _ := doc["seasons"].([]any)
+		for _, item := range all {
+			row, _ := item.(map[string]any)
+			if row["season"] == seasonName {
+				body, err := json.Marshal(map[string]any{"seasons": []any{item}})
+				return string(body), err == nil
+			}
+		}
+		return "", false
+	}
 	switch {
 	case strings.Contains(prompt, "本次只生成年度总览"):
 		raw, err := json.Marshal(map[string]any{
@@ -543,13 +557,25 @@ func demoYearlyReply(prompt string) (string, bool) {
 	}
 }
 
-func demoPalaceSpan(prompt string) (int, int, bool) {
-	from, to := 0, 0
-	_, err := fmt.Sscanf(sliceAfter(prompt, "本次只生成第"), "%d宫到第%d宫", &from, &to)
-	if err != nil || from < 1 || to < from {
-		return 0, 0, false
+func demoSeasonName(prompt string) (string, bool) {
+	for _, name := range []string{"春", "夏", "秋", "冬"} {
+		if strings.Contains(prompt, "本次只生成"+name+"季") {
+			return name, true
+		}
 	}
-	return from, to, true
+	return "", false
+}
+
+func demoPalaceSpan(prompt string) (int, int, bool) {
+	rest := sliceAfter(prompt, "本次只生成第")
+	from, to := 0, 0
+	if _, err := fmt.Sscanf(rest, "%d宫到第%d宫", &from, &to); err == nil && from >= 1 && to >= from {
+		return from, to, true
+	}
+	if _, err := fmt.Sscanf(rest, "%d宫", &from); err == nil && from >= 1 {
+		return from, from, true
+	}
+	return 0, 0, false
 }
 
 func sliceAfter(s, mark string) string {
@@ -594,7 +620,7 @@ func demoYearlyDocument() (string, bool) {
 			season("冬", "把这一年慢慢收束", nil),
 		},
 		"letter_title":   "写给这一年的你",
-		"letter_content": hanPad(80) + "\n" + hanPad(70),
+		"letter_content": "这一年先看清已经松动的部分，再决定把力气放在哪里。",
 	}
 	raw, err := json.Marshal(doc)
 	if err != nil {
