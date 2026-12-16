@@ -149,8 +149,8 @@ func loadSKUByCode(ctx context.Context, q rowQuery, code string) (*iapSKU, error
 		return nil, nil
 	}
 	var sku iapSKU
-	err := q.QueryRow(ctx, `SELECT id, code, kind, quota_grant, enabled FROM iap_skus WHERE code=$1`, code).
-		Scan(&sku.ID, &sku.Code, &sku.Kind, &sku.Grant, &sku.Enabled)
+	err := q.QueryRow(ctx, `SELECT id, code, kind, quota_grant, actual_quota, enabled FROM iap_skus WHERE code=$1`, code).
+		Scan(&sku.ID, &sku.Code, &sku.Kind, &sku.Grant, &sku.Actual, &sku.Enabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -161,9 +161,9 @@ func loadSKUByCode(ctx context.Context, q rowQuery, code string) (*iapSKU, error
 }
 
 func listSKUsByProduct(ctx context.Context, q skuQuery, platform, productID string) ([]*iapSKU, error) {
-	query := `SELECT id, code, kind, quota_grant, enabled FROM iap_skus WHERE app_store_product_id=$1 ORDER BY id`
+	query := `SELECT id, code, kind, quota_grant, actual_quota, enabled FROM iap_skus WHERE app_store_product_id=$1 ORDER BY id`
 	if platform == iapPlatformPlay {
-		query = `SELECT id, code, kind, quota_grant, enabled FROM iap_skus WHERE play_product_id=$1 ORDER BY id`
+		query = `SELECT id, code, kind, quota_grant, actual_quota, enabled FROM iap_skus WHERE play_product_id=$1 ORDER BY id`
 	}
 	rows, err := q.Query(ctx, query, productID)
 	if err != nil {
@@ -173,7 +173,7 @@ func listSKUsByProduct(ctx context.Context, q skuQuery, platform, productID stri
 	var list []*iapSKU
 	for rows.Next() {
 		sku := &iapSKU{}
-		if err := rows.Scan(&sku.ID, &sku.Code, &sku.Kind, &sku.Grant, &sku.Enabled); err != nil {
+		if err := rows.Scan(&sku.ID, &sku.Code, &sku.Kind, &sku.Grant, &sku.Actual, &sku.Enabled); err != nil {
 			return nil, err
 		}
 		list = append(list, sku)

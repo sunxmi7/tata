@@ -25,7 +25,7 @@ func TestRedeemCodesByIAPSKU(t *testing.T) {
 	if got["sku_code"] != "sub_month" || got["kind"] != "month_subscription" || got["membership_held"] != false {
 		t.Fatalf("month redeem: %#v", got)
 	}
-	if quotaOf(t, store, uid) != 100 {
+	if quotaOf(t, store, uid) != 960 {
 		t.Fatalf("month grant: %d", quotaOf(t, store, uid))
 	}
 	member, err := hasActiveMembership(t.Context(), store, uid)
@@ -42,7 +42,7 @@ func TestRedeemCodesByIAPSKU(t *testing.T) {
 	if stacked["membership_held"] != true {
 		t.Fatalf("stack: %#v", stacked)
 	}
-	if quotaOf(t, store, uid) != 200 {
+	if quotaOf(t, store, uid) != 1920 {
 		t.Fatalf("stacked month should credit now: %d", quotaOf(t, store, uid))
 	}
 
@@ -51,15 +51,15 @@ func TestRedeemCodesByIAPSKU(t *testing.T) {
 		"sku_code": "pack_quota_20", "max_redemptions": 1,
 	})
 	packCode := pack["items"].([]any)[0].(map[string]any)["code"].(string)
-	if pack["items"].([]any)[0].(map[string]any)["amount"].(float64) != 50 {
+	if pack["items"].([]any)[0].(map[string]any)["amount"].(float64) != 960 {
 		t.Fatalf("pack amount snapshot: %#v", pack)
 	}
 	before := quotaOf(t, store, uid)
 	packOut := create(t, ts, token, "/api/app/v1/redeem", map[string]any{"code": packCode})
-	if packOut["amount"].(float64) != 50 || packOut["kind"] != "quota_pack" {
+	if packOut["amount"].(float64) != 960 || packOut["kind"] != "quota_pack" {
 		t.Fatalf("pack redeem: %#v", packOut)
 	}
-	if quotaOf(t, store, uid) != before+50 {
+	if quotaOf(t, store, uid) != before+960 {
 		t.Fatalf("pack balance %d -> %d", before, quotaOf(t, store, uid))
 	}
 
@@ -130,10 +130,10 @@ func TestRedeemCodesByIAPSKU(t *testing.T) {
 		"sku_code": "sub_month", "max_redemptions": 1,
 	})
 	lowCode := low["items"].([]any)[0].(map[string]any)["code"].(string)
-	if lowOut := create(t, ts, lowToken, "/api/app/v1/redeem", map[string]any{"code": lowCode}); lowOut["membership_held"] != true || lowOut["amount"].(float64) != 100 {
+	if lowOut := create(t, ts, lowToken, "/api/app/v1/redeem", map[string]any{"code": lowCode}); lowOut["membership_held"] != true || lowOut["amount"].(float64) != 960 {
 		t.Fatalf("low member redeem: %#v", lowOut)
 	}
-	if quotaOf(t, store, lowUID) != 101 {
+	if quotaOf(t, store, lowUID) != 961 {
 		t.Fatalf("low member balance: %d", quotaOf(t, store, lowUID))
 	}
 	reading := create(t, ts, lowToken, "/api/app/v1/readings", map[string]any{"question": "月卡兑换后占卜", "type": "normal"})

@@ -799,7 +799,7 @@ func TestMembershipSixWays(t *testing.T) {
 			token, uid, original := user("ios-new-month")
 			end := time.Now().Add(30 * 24 * time.Hour).UTC()
 			out := buy(token, original, monthProduct, end)
-			if out["credit_status"] != "credited" || quotaOf(t, store, uid) != 100 {
+			if out["credit_status"] != "credited" || quotaOf(t, store, uid) != 960 {
 				t.Fatalf("out=%v quota=%d", out["credit_status"], quotaOf(t, store, uid))
 			}
 			kind, pending, exp, _, ok := membershipOf(t, store, uid)
@@ -812,7 +812,7 @@ func TestMembershipSixWays(t *testing.T) {
 			token, uid, original := user("ios-new-year")
 			end := time.Now().Add(370 * 24 * time.Hour).UTC()
 			out := buy(token, original, yearProduct, end)
-			if out["credit_status"] != "credited" || quotaOf(t, store, uid) != 1500 {
+			if out["credit_status"] != "credited" || quotaOf(t, store, uid) != 11200 {
 				t.Fatalf("out=%v quota=%d", out["credit_status"], quotaOf(t, store, uid))
 			}
 			kind, pending, exp, _, ok := membershipOf(t, store, uid)
@@ -829,7 +829,7 @@ func TestMembershipSixWays(t *testing.T) {
 			}
 			second := time.Now().Add(40 * 24 * time.Hour).UTC()
 			out := buy(token, original, monthProduct, second)
-			if out["credit_status"] != "deferred" || quotaOf(t, store, uid) != 100 {
+			if out["credit_status"] != "deferred" || quotaOf(t, store, uid) != 960 {
 				t.Fatalf("out=%v quota=%d", out["credit_status"], quotaOf(t, store, uid))
 			}
 			kind, pending, exp, pendExp, ok := membershipOf(t, store, uid)
@@ -837,7 +837,7 @@ func TestMembershipSixWays(t *testing.T) {
 				t.Fatalf("kind=%s pending=%s", kind, pending)
 			}
 			close(exp, first)
-			close(pendExp, first.AddDate(0, 1, 0))
+			close(pendExp, second)
 		})
 		t.Run("过期年交易不覆盖有效月卡", func(t *testing.T) {
 			token, uid, original := user("ios-expired-year")
@@ -853,7 +853,7 @@ func TestMembershipSixWays(t *testing.T) {
 			if err := expireQuotaLots(t.Context(), store, uid); err != nil {
 				t.Fatal(err)
 			}
-			if quotaOf(t, store, uid) != 100 {
+			if quotaOf(t, store, uid) != 960 {
 				t.Fatalf("quota wiped: %d", quotaOf(t, store, uid))
 			}
 			kind, pending, exp, _, ok := membershipOf(t, store, uid)
@@ -872,7 +872,7 @@ func TestMembershipSixWays(t *testing.T) {
 			buy(token, original, monthProduct, monthEnd)
 			yearEnd := time.Now().Add(400 * 24 * time.Hour).UTC()
 			out := buy(token, original, yearProduct, yearEnd)
-			if out["credit_status"] != "deferred" || quotaOf(t, store, uid) != 100 {
+			if out["credit_status"] != "deferred" || quotaOf(t, store, uid) != 960 {
 				t.Fatalf("out=%v quota=%d", out["credit_status"], quotaOf(t, store, uid))
 			}
 			kind, pending, exp, pendExp, ok := membershipOf(t, store, uid)
@@ -892,15 +892,14 @@ func TestMembershipSixWays(t *testing.T) {
 			buy(token, original, yearProduct, yearEnd)
 			monthEnd := time.Now().Add(30 * 24 * time.Hour).UTC()
 			out := buy(token, original, monthProduct, monthEnd)
-			if out["credit_status"] != "deferred" || quotaOf(t, store, uid) != 1500 {
-				t.Fatalf("out=%v quota=%d", out["credit_status"], quotaOf(t, store, uid))
+			if out["credit_status"] != "none" || out["verify_message"] != "票据有效期未超过当前会员" || quotaOf(t, store, uid) != 11200 {
+				t.Fatalf("out=%v quota=%d msg=%v", out["credit_status"], quotaOf(t, store, uid), out["verify_message"])
 			}
-			kind, pending, exp, pendExp, ok := membershipOf(t, store, uid)
-			if kind != "year" || pending != "month" || !ok {
-				t.Fatalf("kind=%s pending=%s", kind, pending)
+			kind, pending, exp, _, ok := membershipOf(t, store, uid)
+			if kind != "year" || pending != "" || ok {
+				t.Fatalf("kind=%s pending=%s hasPending=%v", kind, pending, ok)
 			}
 			close(exp, yearEnd)
-			close(pendExp, yearEnd.AddDate(0, 1, 0))
 		})
 		t.Run("年卡买年卡", func(t *testing.T) {
 			token, uid, original := user("ios-year-year")
@@ -908,7 +907,7 @@ func TestMembershipSixWays(t *testing.T) {
 			buy(token, original, yearProduct, first)
 			second := time.Now().Add(500 * 24 * time.Hour).UTC()
 			out := buy(token, original, yearProduct, second)
-			if out["credit_status"] != "deferred" || quotaOf(t, store, uid) != 1500 {
+			if out["credit_status"] != "deferred" || quotaOf(t, store, uid) != 11200 {
 				t.Fatalf("out=%v quota=%d", out["credit_status"], quotaOf(t, store, uid))
 			}
 			kind, pending, exp, pendExp, ok := membershipOf(t, store, uid)
@@ -916,7 +915,7 @@ func TestMembershipSixWays(t *testing.T) {
 				t.Fatalf("kind=%s pending=%s", kind, pending)
 			}
 			close(exp, first)
-			close(pendExp, first.AddDate(1, 0, 0))
+			close(pendExp, second)
 		})
 	})
 

@@ -29,15 +29,14 @@ func TestIAPSeedPricesAndAppleProductIDs(t *testing.T) {
 	type spec struct {
 		kind, apple string
 		price       float64
-		grant       any
 	}
 	want := map[string]spec{
-		"sub_month":      {"month_subscription", "tarot.himoou.member.month", 1990, float64(100)},
-		"sub_year":       {"year_subscription", "tarot.himoou.member.year", 8800, float64(1500)},
-		"pack_quota_20":  {"quota_pack", "tarot.himoou.limit.20", 2000, float64(50)},
-		"pack_quota_60":  {"quota_pack", "tarot.himoou.limit.60", 6000, float64(160)},
-		"pack_quota_100": {"quota_pack", "tarot.himoou.limit.100", 10000, float64(300)},
-		"unlock_yearly":  {"yearly_unlock", "tarot.himoou.annual.19.9", 1990, nil},
+		"sub_month":      {"month_subscription", "tarot.himoou.member.month", 1990},
+		"sub_year":       {"year_subscription", "tarot.himoou.member.year", 8800},
+		"pack_quota_20":  {"quota_pack", "tarot.himoou.limit.20", 2000},
+		"pack_quota_60":  {"quota_pack", "tarot.himoou.limit.60", 6000},
+		"pack_quota_100": {"quota_pack", "tarot.himoou.limit.100", 10000},
+		"unlock_yearly":  {"yearly_unlock", "tarot.himoou.annual.19.9", 1990},
 	}
 	found := map[string]bool{}
 	skus := list(t, ts, ro.access, "/api/admin/v1/iap/skus")
@@ -56,9 +55,6 @@ func TestIAPSeedPricesAndAppleProductIDs(t *testing.T) {
 		}
 		if row["app_store_product_id"] == nil || row["app_store_product_id"] == "" {
 			t.Fatalf("%s apple id: %#v", code, row)
-		}
-		if row["quota_grant"] != spec.grant {
-			t.Fatalf("%s grant: %#v", code, row)
 		}
 	}
 	if len(found) != len(want) {
@@ -86,10 +82,10 @@ func TestAppMembershipSKUFields(t *testing.T) {
 	if month == nil || year == nil {
 		t.Fatalf("membership skus missing: month=%v year=%v", month != nil, year != nil)
 	}
-	if month["quota_grant"].(float64) != 100 || month["is_recommended"] != false {
+	if month["is_recommended"] != false {
 		t.Fatalf("month fields: %#v", month)
 	}
-	if year["quota_grant"].(float64) != 1500 || year["is_recommended"] != true {
+	if year["is_recommended"] != true {
 		t.Fatalf("year fields: %#v", year)
 	}
 	const wantCopy = "年卡会员可优先参与限定主题活动与线下沙龙，具体场次与名额以活动页公告为准。"

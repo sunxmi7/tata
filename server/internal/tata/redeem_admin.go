@@ -109,7 +109,7 @@ func (a *App) adminCreateRedeemCodes(w http.ResponseWriter, r *http.Request) err
 		kind = sku.Kind
 		skuCode = sku.Code
 		if kind == iapKindQuotaPack {
-			amount = int(sku.Grant.Int64)
+			amount, _ = quotaPool(sku.Actual, sku.Grant)
 		}
 		if benefit == "" {
 			benefit = sku.Name

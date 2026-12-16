@@ -10,15 +10,20 @@ import (
 
 // enqueueMembership parks one purchased period behind the live term and any
 // periods already waiting. Buying again appends; it does not replace the queue.
-func enqueueMembership(ctx context.Context, tx Tx, subID, uid int64, skuKind string, skuID, orderID int64, grant sql.NullInt64, purchaseEnd time.Time, sku *iapSKU) (time.Time, error) {
+// receiptBound means purchaseEnd is the store receipt's own expiry. Apple uses
+// that instant and does not stretch the period out to a full SKU length.
+// Alipay and redeem pass false and still append one configured period.
+// The bool is false when the receipt does not last past the coverage already
+// lined up, so the caller leaves the live membership unchanged.
+func enqueueMembership(ctx context.Context, tx Tx, subID, uid int64, skuKind string, skuID, orderID int64, grant sql.NullInt64, purchaseEnd time.Time, sku *iapSKU, receiptBound bool) (time.Time, bool, error) {
 	if orderID > 0 {
 		var existing time.Time
 		err := tx.QueryRow(ctx, `SELECT expires_at FROM subscription_queue WHERE order_id=$1`, orderID).Scan(&existing)
 		if err == nil {
-			return existing, syncQueuedHead(ctx, tx, subID)
+			return existing, true, syncQueuedHead(ctx, tx, subID)
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return time.Time{}, err
+			return time.Time{}, false, err
 		}
 	}
 	var base time.Time
@@ -27,9 +32,17 @@ func enqueueMembership(ctx context.Context, tx Tx, subID, uid int64, skuKind str
 		(SELECT expires_at FROM subscriptions WHERE id=$1)
 	)`, subID).Scan(&base)
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, false, err
 	}
-	end := nextMembershipEnd(base, purchaseEnd, sku)
+	var end time.Time
+	if receiptBound {
+		if !purchaseEnd.After(base) {
+			return base, false, nil
+		}
+		end = purchaseEnd
+	} else {
+		end = nextMembershipEnd(base, purchaseEnd, sku)
+	}
 	var skuRef any
 	if skuID > 0 {
 		skuRef = skuID
@@ -46,9 +59,12 @@ func enqueueMembership(ctx context.Context, tx Tx, subID, uid int64, skuKind str
 		subscription_id, user_id, sku_kind, sku_id, order_id, quota, starts_at, expires_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
 		subID, uid, skuKind, skuRef, orderRef, quota, base.UTC(), end.UTC()); err != nil {
-		return time.Time{}, err
+		return time.Time{}, false, err
 	}
-	return end, syncQueuedHead(ctx, tx, subID)
+	if err = syncQueuedHead(ctx, tx, subID); err != nil {
+		return time.Time{}, false, err
+	}
+	return end, true, nil
 }
 
 func syncQueuedHead(ctx context.Context, tx Tx, subID int64) error {

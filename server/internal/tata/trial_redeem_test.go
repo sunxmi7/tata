@@ -12,7 +12,7 @@ import (
 func TestTrialRedeemCode(t *testing.T) {
 	store, ts := newMergeServer(t)
 	restoreMonth := func() {
-		_, _ = store.Exec(context.Background(), `UPDATE iap_skus SET quota_grant=100, enabled=TRUE WHERE code='sub_month'`)
+		_, _ = store.Exec(context.Background(), `UPDATE iap_skus SET quota_grant=100, actual_quota=NULL, enabled=TRUE WHERE code='sub_month'`)
 	}
 	restoreMonth()
 	t.Cleanup(restoreMonth)
@@ -26,7 +26,7 @@ func TestTrialRedeemCode(t *testing.T) {
 	}); !strings.Contains(msg, "月卡额度不足") {
 		t.Fatalf("disabled month: %s", msg)
 	}
-	if _, err := store.Exec(t.Context(), `UPDATE iap_skus SET enabled=TRUE, quota_grant=9 WHERE code='sub_month'`); err != nil {
+	if _, err := store.Exec(t.Context(), `UPDATE iap_skus SET enabled=TRUE, quota_grant=9, actual_quota=NULL WHERE code='sub_month'`); err != nil {
 		t.Fatal(err)
 	}
 	if msg, _ := call(t, ts, admin.access, http.MethodPost, "/api/admin/v1/redeem-codes", map[string]any{
@@ -34,7 +34,7 @@ func TestTrialRedeemCode(t *testing.T) {
 	}); !strings.Contains(msg, "月卡额度不足") {
 		t.Fatalf("small grant: %s", msg)
 	}
-	if _, err := store.Exec(t.Context(), `UPDATE iap_skus SET quota_grant=100 WHERE code='sub_month'`); err != nil {
+	if _, err := store.Exec(t.Context(), `UPDATE iap_skus SET quota_grant=100, actual_quota=NULL WHERE code='sub_month'`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -46,7 +46,7 @@ func TestTrialRedeemCode(t *testing.T) {
 	if item["kind"] != "trial_3d" || item["amount"].(float64) != 10 {
 		t.Fatalf("created: %#v", item)
 	}
-	if _, err := store.Exec(t.Context(), `UPDATE iap_skus SET quota_grant=50 WHERE code='sub_month'`); err != nil {
+	if _, err := store.Exec(t.Context(), `UPDATE iap_skus SET quota_grant=50, actual_quota=NULL WHERE code='sub_month'`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -140,7 +140,7 @@ func TestTrialRedeemCode(t *testing.T) {
 		t.Fatalf("quota left %d", balance)
 	}
 
-	if _, err := store.Exec(t.Context(), `UPDATE iap_skus SET quota_grant=100 WHERE code='sub_month'`); err != nil {
+	if _, err := store.Exec(t.Context(), `UPDATE iap_skus SET quota_grant=100, actual_quota=NULL WHERE code='sub_month'`); err != nil {
 		t.Fatal(err)
 	}
 	again := create(t, ts, admin.access, "/api/admin/v1/redeem-codes", map[string]any{"kind": "trial_3d"})

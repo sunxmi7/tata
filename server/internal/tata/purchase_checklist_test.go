@@ -129,12 +129,12 @@ func TestYearUpgradeShowsYearWhenStoreExpiryIsSooner(t *testing.T) {
 	}
 	yearEnd := time.Now().Add(48 * time.Hour).UTC()
 	yearOut := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", "tarot.himoou.member.year", "y-"+original, original, "receipt-y-"+original, &yearEnd))
-	if yearOut["credit_status"] != "deferred" {
+	if yearOut["credit_status"] != "none" || yearOut["verify_message"] != "票据有效期未超过当前会员" {
 		t.Fatalf("year: %#v", yearOut)
 	}
-	ent, _ := yearOut["entitlements"].(map[string]any)
+	ent := listOne(t, ts, token, "/api/app/v1/iap/entitlements")
 	member, _ := ent["membership"].(map[string]any)
-	if member["sku_kind"] != "month" || member["pending_sku_kind"] != "year" {
+	if member["sku_kind"] != "month" || member["pending_sku_kind"] != nil {
 		t.Fatalf("membership: %#v", member)
 	}
 	gotExp, err := time.Parse(time.RFC3339Nano, fmt.Sprint(member["expires_at"]))
@@ -144,18 +144,7 @@ func TestYearUpgradeShowsYearWhenStoreExpiryIsSooner(t *testing.T) {
 	if err != nil || gotExp.Sub(monthEnd).Abs() > time.Minute {
 		t.Fatalf("expires %v want %s", member["expires_at"], monthEnd)
 	}
-	gotPending, err := time.Parse(time.RFC3339Nano, fmt.Sprint(member["pending_expires_at"]))
-	if err != nil {
-		gotPending, err = time.Parse(time.RFC3339, fmt.Sprint(member["pending_expires_at"]))
-	}
-	want := monthEnd.AddDate(1, 0, 0)
-	if yearEnd.After(want) {
-		want = yearEnd
-	}
-	if err != nil || gotPending.Sub(want).Abs() > time.Minute {
-		t.Fatalf("pending %v want %s", member["pending_expires_at"], want)
-	}
-	if quotaOf(t, store, uid) != 100 {
+	if quotaOf(t, store, uid) != 960 {
 		t.Fatalf("month quota %d", quotaOf(t, store, uid))
 	}
 }
@@ -176,24 +165,23 @@ func TestMembershipPurchasesQueueInOrder(t *testing.T) {
 	}
 	thirdEnd := time.Now().Add(48 * time.Hour).UTC()
 	third := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", "tarot.himoou.member.year", "y-"+original, original, "receipt-y-"+original, &thirdEnd))
-	if third["credit_status"] != "deferred" || quotaOf(t, store, uid) != 100 {
+	if third["credit_status"] != "none" || third["verify_message"] != "票据有效期未超过当前会员" || quotaOf(t, store, uid) != 960 {
 		t.Fatalf("year: %#v quota=%d", third, quotaOf(t, store, uid))
 	}
-	ent, _ := third["entitlements"].(map[string]any)
+	ent := listOne(t, ts, token, "/api/app/v1/iap/entitlements")
 	member, _ := ent["membership"].(map[string]any)
 	if member["sku_kind"] != "month" || member["pending_sku_kind"] != "month" {
 		t.Fatalf("membership: %#v", member)
 	}
 	queue, _ := member["queue"].([]any)
-	if len(queue) != 2 {
+	if len(queue) != 1 {
 		t.Fatalf("queue: %#v", member["queue"])
 	}
 	firstQueued := queue[0].(map[string]any)
-	secondQueued := queue[1].(map[string]any)
-	if firstQueued["sku_kind"] != "month" || secondQueued["sku_kind"] != "year" {
+	if firstQueued["sku_kind"] != "month" {
 		t.Fatalf("queue order: %#v", queue)
 	}
-	var current, monthPending, yearPending time.Time
+	var current, monthPending time.Time
 	if err := store.QueryRow(t.Context(), `SELECT expires_at FROM subscriptions WHERE user_id=$1`, uid).Scan(&current); err != nil {
 		t.Fatal(err)
 	}
@@ -213,12 +201,12 @@ func TestMembershipPurchasesQueueInOrder(t *testing.T) {
 		kinds = append(kinds, kind)
 		ends = append(ends, end)
 	}
-	if len(ends) != 2 || kinds[0] != "month" || kinds[1] != "year" {
+	if len(ends) != 1 || kinds[0] != "month" {
 		t.Fatalf("stored queue %#v %#v", kinds, ends)
 	}
-	monthPending, yearPending = ends[0], ends[1]
-	if current.Sub(monthEnd).Abs() > time.Minute || monthPending.Sub(monthEnd.AddDate(0, 1, 0)).Abs() > time.Minute || yearPending.Sub(monthPending.AddDate(1, 0, 0)).Abs() > time.Minute {
-		t.Fatalf("current %s month %s year %s", current, monthPending, yearPending)
+	monthPending = ends[0]
+	if current.Sub(monthEnd).Abs() > time.Minute || monthPending.Sub(secondEnd).Abs() > time.Minute {
+		t.Fatalf("current %s queued %s want receipt %s", current, monthPending, secondEnd)
 	}
 }
 
@@ -240,7 +228,7 @@ func TestYearPassFollowsMembership(t *testing.T) {
 	if yearOut["grant_result"] != "granted" || yearOut["credit_status"] != "deferred" {
 		t.Fatalf("upgrade: %#v", yearOut)
 	}
-	if quotaOf(t, store, uid) != 100 {
+	if quotaOf(t, store, uid) != 960 {
 		t.Fatalf("quota before roll %d", quotaOf(t, store, uid))
 	}
 	ent, _ := yearOut["entitlements"].(map[string]any)
@@ -261,7 +249,7 @@ func TestYearPassFollowsMembership(t *testing.T) {
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if quotaOf(t, store, uid) != 1500 {
+	if quotaOf(t, store, uid) != 11200 {
 		t.Fatalf("year quota %d", quotaOf(t, store, uid))
 	}
 	pref := listOne(t, ts, token, "/api/app/v1/deck-preference")
@@ -352,7 +340,7 @@ func TestAppleMonthRefundLeavesUpgradedYear(t *testing.T) {
 	if status != "active" || kind != "month" || pendingKind != "year" {
 		t.Fatalf("after month refund status=%s kind=%s pending=%s", status, kind, pendingKind)
 	}
-	if quotaOf(t, store, uid) != 100 {
+	if quotaOf(t, store, uid) != 960 {
 		t.Fatalf("quota after month refund %d", quotaOf(t, store, uid))
 	}
 	if note := refund(yearTxn, "refund-year"); note["action"] != "refunded" {

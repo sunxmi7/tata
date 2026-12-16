@@ -1037,10 +1037,9 @@ func (a *App) markAlipayOrderPaid(ctx context.Context, order alipayOrderRow, tra
 				write.VerifyStatus = iapVerifyFailed
 				write.CreditStatus = iapCreditNone
 				write.Message = "仅会员可购买额度补充包"
-			} else if !sku.Grant.Valid {
+			} else if grant, ok := quotaPool(sku.Actual, sku.Grant); !ok {
 				write.CreditStatus = iapCreditUnconfig
 			} else {
-				grant := int(sku.Grant.Int64)
 				write.Credited = &grant
 				oid := order.id
 				if _, err := creditQuota(ctx, tx, owner, grant, &oid, tradeNo, "iap_quota_pack"); err != nil {
@@ -1064,10 +1063,10 @@ func (a *App) markAlipayOrderPaid(ctx context.Context, order alipayOrderRow, tra
 				write.Message = msg
 			}
 		}
-	} else if write.CreditStatus == iapCreditCredited && !sku.Grant.Valid {
+	} else if _, ok := quotaPool(sku.Actual, sku.Grant); write.CreditStatus == iapCreditCredited && !ok {
 		write.CreditStatus = iapCreditUnconfig
 	} else if write.CreditStatus == iapCreditCredited {
-		grant := int(sku.Grant.Int64)
+		grant, _ := quotaPool(sku.Actual, sku.Grant)
 		write.Credited = &grant
 		oid := order.id
 		if _, err := creditQuota(ctx, tx, owner, grant, &oid, tradeNo, quotaReason("alipay", sku.Kind)); err != nil {
@@ -1112,10 +1111,10 @@ func loadSKUByID(ctx context.Context, q rowQuery, id int64) (*iapSKU, error) {
 		return nil, nil
 	}
 	var sku iapSKU
-	err := q.QueryRow(ctx, `SELECT id, code, kind, quota_grant, enabled,
+	err := q.QueryRow(ctx, `SELECT id, code, kind, quota_grant, actual_quota, enabled,
 		period_unit, period_count, price_amount_minor, price_currency, display_name
 		FROM iap_skus WHERE id=$1`, id).Scan(
-		&sku.ID, &sku.Code, &sku.Kind, &sku.Grant, &sku.Enabled,
+		&sku.ID, &sku.Code, &sku.Kind, &sku.Grant, &sku.Actual, &sku.Enabled,
 		&sku.PeriodUnit, &sku.PeriodCount, &sku.PriceMinor, &sku.Currency, &sku.DisplayName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

@@ -85,10 +85,9 @@ const skuOptions = computed(() => {
   for (const sku of skus.value) {
     if (!sku.enabled || !redeemSkuKinds.has(sku.kind)) continue;
     const group = groupLabel[sku.kind] || sku.kind;
+    const pool = sku.actual_quota ?? sku.quota_grant;
     const grant =
-      sku.kind === 'quota_pack' && sku.quota_grant != null
-        ? ` · ${sku.quota_grant} 额度`
-        : '';
+      sku.kind === 'quota_pack' && pool != null ? ` · ${pool} 额度` : '';
     const list = buckets.get(group) || [];
     list.push({
       label: `${sku.display_name || sku.code}（${sku.code}${grant}）`,

@@ -357,6 +357,7 @@ CREATE TABLE IF NOT EXISTS iap_skus (
   price_amount_minor BIGINT,
   price_currency TEXT,
   quota_grant INT,
+  actual_quota INT,
   period_unit TEXT NOT NULL DEFAULT '',
   period_count INT,
   enabled BOOLEAN NOT NULL DEFAULT TRUE,
@@ -728,6 +729,9 @@ ALTER TABLE yearly_reports ADD CONSTRAINT yearly_reports_report_status_chk
 -- 一期订单骨架：uuid / channel / pending 建单 / 环境 / 验单权威源。兑换码与补发不写本表。
 -- reading_grant/credited_readings 仅作升级兼容；unifyPaymentCatalog 会迁入 quota 后删除。
 ALTER TABLE iap_skus ADD COLUMN IF NOT EXISTS reading_grant INT;
+ALTER TABLE iap_skus ADD COLUMN IF NOT EXISTS actual_quota INT;
+ALTER TABLE iap_skus DROP CONSTRAINT IF EXISTS iap_skus_actual_quota_chk;
+ALTER TABLE iap_skus ADD CONSTRAINT iap_skus_actual_quota_chk CHECK (actual_quota IS NULL OR actual_quota > 0);
 ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS credited_readings INT;
 ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS uuid TEXT NOT NULL DEFAULT '';
 ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT '';
@@ -1374,7 +1378,8 @@ COMMENT ON COLUMN yearly_reports.report_status IS 'pending / generating / ready 
 COMMENT ON TABLE iap_skus IS '付费商品目录。会员、额度补充包、年运单买、牌组共用这一张表，用 kind 区分。到账不在这张表。';
 COMMENT ON COLUMN iap_skus.kind IS 'month_subscription 月卡；year_subscription 年卡；quota_pack 额度补充包；yearly_unlock 年运单买；deck_year/deck_bundle/deck_single/deck_addon 牌组。';
 COMMENT ON COLUMN iap_skus.price_amount_minor IS '价格，单位分。价目：月卡 1990、年卡 8800、补充包 2000/6000/10000、年运 1990、单套 680、四套 1200。';
-COMMENT ON COLUMN iap_skus.quota_grant IS '入账额度，进 quota_balance。会员开通赠送种子 100（月）/1500（年）；补充包 50/160/300。年运和牌组必须为 null。';
+COMMENT ON COLUMN iap_skus.quota_grant IS '大约解读次数，给 App 展示的额度。配置了 actual_quota 时不入账。未配置时仍按本列入账。启动不写入、不覆盖，只在价位里改。年运和牌组必须为 null。';
+COMMENT ON COLUMN iap_skus.actual_quota IS '实际额度，进 quota_balance，使用量按 token 从这里扣。启动不写入、不覆盖，只在价位里改。未配置时回退 quota_grant。年运和牌组必须为 null。';
 COMMENT ON COLUMN iap_skus.deck_codes IS '牌组商品包含的牌组编码 JSON。年度畅享验单写成 *。';
 COMMENT ON COLUMN iap_skus.period_unit IS '月卡 month、年卡 year；其余空。';
 COMMENT ON COLUMN iap_skus.code IS '稳定编码。种子：sub_month/sub_year，pack_quota_20/60/100，unlock_yearly。';
@@ -1434,7 +1439,7 @@ COMMENT ON TABLE daily_free_uses IS '并账后每日免费消耗明细。';
 COMMENT ON TABLE ledger IS '次数扣减流水。管理端 GET /admin/v1/ledger；IAP 额度记在 quota_ledger。';
 
 COMMENT ON TABLE admin_grants IS '管理端人工补发。新记录只写 kind=quota，bucket 为 subscription 或 pack。历史 free_count 只保留查询。';
-COMMENT ON TABLE redeem_codes IS '兑换码。sku_code 绑 iap_skus 时按 SKU 履约（会员/额度包/年运/牌组）；空 sku_code 且 kind=quota 为运营裸额度；kind=trial_3d 为三天体验，amount 是生成时按月卡额度除以 10 写死的到账额度。管理端 POST /redeem-codes，App POST /redeem。';
+COMMENT ON TABLE redeem_codes IS '兑换码。sku_code 绑 iap_skus 时按 SKU 履约（会员/额度包/年运/牌组）；空 sku_code 且 kind=quota 为运营裸额度；kind=trial_3d 为三天体验，amount 是生成时按月卡实际额度（未配置则 quota_grant）除以 10 写死的到账额度。管理端 POST /redeem-codes，App POST /redeem。';
 COMMENT ON TABLE android_download IS '安卓安装包下载。单行 id=1。公开地址 GET /dl/android 在开关打开且当前时间位于 start_at/end_at 内时直接返回文件。管理端 /android-download。';
 COMMENT ON COLUMN redeem_codes.sku_code IS '对应 iap_skus.code。空表示裸额度码。';
 COMMENT ON COLUMN redeem_codes.addon_deck_code IS '仅 deck_addon 使用，指定解锁的牌组 code。';
@@ -1825,21 +1830,23 @@ func (s *Store) seedIAP(ctx context.Context) error {
 	type sku struct {
 		code, kind, name, period, apple, copy string
 		price                                 int64
-		grant, periodCount                    any
+		periodCount                           any
 		recommended                           bool
 	}
 	slots := []sku{
-		{"sub_month", "month_subscription", "月卡", "month", "tarot.himoou.member.month", "", 1990, 100, 1, false},
-		{"sub_year", "year_subscription", "年卡", "year", "tarot.himoou.member.year", yearCampaignCopy, 8800, 1500, 1, true},
-		{"pack_quota_20", "quota_pack", "额度补充包 20元", "", "tarot.himoou.limit.20", "", 2000, 50, nil, false},
-		{"pack_quota_60", "quota_pack", "额度补充包 60元", "", "tarot.himoou.limit.60", "", 6000, 160, nil, false},
-		{"pack_quota_100", "quota_pack", "额度补充包 100元", "", "tarot.himoou.limit.100", "", 10000, 300, nil, false},
-		{"unlock_yearly", "yearly_unlock", "年运解锁", "", "tarot.himoou.annual.19.9", "", 1990, nil, nil, false},
+		{"sub_month", "month_subscription", "月卡", "month", "tarot.himoou.member.month", "", 1990, 1, false},
+		{"sub_year", "year_subscription", "年卡", "year", "tarot.himoou.member.year", yearCampaignCopy, 8800, 1, true},
+		{"pack_quota_20", "quota_pack", "额度补充包 20元", "", "tarot.himoou.limit.20", "", 2000, nil, false},
+		{"pack_quota_60", "quota_pack", "额度补充包 60元", "", "tarot.himoou.limit.60", "", 6000, nil, false},
+		{"pack_quota_100", "quota_pack", "额度补充包 100元", "", "tarot.himoou.limit.100", "", 10000, nil, false},
+		{"unlock_yearly", "yearly_unlock", "年运解锁", "", "tarot.himoou.annual.19.9", "", 1990, nil, false},
 	}
+	// quota_grant（大约解读次数）和 actual_quota（实际额度）不在这里写。
+	// 价位里改过的数，下次启动必须原样留下。
 	const upsert = `INSERT INTO iap_skus(
 		code, kind, display_name, period_unit, period_count,
-		price_amount_minor, price_currency, quota_grant, app_store_product_id, copy, is_recommended)
-		VALUES ($1,$2,$3,$4,$5,$6,'CNY',$7,$8,$9,$10)
+		price_amount_minor, price_currency, app_store_product_id, copy, is_recommended)
+		VALUES ($1,$2,$3,$4,$5,$6,'CNY',$7,$8,$9)
 		ON CONFLICT (code) DO UPDATE SET
 			kind=CASE WHEN btrim(iap_skus.kind)='' THEN EXCLUDED.kind ELSE iap_skus.kind END,
 			display_name=CASE WHEN btrim(iap_skus.display_name)='' THEN EXCLUDED.display_name ELSE iap_skus.display_name END,
@@ -1847,12 +1854,11 @@ func (s *Store) seedIAP(ctx context.Context) error {
 			period_count=COALESCE(iap_skus.period_count, EXCLUDED.period_count),
 			price_amount_minor=COALESCE(iap_skus.price_amount_minor, EXCLUDED.price_amount_minor),
 			price_currency=COALESCE(NULLIF(iap_skus.price_currency, ''), 'CNY'),
-			quota_grant=COALESCE(iap_skus.quota_grant, EXCLUDED.quota_grant),
 			app_store_product_id=COALESCE(NULLIF(iap_skus.app_store_product_id, ''), EXCLUDED.app_store_product_id),
 			copy=CASE WHEN iap_skus.copy='' THEN EXCLUDED.copy ELSE iap_skus.copy END`
 	for _, slot := range slots {
 		if _, err := s.Exec(ctx, upsert, slot.code, slot.kind, slot.name, slot.period,
-			slot.periodCount, slot.price, slot.grant, slot.apple, slot.copy, slot.recommended); err != nil {
+			slot.periodCount, slot.price, slot.apple, slot.copy, slot.recommended); err != nil {
 			return err
 		}
 	}

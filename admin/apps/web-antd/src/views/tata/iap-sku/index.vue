@@ -81,6 +81,7 @@ function emptyForm() {
     price_amount_minor: null as number | null,
     price_currency: 'CNY',
     quota_grant: null as number | null,
+    actual_quota: null as number | null,
     period_count: null as number | null,
     app_store_product_id: '',
     play_product_id: '',
@@ -137,6 +138,7 @@ function showEdit(row: IAPSku) {
     price_amount_minor: (row.price_amount_minor as number | null) ?? null,
     price_currency: String(row.price_currency ?? 'CNY'),
     quota_grant: (row.quota_grant as number | null) ?? null,
+    actual_quota: (row.actual_quota as number | null) ?? null,
     period_count: (row.period_count as number | null) ?? null,
     app_store_product_id: String(row.app_store_product_id ?? ''),
     play_product_id: String(row.play_product_id ?? ''),
@@ -192,8 +194,13 @@ function payload() {
   if (form.value.price_amount_minor != null) {
     body.price_amount_minor = form.value.price_amount_minor;
   }
-  if (quotaKinds.has(form.value.kind) && form.value.quota_grant != null) {
-    body.quota_grant = form.value.quota_grant;
+  if (quotaKinds.has(form.value.kind)) {
+    if (form.value.quota_grant != null) {
+      body.quota_grant = form.value.quota_grant;
+    }
+    if (form.value.actual_quota != null) {
+      body.actual_quota = form.value.actual_quota;
+    }
   }
   if (form.value.period_count != null) {
     body.period_count = form.value.period_count;
@@ -253,7 +260,8 @@ onMounted(async () => {
         { title: '类型', dataIndex: 'kind' },
         { title: '名称', dataIndex: 'display_name' },
         { title: '价格', dataIndex: 'price_amount_minor' },
-        { title: '入账额度', dataIndex: 'quota_grant' },
+        { title: '大约解读次数', dataIndex: 'quota_grant' },
+        { title: '实际额度', dataIndex: 'actual_quota' },
         { title: '推荐', dataIndex: 'is_recommended' },
         { title: '说明', dataIndex: 'note', ellipsis: true },
         { title: 'App Store 商品号', dataIndex: 'app_store_product_id' },
@@ -274,6 +282,9 @@ onMounted(async () => {
         </template>
         <template v-else-if="column.dataIndex === 'quota_grant'">
           {{ record.quota_grant ?? '—' }}
+        </template>
+        <template v-else-if="column.dataIndex === 'actual_quota'">
+          {{ record.actual_quota ?? '—' }}
         </template>
         <template v-else-if="column.dataIndex === 'is_recommended'">
           {{ record.is_recommended ? '是' : '—' }}
@@ -309,8 +320,11 @@ onMounted(async () => {
             ]"
           />
         </Form.Item>
-        <Form.Item v-if="quotaKinds.has(form.kind)" label="入账额度">
-          <InputNumber v-model:value="form.quota_grant" :min="1" placeholder="未配置留空" style="width: 100%" />
+        <Form.Item v-if="quotaKinds.has(form.kind)" label="大约解读次数">
+          <InputNumber v-model:value="form.quota_grant" :min="1" placeholder="App 展示，未配置留空" style="width: 100%" />
+        </Form.Item>
+        <Form.Item v-if="quotaKinds.has(form.kind)" label="实际额度">
+          <InputNumber v-model:value="form.actual_quota" :min="1" placeholder="入账并扣使用量，未配置则按大约解读次数入账" style="width: 100%" />
         </Form.Item>
         <Form.Item v-if="form.kind === 'month_subscription' || form.kind === 'year_subscription'" label="周期数量">
           <InputNumber v-model:value="form.period_count" :min="1" style="width: 100%" />
