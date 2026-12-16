@@ -19,6 +19,7 @@ type ModelSpec struct {
 	Timeout     time.Duration
 	Transport   http.RoundTripper
 	ExtraFields map[string]any
+	MaxTokens   int
 }
 
 func newChatModel(ctx context.Context, spec ModelSpec) (model.BaseChatModel, error) {
@@ -30,11 +31,17 @@ func newChatModel(ctx context.Context, spec ModelSpec) (model.BaseChatModel, err
 	if transport == nil {
 		transport = http.DefaultTransport
 	}
+	var maxTokens *int
+	if spec.MaxTokens > 0 {
+		n := spec.MaxTokens
+		maxTokens = &n
+	}
 	return openai.NewChatModel(ctx, &openai.ChatModelConfig{
 		APIKey:      spec.APIKey,
 		Model:       spec.Model,
 		BaseURL:     spec.BaseURL,
 		Timeout:     timeout,
+		MaxTokens:   maxTokens,
 		ExtraFields: spec.ExtraFields,
 		HTTPClient: &http.Client{
 			Timeout:   timeout,

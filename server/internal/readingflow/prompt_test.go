@@ -55,7 +55,7 @@ func TestInterpretSystemModes(t *testing.T) {
 
 func TestYearlySystemIndependent(t *testing.T) {
 	text := YearlySystem()
-	for _, want := range []string{"十二宫", "四季", "不得建议补抽", "annual_theme_title", "opportunity_challenge", "letter_content", "不设固定字数", "写给这一年的你", YearlyRulesVersion} {
+	for _, want := range []string{"十二宫", "四季", "不得建议补抽", "annual_theme_title", "opportunity_challenge", "letter_content", "不以字数作为生成目标", "写给这一年的你", YearlyRulesVersion} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("yearly system missing %q", want)
 		}

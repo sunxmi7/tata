@@ -856,38 +856,16 @@ func (a *App) executeYearly(uid int64, year int, row yearlyRow) {
 	}
 	run.jobID = a.insertAIJob(bg, "yearly", 0, uid, year, 0)
 	bg = mergeAIBill(bg, aiBill{UserID: uid, JobID: run.jobID, Kind: "yearly", ChargeKey: key})
-	// 年报使用独立长报告规则。任务名仍是 interpret，沿用解读供应商绑定。
-	prompt := buildYearlyPrompt(year, row.rhythmJSON, row.domainJSON)
-	lastWrite := time.Now().Add(-time.Second)
-	_, _, text, callErr := a.runEinoStreamVars(bg, "interpret", map[string]any{
-		"question": prompt,
-		"system":   readingflow.YearlySystem(),
-	}, func(chunk string) error {
-		partial := run.appendDelta(chunk)
-		if time.Since(lastWrite) >= 200*time.Millisecond {
-			lastWrite = time.Now()
-			a.persistJobPartial(bg, run.jobID, partial)
-			_, _ = a.Store.Exec(bg, `UPDATE yearly_reports SET report=$1, updated_at=now() WHERE user_id=$2 AND year=$3 AND report_status='generating'`, partial, uid, year)
-		}
-		return nil
-	})
+	// 年报按 V1.7 分模块生成。任务名仍是 interpret，沿用解读供应商绑定。
+	text, detail, callErr := a.composeYearly(bg, run, uid, year, row.rhythmJSON, row.domainJSON)
 	if callErr != nil {
+		_, _ = a.Store.Exec(bg, `UPDATE yearly_reports SET report='', report_status='failed', updated_at=now() WHERE user_id=$1 AND year=$2`, uid, year)
 		fail(callErr)
 		return
 	}
-	houses, houseErr := parseYearlyDrawn(row.rhythmJSON)
-	seasons, seasonErr := parseYearlyDrawn(row.domainJSON)
-	detail, parseErr := parseYearlyModel(text, houses, seasons)
-	if houseErr != nil || seasonErr != nil || parseErr != nil {
-		reason := parseErr
-		if reason == nil {
-			reason = houseErr
-		}
-		if reason == nil {
-			reason = seasonErr
-		}
+	if issues := yearlyDeliveryIssues(detail); len(issues) > 0 {
 		_, _ = a.Store.Exec(bg, `UPDATE yearly_reports SET report='', report_status='failed', updated_at=now() WHERE user_id=$1 AND year=$2`, uid, year)
-		fail(fmt.Errorf("解读输出异常:%v", reason))
+		fail(fmt.Errorf("解读未完成:%s", strings.Join(issues, "；")))
 		return
 	}
 	blob, err := json.Marshal(detail)

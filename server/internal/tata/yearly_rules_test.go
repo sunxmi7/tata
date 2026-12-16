@@ -143,7 +143,7 @@ func TestBuildYearlyPromptUsesCardsNotBirth(t *testing.T) {
 	if strings.Contains(system, "整体叙事式解读") {
 		t.Fatalf("yearly system still uses short narrative form")
 	}
-	if !strings.Contains(system, "不设固定字数") || !strings.Contains(system, "opportunity_challenge") || !strings.Contains(system, "letter_content") || !strings.Contains(system, "不要输出 overview_title") {
+	if !strings.Contains(system, "不以字数作为生成目标") || !strings.Contains(system, "opportunity_challenge") || !strings.Contains(system, "letter_content") || !strings.Contains(system, "不要输出 overview_title") {
 		t.Fatal("yearly system missing 1.3 rules")
 	}
 	if strings.Contains(system, "8–14 个汉字为宜") || strings.Contains(system, "建议 150–220 字") {
@@ -177,5 +177,8 @@ func TestYearlyAcceptsSuggestedLengthMiss(t *testing.T) {
 	}
 	if detail.ThemeTitle != "沉淀中重塑秩序" || strings.Contains(detail.ThemeBody, "\n") || len(detail.Letter) != 1 {
 		t.Fatalf("%#v", detail)
+	}
+	if len(yearlyDeliveryIssues(detail)) == 0 {
+		t.Fatal("one-paragraph overview should be split")
 	}
 }

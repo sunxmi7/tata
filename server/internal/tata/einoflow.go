@@ -35,7 +35,7 @@ func (a *App) modelSpec(ctx context.Context, task string) (readingflow.ModelSpec
 	if timeout != nil && *timeout > 0 {
 		wait = time.Duration(*timeout) * time.Second
 	}
-	return readingflow.ModelSpec{
+	spec := readingflow.ModelSpec{
 		Vendor:      name,
 		VendorID:    vendorID,
 		Model:       model,
@@ -44,7 +44,17 @@ func (a *App) modelSpec(ctx context.Context, task string) (readingflow.ModelSpec
 		Timeout:     wait,
 		Transport:   holdTransport{base: http.DefaultTransport},
 		ExtraFields: a.bailianFields(ctx, vendorID, base, model),
-	}, nil
+	}
+	if n, ok := ctx.Value(modelMaxTokenKey{}).(int); ok && n > 0 {
+		spec.MaxTokens = n
+	}
+	return spec, nil
+}
+
+type modelMaxTokenKey struct{}
+
+func withModelMaxTokens(ctx context.Context, n int) context.Context {
+	return context.WithValue(ctx, modelMaxTokenKey{}, n)
 }
 
 // bailianFields 只给百炼地址带 enable_thinking。不传时百炼默认开思考。
