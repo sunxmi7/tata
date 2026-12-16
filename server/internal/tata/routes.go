@@ -239,7 +239,7 @@ func (a *App) Bind(s *ghttp.Server) {
 			r.Middleware.Next()
 		})
 		group.ALL("/*", func(r *ghttp.Request) {
-			// r.Get 会 ParseMultipartForm。安装包可能到 200MB，提前解析会在 clientMaxBodySize 处 panic 成 500，
+			// r.Get 会 ParseMultipartForm。安装包可能到 300MB，提前解析会在 clientMaxBodySize 处 panic 成 500，
 			// 到不了上传接口自己的「安装包过大」。这条路由没有 id/task，请求体留给业务解析。
 			if r.Request.Method == http.MethodPost && r.Request.URL.Path == "/api/admin/v1/android-download/file" {
 				a.Handler().ServeHTTP(r.Response.Writer, r.Request)

@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	androidAPKMaxBytes = 200 << 20
+	androidAPKMaxBytes = 300 << 20
 	androidAPKType     = "application/vnd.android.package-archive"
 	androidDownloadURL = "/dl/android"
 )

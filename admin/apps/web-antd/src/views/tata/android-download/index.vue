@@ -74,7 +74,7 @@ async function onUpload(file: File) {
     message.error('请上传 apk 安装包');
     return false;
   }
-  if (file.size > 200 * 1024 * 1024) {
+  if (file.size > 300 * 1024 * 1024) {
     message.error('安装包过大');
     return false;
   }
