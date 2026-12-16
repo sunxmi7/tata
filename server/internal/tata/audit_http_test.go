@@ -544,6 +544,93 @@ func TestRateLimitWritesAudit(t *testing.T) {
 	}
 }
 
+func TestAdminReadingTakedownAudit(t *testing.T) {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		dsn = "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable"
+	}
+	store, err := Open(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Skipf("no database: %v", err)
+	}
+	app := testApp(store)
+	ts := httptest.NewServer(app.Handler())
+	defer ts.Close()
+
+	email := uniqueEmail("audit-takedown")
+	token := register(t, ts, email)
+	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "审计下线", "type": "normal"})
+	readingID := asID(reading["id"])
+	if readingID == 0 {
+		t.Fatalf("reading: %#v", reading)
+	}
+	path := "/api/admin/v1/readings/" + fmtID(readingID) + "/takedown"
+	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": "readonly123"})
+	if msg, _ := doCall(t, ts, ro.access, http.MethodPost, path, map[string]any{}); msg == "" {
+		t.Fatal("readonly takedown succeeded")
+	}
+	var deleted bool
+	if err := store.QueryRow(t.Context(), `SELECT deleted_at IS NOT NULL FROM readings WHERE id=$1`, readingID).Scan(&deleted); err != nil || deleted {
+		t.Fatalf("readonly changed reading err=%v deleted=%v", err, deleted)
+	}
+
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	var operatorID int64
+	if err := store.QueryRow(t.Context(), `SELECT id FROM operators WHERE username='admin'`).Scan(&operatorID); err != nil {
+		t.Fatal(err)
+	}
+	trace := "trace-takedown-" + strings.ReplaceAll(time.Now().Format("150405.000000000"), ".", "")
+	ip := "203.0.113.77"
+	if msg, _ := doCallExtra(t, ts, admin.access, http.MethodPost, path, map[string]any{}, map[string]string{
+		"X-Trace-Id": trace, "X-Forwarded-For": ip,
+	}); msg != "" {
+		t.Fatal(msg)
+	}
+	var action, objectType, objectID, actor, clientIP, gotTrace string
+	var auditedOp int64
+	if err := store.QueryRow(t.Context(), `SELECT action, object_type, object_id, operator_id, actor_kind, client_ip, trace_id
+		FROM audit_log WHERE trace_id=$1`, trace).
+		Scan(&action, &objectType, &objectID, &auditedOp, &actor, &clientIP, &gotTrace); err != nil {
+		t.Fatal(err)
+	}
+	if action != "takedown" || objectType != "reading" || objectID != fmtID(readingID) || auditedOp != operatorID || actor != "operator" || clientIP != ip || gotTrace != trace {
+		t.Fatalf("takedown audit: %s %s %s op=%d %s %s %s", action, objectType, objectID, auditedOp, actor, clientIP, gotTrace)
+	}
+	if err := store.QueryRow(t.Context(), `SELECT deleted_at IS NOT NULL FROM readings WHERE id=$1`, readingID).Scan(&deleted); err != nil || !deleted {
+		t.Fatalf("deleted_at err=%v deleted=%v", err, deleted)
+	}
+	if msg, _ := doCall(t, ts, token, http.MethodGet, "/api/app/v1/readings/"+fmtID(readingID), nil); !strings.Contains(msg, "记录已删除") {
+		t.Fatalf("app still sees reading: %s", msg)
+	}
+	msg, raw := doCall(t, ts, token, http.MethodGet, "/api/app/v1/readings", nil)
+	if msg != "" {
+		t.Fatal(msg)
+	}
+	var listed struct {
+		Data struct {
+			Items []map[string]any `json:"items"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &listed); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range listed.Data.Items {
+		if asID(item["id"]) == readingID {
+			t.Fatalf("list still has reading %d", readingID)
+		}
+	}
+	if msg, _ := doCall(t, ts, admin.access, http.MethodPost, path, map[string]any{}); !strings.Contains(msg, "记录已下线") {
+		t.Fatalf("repeat: %s", msg)
+	}
+	var n int
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM audit_log WHERE action='takedown' AND object_id=$1`, fmtID(readingID)).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("takedown rows n=%d err=%v", n, err)
+	}
+	if _, err := store.Exec(t.Context(), `UPDATE audit_log SET detail='tampered' WHERE trace_id=$1`, trace); err == nil {
+		t.Fatal("takedown audit update should be rejected")
+	}
+}
+
 func TestAdminTraceChain(t *testing.T) {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
