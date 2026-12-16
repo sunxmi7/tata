@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -436,6 +437,110 @@ func TestCancelAndReadingDeleteAudit(t *testing.T) {
 	}
 	if wxObject != wx || wxDetail != "wechat" || appleObject != apple || appleDetail != "apple" {
 		t.Fatalf("retry audit wx=%q %q apple=%q %q", wxObject, wxDetail, appleObject, appleDetail)
+	}
+}
+
+func TestRateLimitWritesAudit(t *testing.T) {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		dsn = "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable"
+	}
+	store, err := Open(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Skipf("no database: %v", err)
+	}
+	app := testApp(store)
+	ts := httptest.NewServer(app.Handler())
+	defer ts.Close()
+
+	post := func(path, ip, trace, token, body string) string {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, ts.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-For", ip)
+		req.Header.Set("X-Trace-Id", trace)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		raw, _ := io.ReadAll(res.Body)
+		var env struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(raw, &env)
+		return env.Message
+	}
+	audit := func(trace string) (action, objectType, objectID, detail, ip, actor string, operatorID int64) {
+		t.Helper()
+		err := store.QueryRow(t.Context(), `SELECT action, object_type, object_id, detail, client_ip, actor_kind, operator_id
+			FROM audit_log WHERE trace_id=$1`, trace).Scan(&action, &objectType, &objectID, &detail, &ip, &actor, &operatorID)
+		if err != nil {
+			t.Fatalf("audit %s: %v", trace, err)
+		}
+		return action, objectType, objectID, detail, ip, actor, operatorID
+	}
+	burst := func(path, ip, prefix, token, body string, allowed int) string {
+		t.Helper()
+		var last string
+		for i := 1; i <= allowed; i++ {
+			last = post(path, ip, fmt.Sprintf("%s-%02d", prefix, i), token, body)
+			if strings.Contains(last, "请求过于频繁") {
+				t.Fatalf("%s limited at %d: %s", path, i, last)
+			}
+		}
+		blocked := prefix + "-blocked"
+		msg := post(path, ip, blocked, token, body)
+		if !strings.Contains(msg, "请求过于频繁") {
+			t.Fatalf("%s after %d: %s", path, allowed, msg)
+		}
+		return blocked
+	}
+
+	email := uniqueEmail("rl-login")
+	loginTrace := burst("/api/app/v1/auth/login", "203.0.113.10", "trace-rl-login", "", `{"email":"`+email+`","code":"000000"}`, loginAccountLimit)
+	action, objectType, objectID, detail, ip, actor, operatorID := audit(loginTrace)
+	if action != "rate_limit" || objectType != "auth" || objectID != email || detail != "login" || ip != "203.0.113.10" || actor != "app_user" || operatorID != 0 {
+		t.Fatalf("login limit: %s %s %q %q %q %s %d", action, objectType, objectID, detail, ip, actor, operatorID)
+	}
+
+	adminTrace := burst("/api/admin/v1/auth/login", "203.0.113.11", "trace-rl-admin", "", `{"username":"rl-admin","password":"nope"}`, loginAccountLimit)
+	action, objectType, objectID, detail, ip, actor, operatorID = audit(adminTrace)
+	if action != "rate_limit" || objectType != "auth" || objectID != "rl-admin" || detail != "login" || ip != "203.0.113.11" || actor != "operator" || operatorID != 0 {
+		t.Fatalf("admin limit: %s %s %q %q %q %s %d", action, objectType, objectID, detail, ip, actor, operatorID)
+	}
+
+	wxTrace := burst("/api/app/v1/auth/wechat", "203.0.113.12", "trace-rl-wx", "", `{"code":""}`, loginIPLimit)
+	action, objectType, objectID, detail, ip, actor, operatorID = audit(wxTrace)
+	if action != "rate_limit" || objectType != "auth" || objectID != "" || detail != "login" || ip != "203.0.113.12" || actor != "app_user" || operatorID != 0 {
+		t.Fatalf("wechat limit: %s %s %q %q %q %s %d", action, objectType, objectID, detail, ip, actor, operatorID)
+	}
+
+	codeEmail := uniqueEmail("rl-code")
+	if msg := post("/api/app/v1/auth/email/code", "203.0.113.13", "trace-rl-code-ok", "", `{"email":"`+codeEmail+`","scene":"login"}`); msg != "" {
+		t.Fatal(msg)
+	}
+	if msg := post("/api/app/v1/auth/email/code", "203.0.113.13", "trace-rl-code-block", "", `{"email":"`+codeEmail+`","scene":"login"}`); !strings.Contains(msg, "发送过于频繁") {
+		t.Fatalf("cooldown: %s", msg)
+	}
+	action, objectType, objectID, detail, ip, actor, operatorID = audit("trace-rl-code-block")
+	if action != "rate_limit" || objectType != "auth" || objectID != codeEmail || detail != "email_code" || ip != "203.0.113.13" || actor != "app_user" || operatorID != 0 {
+		t.Fatalf("code limit: %s %s %q %q %q %s %d", action, objectType, objectID, detail, ip, actor, operatorID)
+	}
+
+	genEmail := uniqueEmail("rl-gen")
+	token := register(t, ts, genEmail)
+	uid := userIDByEmail(t, store, genEmail)
+	genTrace := burst("/api/app/v1/question-suggestions", "203.0.113.14", "trace-rl-gen", token, `{"question":"我应该接受这份工作吗？"}`, generationLimit)
+	action, objectType, objectID, detail, ip, actor, operatorID = audit(genTrace)
+	if action != "rate_limit" || objectType != "generation" || objectID != fmtID(uid) || detail != "generation" || ip != "203.0.113.14" || actor != "app_user" || operatorID != uid {
+		t.Fatalf("generation limit: %s %s %q %q %q %s %d want user %d", action, objectType, objectID, detail, ip, actor, operatorID, uid)
 	}
 }
 

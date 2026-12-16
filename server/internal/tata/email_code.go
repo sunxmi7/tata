@@ -77,6 +77,7 @@ func (a *App) appSendEmailCode(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if n > emailCodeHourly {
+		a.noteRateLimit(r, "email_code", email, a.peekUserID(r), "app_user")
 		return biz("发送过于频繁")
 	}
 	cdKey := "tata:mail:cd:" + scene + ":" + email
@@ -85,6 +86,7 @@ func (a *App) appSendEmailCode(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if !ok {
+		a.noteRateLimit(r, "email_code", email, a.peekUserID(r), "app_user")
 		return biz("发送过于频繁")
 	}
 	code, err := randomDigits(6)
