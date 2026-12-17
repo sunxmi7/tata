@@ -10798,7 +10798,7 @@ paths:
           schema: { type: integer, default: 0 }
       description: |
         分页列表，按 created_at 降序。data 为 {items,total,limit,offset}。
-        另提供 GET /users/export（CSV）与 GET /users/{id}（详情聚合）。
+        另提供 GET /users/export（CSV）、GET /users/{id}（详情聚合）与 POST /users/{id}/restore（恢复已注销账号）。
       responses:
         "200":
           description: data 含 items 与分页字段。
@@ -10818,6 +10818,41 @@ paths:
                                 type: array
                                 items:
                                   $ref: "#/components/schemas/AppUserAdmin"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/admin/v1/users/{id}/restore:
+    post:
+      tags: [审计账号]
+      operationId: adminRestoreUser
+      summary: 恢复已注销账号
+      description: |
+        需要账号模块写权限。从最近一条注销审计把邮箱、微信、苹果、手机号写回该用户，清空 cancelled_at，并删除 identity_claims 里对应占坑。
+        设备占坑保留，不补发注册赠送。密码不会恢复，邮箱登录仍用验证码。
+        已合并、登录身份已被其他账号占用、或找不到注销前身份时拒绝。
+        注销时间已被手工清空、但登录身份仍为空时，仍可按注销审计恢复。
+      parameters:
+        - $ref: "#/components/parameters/Authorization"
+        - $ref: "#/components/parameters/PathId"
+      responses:
+        "200":
+          description: 成功 data 含 id 与写回的登录身份。失败文案在 message。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/SuccessMeta"
+                      - type: object
+                        properties:
+                          data:
+                            type: object
+                            properties:
+                              id: { type: integer, format: int64 }
+                              email: { type: string, nullable: true }
+                              wechat_openid: { type: string, nullable: true }
+                              apple_sub: { type: string, nullable: true }
+                              phone: { type: string, nullable: true }
+                  - $ref: "#/components/schemas/ErrorEnvelope"
         "401":
           $ref: "#/components/responses/Unauthorized"
   /api/admin/v1/users/stats:

@@ -32,6 +32,7 @@ func TestAdminModuleOf(t *testing.T) {
 		"/api/admin/v1/wishlists":             adminModuleRecords,
 		"/api/admin/v1/feedback":              adminModuleRecords,
 		"/api/admin/v1/users":                 adminModuleAccounts,
+		"/api/admin/v1/users/9/restore":       adminModuleAccounts,
 		"/api/admin/v1/onboarding":            adminModuleAccounts,
 		"/api/admin/v1/users/stats":           adminModuleStats,
 		"/api/admin/v1/users/stats/export":    adminModuleStats,

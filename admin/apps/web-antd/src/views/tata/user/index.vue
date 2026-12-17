@@ -12,7 +12,7 @@ import { ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
 
-import { Button, DatePicker, Drawer, Image, Input, Select, Space, Table, Tag, message } from 'ant-design-vue';
+import { Button, DatePicker, Drawer, Image, Input, Popconfirm, Select, Space, Table, Tag, message } from 'ant-design-vue';
 import dayjs from 'dayjs';
 
 import {
@@ -24,8 +24,12 @@ import {
   listRegistrationGifts,
   listUsers,
   listYearlyQualifications,
+  restoreUser,
 } from '#/api/tata';
 
+import { hasTataWrite } from '../access';
+
+const canWrite = hasTataWrite('accounts');
 const rows = ref<AppUser[]>([]);
 const total = ref(0);
 const page = ref(1);
@@ -45,6 +49,28 @@ const recentReadings = ref<Array<Record<string, unknown>>>([]);
 const recentFollowups = ref<Array<Record<string, unknown>>>([]);
 const recentOrders = ref<Array<Record<string, unknown>>>([]);
 const range = ref<[dayjs.Dayjs, dayjs.Dayjs] | undefined>(undefined);
+
+function canRestore(row: AppUser) {
+  if (row.merged_into) return false;
+  if (row.cancelled_at) return true;
+  return !row.email && !row.wechat_openid && !row.apple_sub && !row.phone;
+}
+
+async function restore(row: AppUser) {
+  const data = await restoreUser(row.id);
+  message.success('已恢复，可以用原来的方式登录');
+  Object.assign(row, {
+    cancelled_at: null,
+    email: data.email,
+    wechat_openid: data.wechat_openid,
+    apple_sub: data.apple_sub,
+    phone: data.phone,
+  });
+  if (current.value?.id === row.id) {
+    current.value = { ...current.value, ...row, cancelled_at: null };
+  }
+  await load();
+}
 
 function prefs(row: AppUser) {
   return row.explore_preferences ?? [];
@@ -210,7 +236,7 @@ load();
         { title: '是否会员', dataIndex: 'is_member', width: 96 },
         { title: '注册时间', dataIndex: 'created_at', width: 180 },
         { title: '状态', dataIndex: 'cancelled_at', width: 160 },
-        { title: '详情', dataIndex: 'action', width: 80, fixed: 'right' },
+        { title: '操作', dataIndex: 'action', width: 140, fixed: 'right' },
       ]"
       :data-source="rows"
       row-key="id"
@@ -256,10 +282,25 @@ load();
         </template>
         <template v-else-if="column.dataIndex === 'action'">
           <Button type="link" @click="showEntitlements(record as AppUser)">详情</Button>
+          <Popconfirm
+            v-if="canWrite && canRestore(record as AppUser)"
+            title="恢复这个账号？注销前的邮箱、微信或苹果会写回去，之后可以重新登录。"
+            @confirm="restore(record as AppUser)"
+          >
+            <Button type="link">恢复</Button>
+          </Popconfirm>
         </template>
       </template>
     </Table>
     <Drawer v-model:open="open" :title="`账号 ${current?.id ?? ''}`" width="820">
+      <div v-if="current && canWrite && canRestore(current)" class="mb-4">
+        <Popconfirm
+          title="恢复这个账号？注销前的邮箱、微信或苹果会写回去，之后可以重新登录。"
+          @confirm="restore(current)"
+        >
+          <Button type="primary">恢复账号</Button>
+        </Popconfirm>
+      </div>
       <h3 class="mb-2 font-medium">最近占卜</h3>
       <Table
         :columns="[

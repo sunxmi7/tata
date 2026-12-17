@@ -286,6 +286,15 @@ function toQuery(params?: Record<string, unknown>) {
 export function listUsers(params?: UserListQuery) {
   return requestClient.get<AdminPage<AppUser>>(`/users${toQuery(params)}`);
 }
+export function restoreUser(id: number) {
+  return requestClient.post<{
+    id: number;
+    email: string | null;
+    wechat_openid: string | null;
+    apple_sub: string | null;
+    phone: string | null;
+  }>(`/users/${id}/restore`);
+}
 export function getUser(id: number) {
   return requestClient.get<{
     user: AppUser;
