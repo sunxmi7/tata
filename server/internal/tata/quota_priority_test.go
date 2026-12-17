@@ -767,40 +767,69 @@ func TestDailyExistingResultSkipsCharge(t *testing.T) {
 	if healedTarget != misCycle {
 		t.Fatalf("target_date not healed: got %s want %s", healedTarget, misCycle)
 	}
-	// Draw-day calendar: tomorrow fortune lands on cycle day as 普通占卜.
-	drawCalDays, _ := listOne(t, ts, other, "/api/app/v1/calendar")["days"].([]any)
-	foundTomorrow := false
+	// Draw day keeps the 普通占卜 archive. Fortune day gets a 一牌区 row so the
+	// calendar does not keep showing「抽取明日牌」.
+	drawCal := listOne(t, ts, other, "/api/app/v1/calendar")
+	drawCalDays, _ := drawCal["days"].([]any)
+	foundDraw, foundHero := false, false
 	for _, rawDay := range drawCalDays {
 		row := rawDay.(map[string]any)
 		if asID(row["id"]) != tomorrowID {
 			continue
 		}
-		foundTomorrow = true
-		if row["business_date"] != cycle || row["target_date"] != wantTarget {
+		if row["target_date"] != wantTarget {
 			t.Fatalf("tomorrow calendar dates: %#v", row)
 		}
-		if row["conversation_label"] != "普通占卜" || row["type_label"] != "普通占卜" || row["target"] != "tomorrow" {
-			t.Fatalf("tomorrow calendar labels: %#v", row)
+		switch fmt.Sprint(row["business_date"]) {
+		case cycle:
+			foundDraw = true
+			if row["conversation_label"] != "普通占卜" || row["type_label"] != "普通占卜" || row["target"] != "tomorrow" {
+				t.Fatalf("draw-day labels: %#v", row)
+			}
+		case wantTarget:
+			foundHero = true
+			if row["conversation_label"] != "明日运势" || row["type_label"] != "明日运势" || row["target"] != "tomorrow" || row["card_name"] == "" {
+				t.Fatalf("fortune-day hero: %#v", row)
+			}
+		default:
+			t.Fatalf("unexpected bucket: %#v", row)
 		}
 	}
-	if !foundTomorrow {
-		t.Fatalf("tomorrow reading missing from draw-day calendar: %#v", drawCalDays)
+	if !foundDraw || !foundHero {
+		t.Fatalf("draw=%v hero=%v days=%#v", foundDraw, foundHero, drawCalDays)
 	}
-	// Target-day calendar: advance row still buckets under the draw day.
+	tomorrowDaily, _ := drawCal["tomorrow_daily"].(map[string]any)
+	if tomorrowDaily == nil || asID(tomorrowDaily["id"]) != tomorrowID || tomorrowDaily["business_date"] != wantTarget || tomorrowDaily["draw_date"] != cycle || tomorrowDaily["conversation_label"] != "明日运势" {
+		t.Fatalf("tomorrow_daily: %#v", drawCal["tomorrow_daily"])
+	}
+	if strings.TrimSpace(fmt.Sprint(tomorrowDaily["interpretation"])) == "" {
+		t.Fatalf("tomorrow_daily dropped interpretation: %#v", tomorrowDaily["interpretation"])
+	}
+	// Arrived advance row: still archived on the draw day, and also on the fortune day.
 	calDays, _ := listOne(t, ts, reuseToken, "/api/app/v1/calendar")["days"].([]any)
-	found := false
+	foundDraw, foundHero = false, false
 	for _, rawDay := range calDays {
 		row := rawDay.(map[string]any)
 		if asID(row["id"]) != advanceID {
 			continue
 		}
-		found = true
-		if row["business_date"] != drawDay || row["target_date"] != reuseCycle {
+		if row["target_date"] != reuseCycle {
 			t.Fatalf("calendar advance row: %#v", row)
 		}
+		switch fmt.Sprint(row["business_date"]) {
+		case drawDay:
+			foundDraw = true
+		case reuseCycle:
+			foundHero = true
+			if row["conversation_label"] != "今日运势" || row["type_label"] != "今日一牌" {
+				t.Fatalf("arrived fortune hero: %#v", row)
+			}
+		default:
+			t.Fatalf("unexpected advance bucket: %#v", row)
+		}
 	}
-	if !found {
-		t.Fatalf("advance reading missing from calendar: %#v", calDays)
+	if !foundDraw || !foundHero {
+		t.Fatalf("advance draw=%v hero=%v days=%#v", foundDraw, foundHero, calDays)
 	}
 }
 

@@ -268,6 +268,22 @@ func TestHistoryListPreviewFields(t *testing.T) {
 	if fmt.Sprint(item["card_thumbnail"]) == "" || item["card_thumbnail"] == nil {
 		t.Fatalf("thumbnail missing: %#v", item["card_thumbnail"])
 	}
+	thumbs, _ := item["card_thumbnails"].([]any)
+	if len(thumbs) != 1 || fmt.Sprint(thumbs[0]) != fmt.Sprint(item["card_thumbnail"]) {
+		t.Fatalf("history card faces: %#v", item["card_thumbnails"])
+	}
+	cards, _ := item["cards"].([]map[string]any)
+	if len(cards) != 1 || fmt.Sprint(cards[0]["image"]) == "" {
+		// JSON object arrays decode as []any in handlers; the list rewrites cards in-process.
+		rawCards, _ := item["cards"].([]any)
+		if len(rawCards) != 1 {
+			t.Fatalf("history cards: %#v", item["cards"])
+		}
+		face, _ := rawCards[0].(map[string]any)
+		if face == nil || fmt.Sprint(face["image"]) == "" || face["name"] != "愚者" {
+			t.Fatalf("history card image: %#v", rawCards[0])
+		}
+	}
 }
 
 func TestCalendarTypeFilter(t *testing.T) {

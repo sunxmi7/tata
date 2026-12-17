@@ -2499,8 +2499,11 @@ paths:
         必须登录。data 为 {days, cycle, tomorrow_date}。
         **全部占卜都进日历**：normal / tarotist / explore / daily，只要未删除且 business_date 非空；
         探索（此刻抉择、主题占卜）与普通/占卜师/今日一牌一视同仁，不单独排除。
-        明日运势仍按抽牌日进 `days`（business_date）；另提供 `cycle_daily` / `tomorrow_daily` 按 target_date 复用查找，避免到日「未查到」。
-        month 按前缀匹配，例如 2026-10。type 可按四类过滤；不传 type =「全部」。
+        明日运势抽牌日那条仍在 `days`（business_date=抽牌日，conversation_label=普通占卜）。
+        已抽牌后再给运势日一条 `days` 展示行（business_date=target_date，标签为明日运势或到日的今日运势），
+        日历按 business_date 归天时，选中明天会画出已抽的牌，而不是继续显示「抽取明日牌」。
+        另提供 `cycle_daily` / `tomorrow_daily` 按 target_date 复用查找。这两条的 business_date 对齐运势日，draw_date 仍是抽牌日。
+        month 按前缀匹配，例如 2026-10。抽牌日和运势日不在同一个月时，运势日那条跟着运势日的月份走。type 可按四类过滤；不传 type =「全部」。
         日详情字段与定稿 574:2 对齐：今日一牌含牌名/正逆位/短文/缩略图；普通/探索含多张缩略图；占卜师含姓名与头像；时分取 created_at。
         另带 conversation_type / conversation_label / stage / stage_label / theme_key（与历史列表同套）。
         days[] 不返回完整牌面 JSON 与解读正文，短文从 interpretation 截取，不编造。
@@ -4863,6 +4866,13 @@ components:
           description: |
             第一张牌缩略图完整 URL。优先单牌图 → 模板 → 默认图 → 内置默认牌背。
             按抽牌时冻结的牌组出图，不随后来更换的当前牌组变化。无牌名时为 null。
+        card_thumbnails:
+          type: array
+          items:
+            type: string
+          description: |
+            全部已抽牌的缩略图，顺序与 cards 一致。历史列表和详情都返回。
+            无牌时为空数组。列表格子用这个字段画多张牌面，不要只看 card_thumbnail。
         yi:
           type: string
           nullable: true
@@ -5967,14 +5977,17 @@ components:
             - $ref: '#/components/schemas/CalendarItem'
           nullable: true
           description: |
-            运势目标日=cycle 的 daily 记录（含前一日提前抽的明日运势）。按 target_date 复用，不改 days 归天。
-            无则为省略/null。首页/日详情应优先用此字段或 POST /daily，勿只按 business_date=cycle 查找。
+            运势目标日=cycle 的 daily 记录（含前一日提前抽的明日运势）。按 target_date 复用。
+            此处 business_date 对齐运势日，draw_date 仍是抽牌日。
+            无则为省略/null。首页/日详情应优先用此字段或 POST /daily，勿只在抽牌日的 business_date 上找。
             与 days[] 不同，本字段带 interpretation 全文供「运势解读」展示。
         tomorrow_daily:
           allOf:
             - $ref: '#/components/schemas/CalendarItem'
           nullable: true
-          description: 运势目标日=tomorrow_date 的 daily 记录；语义同 cycle_daily（含 interpretation 全文）。
+          description: |
+            运势目标日=tomorrow_date 的 daily 记录；语义同 cycle_daily（含 interpretation 全文）。
+            business_date 对齐 tomorrow_date。已有此字段时，日历明天不应再显示「抽取明日牌」。
         cycle:
           type: string
           description: 当前业务日 YYYY-MM-DD。

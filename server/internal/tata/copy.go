@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -133,10 +134,45 @@ func (a *App) applyCardThumbnails(ctx context.Context, r *http.Request, items ..
 			name = firstCardName(item["cards"])
 		}
 		item["card_thumbnail"] = absoluteAssetAny(r, resolveCardThumbnail(cfg, name))
+		ori := firstCardOrientation(item["cards"])
+		attachCardThumbnails(r, item, cfg)
 		if _, ok := item["yi"]; !ok && knownCardName(name) {
-			item["card_message"], item["yi"] = dailyLibraryCopy(cfg, name, firstCardOrientation(item["cards"]))
+			item["card_message"], item["yi"] = dailyLibraryCopy(cfg, name, ori)
 		}
 	}
+}
+
+// attachCardThumbnails fills every drawn face for history and detail.
+// card_thumbnail is only the first card; the list cell reads card_thumbnails
+// and cards[].image, same as the calendar day list.
+func attachCardThumbnails(r *http.Request, item map[string]any, cfg map[string]string) {
+	if item == nil {
+		return
+	}
+	raw := cardsBytes(item["cards"])
+	if len(raw) == 0 {
+		item["card_thumbnails"] = []any{}
+		return
+	}
+	var rows []map[string]any
+	if json.Unmarshal(raw, &rows) != nil {
+		item["card_thumbnails"] = []any{}
+		return
+	}
+	thumbs := make([]any, 0, len(rows))
+	for _, row := range rows {
+		name, _ := row["name"].(string)
+		if strings.TrimSpace(name) == "" {
+			name, _ = row["card_name"].(string)
+		}
+		img := absoluteAssetAny(r, resolveCardThumbnail(cfg, name))
+		if img != nil {
+			row["image"] = img
+			thumbs = append(thumbs, img)
+		}
+	}
+	item["cards"] = rows
+	item["card_thumbnails"] = thumbs
 }
 
 func (a *App) attachDailyHome(ctx context.Context, r *http.Request, item map[string]any, target, drawDate, targetDate string) {

@@ -2297,19 +2297,134 @@ WHERE r.user_id=$1 AND r.deleted_at IS NULL AND r.business_date<>''`
 	if err != nil {
 		return err
 	}
+	// Draw-day rows stay put (明日运势归档为普通占卜). Also place a hero row on the
+	// fortune day: the calendar 一牌区 groups by business_date, so without this
+	// row tomorrow still shows「抽取明日牌」after the card is drawn.
+	list = appendFortuneDayViews(list, month, cycle)
 	out := map[string]any{
-		"days": list, "cycle": cycle, "tomorrow_date": tomorrow,
+		"cycle": cycle, "tomorrow_date": tomorrow,
 	}
-	// Fortune-day lookup for home/calendar day detail: reuse advance-drawn rows by target_date
-	// without moving the draw-day bucket in days[].
+	// Fortune-day lookup for home/calendar day detail: reuse advance-drawn rows by target_date.
 	if cycleDaily := a.calendarDailyByFortuneDay(r, uid, cycle); cycleDaily != nil {
 		out["cycle_daily"] = cycleDaily
+		list = ensureFortunePointerDay(list, month, cycleDaily)
 	}
 	if tomorrowDaily := a.calendarDailyByFortuneDay(r, uid, tomorrow); tomorrowDaily != nil {
 		out["tomorrow_daily"] = tomorrowDaily
+		list = ensureFortunePointerDay(list, month, tomorrowDaily)
 	}
+	out["days"] = list
 	writeOK(w, out)
 	return nil
+}
+
+// appendFortuneDayViews copies a drawn daily onto its fortune day (target_date).
+// The original row keeps the draw-day bucket. App groups days by business_date.
+func appendFortuneDayViews(list []map[string]any, month, cycle string) []map[string]any {
+	extra := make([]map[string]any, 0)
+	seen := map[string]bool{}
+	for _, item := range list {
+		seen[calendarDayKey(item)] = true
+	}
+	for _, item := range list {
+		view := fortuneDayView(item, cycle)
+		if view == nil {
+			continue
+		}
+		day := fmtString(view["business_date"])
+		if month != "" && !strings.HasPrefix(day, month) {
+			continue
+		}
+		key := calendarDayKey(view)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		extra = append(extra, view)
+	}
+	if len(extra) == 0 {
+		return list
+	}
+	return append(list, extra...)
+}
+
+// ensureFortunePointerDay adds the hero row when the draw day fell outside the
+// requested month, so the fortune day is still not an empty「抽取明日牌」.
+func ensureFortunePointerDay(list []map[string]any, month string, pointer map[string]any) []map[string]any {
+	if pointer == nil {
+		return list
+	}
+	day := fmtString(pointer["business_date"])
+	if day == "" || (month != "" && !strings.HasPrefix(day, month)) {
+		return list
+	}
+	key := calendarDayKey(pointer)
+	for _, item := range list {
+		if calendarDayKey(item) == key {
+			return list
+		}
+	}
+	view := cloneCalendarItem(pointer)
+	delete(view, "interpretation")
+	delete(view, "cards")
+	return append(list, view)
+}
+
+func calendarDayKey(item map[string]any) string {
+	if item == nil {
+		return ""
+	}
+	return fmt.Sprintf("%v|%s", item["id"], fmtString(item["business_date"]))
+}
+
+func cloneCalendarItem(item map[string]any) map[string]any {
+	out := make(map[string]any, len(item))
+	for k, v := range item {
+		out[k] = v
+	}
+	return out
+}
+
+// fortuneDayView is the 一牌区 row for target_date. Nil when this row already
+// lives on its fortune day, or the card has not been drawn yet.
+func fortuneDayView(item map[string]any, cycle string) map[string]any {
+	if item == nil || fmtString(item["type"]) != "daily" || item["has_result"] != true {
+		return nil
+	}
+	if strings.TrimSpace(fmtString(item["card_name"])) == "" {
+		return nil
+	}
+	fortune := strings.TrimSpace(fmtString(item["target_date"]))
+	draw := strings.TrimSpace(fmtString(item["business_date"]))
+	if fortune == "" || fortune == draw {
+		return nil
+	}
+	view := cloneCalendarItem(item)
+	view["business_date"] = fortune
+	labelFortuneHero(view, fortune, cycle)
+	delete(view, "interpretation")
+	delete(view, "cards")
+	return view
+}
+
+// labelFortuneHero makes the fortune-day card read as 今日/明日运势.
+// The draw-day archive stays「普通占卜」on the original row.
+func labelFortuneHero(item map[string]any, fortuneDay, cycle string) {
+	if item == nil {
+		return
+	}
+	if fortuneDay != "" {
+		item["business_date"] = fortuneDay
+	}
+	if cycle != "" && fortuneDay > cycle {
+		item["target"] = "tomorrow"
+		item["conversation_label"] = "明日运势"
+		item["type_label"] = "明日运势"
+		return
+	}
+	item["target"] = "today"
+	item["conversation_label"] = "今日运势"
+	item["type_label"] = "今日一牌"
 }
 
 // calendarDailyByFortuneDay returns one daily reading whose fortune day is fortuneDay (target_date reuse).
@@ -2352,6 +2467,8 @@ func (a *App) calendarDailyByFortuneDay(r *http.Request, uid int64, fortuneDay s
 	} else {
 		item["interpretation"] = nil
 	}
+	// 一牌区选中运势日。business_date 对齐 target_date；draw_date 仍是抽牌日。
+	labelFortuneHero(item, fortuneDay, cycle)
 	return item
 }
 
