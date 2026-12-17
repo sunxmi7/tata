@@ -65,7 +65,7 @@ func TestTrialRedeemCode(t *testing.T) {
 	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM iap_orders WHERE user_id=$1`, memberID).Scan(&ordersBefore); err != nil {
 		t.Fatal(err)
 	}
-	if msg, _ := call(t, ts, memberToken, http.MethodPost, "/api/app/v1/redeem", map[string]any{"code": code}); msg != "已是会员" {
+	if msg, _ := call(t, ts, memberToken, http.MethodPost, "/api/app/v1/redeem", map[string]any{"code": code}); msg != "会员结束后可使用兑换码" {
 		t.Fatalf("existing member: %s", msg)
 	}
 	var expAfter time.Time

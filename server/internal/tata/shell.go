@@ -158,6 +158,13 @@ func (a *App) appRedeem(w http.ResponseWriter, r *http.Request) error {
 	if err := lockGrantUser(r.Context(), tx, uid); err != nil {
 		return err
 	}
+	member, err := hasActiveMembership(r.Context(), tx, uid)
+	if err != nil {
+		return err
+	}
+	if member {
+		return biz("会员结束后可使用兑换码")
+	}
 	var codeID int64
 	var kind, benefit, skuCode, addon string
 	var amount int
@@ -220,13 +227,6 @@ func (a *App) appRedeem(w http.ResponseWriter, r *http.Request) error {
 	} else if kind == redeemKindTrial {
 		if amount <= 0 {
 			return biz("兑换码无效")
-		}
-		member, err := hasActiveMembership(r.Context(), tx, uid)
-		if err != nil {
-			return err
-		}
-		if member {
-			return biz("已是会员")
 		}
 		end := now.Add(trialMembershipDuration)
 		if err := insertTrialMembership(r.Context(), tx, uid, now, end); err != nil {

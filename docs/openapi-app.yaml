@@ -3457,8 +3457,9 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Authorization'
       description: |
-        必须登录。SKU 兑换码按 iap_skus 履约（会员/额度包/年运/牌组）；裸额度码写入统一额度。
-        kind=trial_3d 开通三天体验：sku_kind=trial，从核销时刻起 72 小时，到账数量是生成码时写死的额度。已有生效会员返回「已是会员」，不核销。响应 expires_at 是会员结束时间。
+        必须登录。已有生效会员不能核销任何兑换码，返回「会员结束后可使用兑换码」，不消耗兑换码。邀请码不走这条限制。
+        SKU 兑换码按 iap_skus 履约（会员/额度包/年运/牌组）；裸额度码写入统一额度。
+        kind=trial_3d 开通三天体验：sku_kind=trial，从核销时刻起 72 小时，到账数量是生成码时写死的额度。响应 expires_at 是会员结束时间。
         无效码 message=兑换码无效；已核销=兑换码已使用；过期=兑换码已过期。到账数量以账本为准。
       requestBody:
         required: true

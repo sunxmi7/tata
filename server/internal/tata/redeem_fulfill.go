@@ -180,13 +180,6 @@ func fulfillRedeemSKU(ctx context.Context, tx Tx, uid int64, codeID int64, sku *
 			out["unit"] = "quota"
 		}
 	case sku.Kind == iapKindQuotaPack:
-		member, err := hasActiveMembership(ctx, tx, uid)
-		if err != nil {
-			return nil, nil, err
-		}
-		if !member {
-			return nil, nil, biz("仅会员可兑换额度补充包")
-		}
 		amount, _ := quotaPool(sku.Actual, sku.Grant)
 		id, err := creditRedeemQuota(ctx, tx, uid, amount, codeID)
 		if err != nil {
