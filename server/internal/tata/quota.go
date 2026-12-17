@@ -811,6 +811,9 @@ func rollDueSubscriptionOnStore(ctx context.Context, store *Store, uid int64) er
 }
 
 func rollDueSubscription(ctx context.Context, tx Tx, uid int64) error {
+	if err := creditDueAutoRenewals(ctx, tx, uid); err != nil {
+		return err
+	}
 	if rolled, err := rollQueuedSubscription(ctx, tx, uid); err != nil || rolled {
 		return err
 	}
@@ -946,6 +949,96 @@ func rollQueuedSubscription(ctx context.Context, tx Tx, uid int64) (bool, error)
 		}
 		return true, nil
 	}
+}
+
+// creditDueAutoRenewals grants an Apple auto-renewal whose purchase date has
+// arrived. Those orders are deferred and are not in the membership queue.
+// A period that already ended is skipped. Only the latest open period is credited.
+func creditDueAutoRenewals(ctx context.Context, tx Tx, uid int64) error {
+	now := time.Now().UTC()
+	rows, err := tx.Query(ctx, `SELECT o.id, o.period_end, o.store_transaction_id, o.sku_kind,
+		COALESCE(sk.actual_quota, sk.quota_grant, 0)
+		FROM iap_orders o
+		LEFT JOIN iap_skus sk ON sk.code = o.sku_code
+		WHERE o.user_id=$1 AND o.credit_status='deferred'
+		  AND o.period_start IS NOT NULL AND o.period_start <= $2
+		  AND NOT EXISTS (SELECT 1 FROM subscription_queue q WHERE q.order_id = o.id)
+		ORDER BY o.period_start, o.id
+		FOR UPDATE OF o`, uid, now)
+	if err != nil {
+		return err
+	}
+	type dueRenewal struct {
+		id     int64
+		end    time.Time
+		txn    string
+		kind   string
+		grant  int
+		hasEnd bool
+	}
+	var open []dueRenewal
+	for rows.Next() {
+		var item dueRenewal
+		var end sql.NullTime
+		var txn, kind sql.NullString
+		if err = rows.Scan(&item.id, &end, &txn, &kind, &item.grant); err != nil {
+			rows.Close()
+			return err
+		}
+		if end.Valid {
+			item.end = end.Time
+			item.hasEnd = true
+		}
+		if txn.Valid {
+			item.txn = txn.String
+		}
+		if kind.Valid {
+			item.kind = kind.String
+		}
+		if item.hasEnd && !item.end.After(now) {
+			if _, err = tx.Exec(ctx, `UPDATE iap_orders SET credit_status='skipped_expired', updated_at=now()
+				WHERE id=$1 AND credit_status='deferred'`, item.id); err != nil {
+				rows.Close()
+				return err
+			}
+			continue
+		}
+		open = append(open, item)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	if len(open) == 0 {
+		return nil
+	}
+	for i, item := range open {
+		if i < len(open)-1 {
+			if _, err = tx.Exec(ctx, `UPDATE iap_orders SET credit_status='skipped_expired', updated_at=now()
+				WHERE id=$1 AND credit_status='deferred'`, item.id); err != nil {
+				return err
+			}
+			continue
+		}
+		if item.grant <= 0 {
+			_, err = tx.Exec(ctx, `UPDATE iap_orders SET credit_status='amount_unconfigured', updated_at=now()
+				WHERE id=$1 AND credit_status='deferred'`, item.id)
+			return err
+		}
+		oid := item.id
+		if _, err = creditQuota(ctx, tx, uid, item.grant, &oid, item.txn, "iap_period_refresh"); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE iap_orders SET credit_status='credited', credited_quota=$1, updated_at=now()
+			WHERE id=$2 AND credit_status='deferred'`, item.grant, item.id); err != nil {
+			return err
+		}
+		if item.kind == "year_subscription" && item.hasEnd {
+			return syncYearDeckPass(ctx, tx, uid, item.end)
+		}
+	}
+	return nil
 }
 
 func quotaLotSource(reason string) string {

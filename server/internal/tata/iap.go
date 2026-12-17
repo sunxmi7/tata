@@ -79,6 +79,10 @@ type iapPurchase struct {
 	Channel               string
 	Authority             string
 	FromNotification      bool
+	// AutoRenew is an Apple auto-renewal (transactionReason RENEWAL or DID_RENEW).
+	// It moves expires_at forward. A member buying another period does not set this
+	// and still waits in the queue.
+	AutoRenew bool
 }
 
 type iapSKU struct {
@@ -1043,6 +1047,7 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 		if !appleTxn.PurchaseDate.IsZero() {
 			in.PurchasedAt = &appleTxn.PurchaseDate
 		}
+		in.AutoRenew = strings.EqualFold(appleTxn.TransactionReason, "RENEWAL")
 		// StoreKit 2 的 signedTransaction 常超过 8192。苹果已确认交易后只存标记，避免验单被「票据过长」拒掉。
 		if in.Receipt == "" || len(in.Receipt) > 8192 {
 			in.Receipt = "app_store_api:" + in.TransactionID
@@ -1098,6 +1103,9 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err = creditDueAutoRenewals(ctx, tx, uid); err != nil {
+		return nil, err
+	}
 
 	var orderID int64
 	if in.OrderUUID != "" {
@@ -1250,6 +1258,11 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 				write.PeriodStart = &start
 				write.PeriodEnd = &end
 			}
+		} else if in.AutoRenew && uncovered == nil && periodStart.After(now) {
+			// The renewal's expiry is already the current expires_at. Quota waits
+			// until that period's purchase date so it does not stack on the live grant.
+			write.CreditStatus = iapCreditDeferred
+			write.Message = "额度将于新一期开始后发放"
 		}
 		// A stacked year starts with the deferred term. An immediate upgrade opens the pass now.
 		// A receipt that does not outlast the current coverage must not shorten the pass.
@@ -1523,10 +1536,66 @@ func parkMembership(ctx context.Context, tx Tx, subID, uid int64, skuKind string
 	return subID, true, nil
 }
 
+// extendAutoRenewIfOpen moves an in-effect Apple subscription to the renewal's
+// expiresDate. It does not park the renewal. done is false when this chain has
+// no open row, so the caller inserts or replaces an expired one.
+func extendAutoRenewIfOpen(ctx context.Context, tx Tx, uid int64, skuKind string, sku *iapSKU, in iapPurchase, end time.Time, orderID int64) (int64, bool, error) {
+	var id int64
+	var status string
+	var exp time.Time
+	err := tx.QueryRow(ctx, `SELECT id, status, expires_at FROM subscriptions
+		WHERE user_id=$1 AND platform=$2 AND store_original_transaction_id=$3
+		ORDER BY id LIMIT 1 FOR UPDATE`, uid, in.Platform, in.OriginalTransactionID).Scan(&id, &status, &exp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	now := time.Now().UTC()
+	if status != "active" || !exp.After(now) {
+		return 0, false, nil
+	}
+	if !end.After(exp) {
+		return id, true, &membershipUnextended{subID: id}
+	}
+	if _, err = tx.Exec(ctx, `UPDATE subscriptions
+		SET sku_kind=$1, status='active', expires_at=$2, sku_id=$3, last_order_id=$4
+		WHERE id=$5`, skuKind, end.UTC(), sku.ID, orderID, id); err != nil {
+		return 0, false, err
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM subscription_queue
+		WHERE subscription_id=$1 AND expires_at < $2`, id, end.UTC()); err != nil {
+		return 0, false, err
+	}
+	var queued int
+	if err = tx.QueryRow(ctx, `SELECT count(*) FROM subscription_queue WHERE subscription_id=$1`, id).Scan(&queued); err != nil {
+		return 0, false, err
+	}
+	if queued == 0 {
+		if _, err = tx.Exec(ctx, `UPDATE subscriptions
+			SET pending_expires_at=NULL, pending_quota=NULL, pending_order_id=NULL, pending_sku_kind=''
+			WHERE id=$1`, id); err != nil {
+			return 0, false, err
+		}
+		return id, true, nil
+	}
+	if err = rebaseMembershipQueue(ctx, tx, id); err != nil {
+		return 0, false, err
+	}
+	return id, true, nil
+}
+
 func upsertIAPSubscription(ctx context.Context, tx Tx, uid int64, sku *iapSKU, in iapPurchase, start, end time.Time, status string, orderID int64) (int64, bool, error) {
 	skuKind := "month"
 	if sku.Kind == "year_subscription" {
 		skuKind = "year"
+	}
+	if in.AutoRenew {
+		id, done, err := extendAutoRenewIfOpen(ctx, tx, uid, skuKind, sku, in, end, orderID)
+		if done || err != nil {
+			return id, false, err
+		}
 	}
 	now := time.Now().UTC()
 	var liveID int64

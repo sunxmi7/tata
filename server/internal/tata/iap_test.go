@@ -379,6 +379,126 @@ func TestPrepaidPeriodCreditsWhenCurrentEnds(t *testing.T) {
 	}
 }
 
+func TestAppleAutoRenewExtendsExpiryWithoutPending(t *testing.T) {
+	store, app, ts := newMergeApp(t)
+	email := fmt.Sprintf("iap-autorenew-%d@tata.local", time.Now().UnixNano())
+	token := register(t, ts, email)
+	uid := userIDByEmail(t, store, email)
+	grant := 4
+	product := fmt.Sprintf("test.autorenew.month.%d", time.Now().UnixNano())
+	insertIAPSKU(t, store, "month_subscription", "subscription", "app_store", product, &grant)
+	orig := fmt.Sprintf("orig-autorenew-%d", time.Now().UnixNano())
+	firstEnd := time.Now().Add(3 * time.Minute).UTC().Truncate(time.Second)
+	first := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, orig+"-1", orig, "receipt-auto-1", &firstEnd))
+	if first["credit_status"] != "credited" || quotaNum(first) != float64(grant) {
+		t.Fatalf("first: %#v", first)
+	}
+	secondEnd := firstEnd.Add(3 * time.Minute)
+	second, err := app.verifyPurchase(t.Context(), uid, iapPurchase{
+		Platform:              iapPlatformAppStore,
+		ProductID:             product,
+		TransactionID:         orig + "-2",
+		OriginalTransactionID: orig,
+		Receipt:               "receipt-auto-2",
+		ExpiresAt:             &secondEnd,
+		PurchasedAt:           &firstEnd,
+		AutoRenew:             true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second["credit_status"] != "deferred" || quotaOf(t, store, uid) != grant {
+		t.Fatalf("second credit: %#v quota=%d", second["credit_status"], quotaOf(t, store, uid))
+	}
+	sub := second["subscription"].(map[string]any)
+	got := mustTime(t, sub["expires_at"])
+	if got.Sub(secondEnd).Abs() > time.Second {
+		t.Fatalf("second expires %s want %s", got, secondEnd)
+	}
+	assertNoPending(t, store, uid)
+	thirdEnd := secondEnd.Add(3 * time.Minute)
+	third, err := app.verifyPurchase(t.Context(), uid, iapPurchase{
+		Platform:              iapPlatformAppStore,
+		ProductID:             product,
+		TransactionID:         orig + "-3",
+		OriginalTransactionID: orig,
+		Receipt:               "receipt-auto-3",
+		ExpiresAt:             &thirdEnd,
+		PurchasedAt:           &secondEnd,
+		AutoRenew:             true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third["credit_status"] != "deferred" || quotaOf(t, store, uid) != grant {
+		t.Fatalf("third: status=%v quota=%d", third["credit_status"], quotaOf(t, store, uid))
+	}
+	got = mustTime(t, third["subscription"].(map[string]any)["expires_at"])
+	if got.Sub(thirdEnd).Abs() > time.Second {
+		t.Fatalf("third expires %s want %s", got, thirdEnd)
+	}
+	assertNoPending(t, store, uid)
+	if _, err := store.Exec(t.Context(), `UPDATE iap_orders SET period_start=now() - interval '1 second'
+		WHERE user_id=$1 AND store_transaction_id=$2`, uid, orig+"-2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := expireQuotaLots(t.Context(), store, uid); err != nil {
+		t.Fatal(err)
+	}
+	if quotaOf(t, store, uid) != grant {
+		t.Fatalf("period 2 grant stacked: %d", quotaOf(t, store, uid))
+	}
+	var credited int
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM iap_orders WHERE user_id=$1 AND credit_status='credited'`, uid).Scan(&credited); err != nil {
+		t.Fatal(err)
+	}
+	if credited != 2 {
+		t.Fatalf("credited orders %d", credited)
+	}
+	ent := listOne(t, ts, token, "/api/app/v1/iap/entitlements")
+	member := ent["membership"].(map[string]any)
+	if member["pending_expires_at"] != nil || member["queue"] != nil {
+		t.Fatalf("entitlements still queued: %#v", member)
+	}
+	if mustTime(t, member["expires_at"]).Sub(thirdEnd).Abs() > time.Second {
+		t.Fatalf("entitlements expires %v", member["expires_at"])
+	}
+}
+
+func mustTime(t *testing.T, v any) time.Time {
+	t.Helper()
+	switch got := v.(type) {
+	case time.Time:
+		return got
+	case string:
+		for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+			if parsed, err := time.Parse(layout, got); err == nil {
+				return parsed
+			}
+		}
+	}
+	t.Fatalf("time %v", v)
+	return time.Time{}
+}
+
+func assertNoPending(t *testing.T, store *Store, uid int64) {
+	t.Helper()
+	var pending *time.Time
+	var queued int
+	if err := store.QueryRow(t.Context(), `SELECT pending_expires_at FROM subscriptions WHERE user_id=$1`, uid).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if pending != nil {
+		t.Fatalf("pending %s", pending)
+	}
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM subscription_queue WHERE user_id=$1`, uid).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	if queued != 0 {
+		t.Fatalf("queue rows %d", queued)
+	}
+}
+
 func TestIAPYearSubscriptionRefreshesSameBucket(t *testing.T) {
 	store, ts := newMergeServer(t)
 	email := fmt.Sprintf("iap-year-%d@tata.local", time.Now().UnixNano())

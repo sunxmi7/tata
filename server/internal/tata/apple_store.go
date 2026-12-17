@@ -66,6 +66,7 @@ type appleStoreTxn struct {
 	ExpiresDate           *time.Time
 	RevocationDate        *time.Time
 	Type                  string
+	TransactionReason     string
 	AppAccountToken       string
 	RawPayload            map[string]any
 }
@@ -277,6 +278,7 @@ func decodeAppleSignedTransaction(jws string) (*appleStoreTxn, error) {
 	txn.BundleID = stringField(raw, "bundleId")
 	txn.Environment = stringField(raw, "environment")
 	txn.Type = stringField(raw, "type")
+	txn.TransactionReason = stringField(raw, "transactionReason")
 	txn.AppAccountToken = stringField(raw, "appAccountToken")
 	if ms, ok := int64Field(raw, "purchaseDate"); ok {
 		txn.PurchaseDate = time.UnixMilli(ms).UTC()

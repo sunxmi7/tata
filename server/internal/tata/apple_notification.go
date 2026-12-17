@@ -118,6 +118,7 @@ func (a *App) handleAppleNotification(ctx context.Context, nType, subtype string
 			Channel:               iapChannelApple,
 			Authority:             iapAuthorityAPI,
 			FromNotification:      true,
+			AutoRenew:             nType == "DID_RENEW" || strings.EqualFold(txn.TransactionReason, "RENEWAL"),
 			OrderUUID:             strings.TrimSpace(txn.AppAccountToken),
 		}
 		if txn.PurchaseDate.IsZero() {
