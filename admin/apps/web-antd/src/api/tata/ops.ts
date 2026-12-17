@@ -286,6 +286,9 @@ function toQuery(params?: Record<string, unknown>) {
 export function listUsers(params?: UserListQuery) {
   return requestClient.get<AdminPage<AppUser>>(`/users${toQuery(params)}`);
 }
+export function deleteUser(id: number) {
+  return requestClient.delete<{ id: number; deleted_ids: number[] }>(`/users/${id}`);
+}
 export function restoreUser(id: number) {
   return requestClient.post<{
     id: number;

@@ -10798,7 +10798,7 @@ paths:
           schema: { type: integer, default: 0 }
       description: |
         分页列表，按 created_at 降序。data 为 {items,total,limit,offset}。
-        另提供 GET /users/export（CSV）、GET /users/{id}（详情聚合）与 POST /users/{id}/restore（恢复已注销账号）。
+        另提供 GET /users/export（CSV）、GET /users/{id}（详情聚合）、POST /users/{id}/restore（恢复已注销账号）与 DELETE /users/{id}（物理删除）。
       responses:
         "200":
           description: data 含 items 与分页字段。
@@ -10852,6 +10852,39 @@ paths:
                               wechat_openid: { type: string, nullable: true }
                               apple_sub: { type: string, nullable: true }
                               phone: { type: string, nullable: true }
+                  - $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/admin/v1/users/{id}:
+    delete:
+      tags: [审计账号]
+      operationId: adminPurgeUser
+      summary: 物理删除账号
+      description: |
+        需要账号模块写权限。永久删除该账号，以及 merged_into 指向它的账号。
+        同时删除占卜、订单、会员、额度、邀请、牌组和登录占坑。注销审计里记下的邮箱、微信、苹果、手机号也会放开，同一身份可以重新注册。
+        设备占坑保留。访问日志和模型调用日志不删。
+      parameters:
+        - $ref: "#/components/parameters/Authorization"
+        - $ref: "#/components/parameters/PathId"
+      responses:
+        "200":
+          description: 成功 data 含 id 与 deleted_ids。失败文案在 message。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/SuccessMeta"
+                      - type: object
+                        properties:
+                          data:
+                            type: object
+                            properties:
+                              id: { type: integer, format: int64 }
+                              deleted_ids:
+                                type: array
+                                items: { type: integer, format: int64 }
                   - $ref: "#/components/schemas/ErrorEnvelope"
         "401":
           $ref: "#/components/responses/Unauthorized"

@@ -113,6 +113,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/admin/v1/users/regions/backfill", a.h(a.adminBackfillUserRegions))
 	mux.HandleFunc("GET /api/admin/v1/users/{id}", a.h(a.adminGetUser))
 	mux.HandleFunc("POST /api/admin/v1/users/{id}/restore", a.h(a.adminRestoreUser))
+	mux.HandleFunc("DELETE /api/admin/v1/users/{id}", a.h(a.adminPurgeUser))
 	mux.HandleFunc("GET /api/admin/v1/security/trace/{traceId}", a.h(a.adminGetTrace))
 	mux.HandleFunc("GET /api/admin/v1/security/ai-generation", a.h(a.adminGetAIGeneration))
 	mux.HandleFunc("PUT /api/admin/v1/security/ai-generation", a.h(a.adminPutAIGeneration))

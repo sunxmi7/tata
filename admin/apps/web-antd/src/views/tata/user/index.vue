@@ -12,7 +12,7 @@ import { ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
 
-import { Button, DatePicker, Drawer, Image, Input, Popconfirm, Select, Space, Table, Tag, message } from 'ant-design-vue';
+import { Button, DatePicker, Drawer, Image, Input, Modal, Popconfirm, Select, Space, Table, Tag, message } from 'ant-design-vue';
 import dayjs from 'dayjs';
 
 import {
@@ -23,6 +23,7 @@ import {
   listQuotaLots,
   listRegistrationGifts,
   listUsers,
+  deleteUser,
   listYearlyQualifications,
   restoreUser,
 } from '#/api/tata';
@@ -54,6 +55,27 @@ function canRestore(row: AppUser) {
   if (row.merged_into) return false;
   if (row.cancelled_at) return true;
   return !row.email && !row.wechat_openid && !row.apple_sub && !row.phone;
+}
+
+function confirmDelete(row: AppUser) {
+  const name = row.nickname || row.name || `账号 ${row.id}`;
+  Modal.confirm({
+    title: `删除${name}？`,
+    content:
+      '会永久删除这个账号、并入它的账号，以及占卜、订单、会员和额度。原来的邮箱、微信、苹果可以重新注册。删除后不能恢复。',
+    okText: '删除',
+    okType: 'danger',
+    cancelText: '取消',
+    async onOk() {
+      await deleteUser(row.id);
+      message.success('已删除');
+      if (current.value?.id === row.id) {
+        open.value = false;
+        current.value = null;
+      }
+      await load();
+    },
+  });
 }
 
 async function restore(row: AppUser) {
@@ -236,7 +258,7 @@ load();
         { title: '是否会员', dataIndex: 'is_member', width: 96 },
         { title: '注册时间', dataIndex: 'created_at', width: 180 },
         { title: '状态', dataIndex: 'cancelled_at', width: 160 },
-        { title: '操作', dataIndex: 'action', width: 140, fixed: 'right' },
+        { title: '操作', dataIndex: 'action', width: 200, fixed: 'right' },
       ]"
       :data-source="rows"
       row-key="id"
@@ -289,18 +311,21 @@ load();
           >
             <Button type="link">恢复</Button>
           </Popconfirm>
+          <Button v-if="canWrite" danger type="link" @click="confirmDelete(record as AppUser)">删除</Button>
         </template>
       </template>
     </Table>
     <Drawer v-model:open="open" :title="`账号 ${current?.id ?? ''}`" width="820">
-      <div v-if="current && canWrite && canRestore(current)" class="mb-4">
+      <Space v-if="current && canWrite" class="mb-4">
         <Popconfirm
+          v-if="canRestore(current)"
           title="恢复这个账号？注销前的邮箱、微信或苹果会写回去，之后可以重新登录。"
           @confirm="restore(current)"
         >
           <Button type="primary">恢复账号</Button>
         </Popconfirm>
-      </div>
+        <Button danger @click="confirmDelete(current)">删除账号</Button>
+      </Space>
       <h3 class="mb-2 font-medium">最近占卜</h3>
       <Table
         :columns="[
