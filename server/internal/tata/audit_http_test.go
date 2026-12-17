@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -121,6 +122,19 @@ func TestAuditTrailAccessLoginBlockAndSwitch(t *testing.T) {
 	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM audit_log WHERE action='login_fail' AND trace_id=$1 AND object_id='admin'`, "trace-login-1").Scan(&fails); err != nil || fails != 1 {
 		t.Fatalf("login fail n=%d err=%v", fails, err)
 	}
+	if _, err := store.Exec(t.Context(), `UPDATE audit_log SET detail='tampered' WHERE trace_id=$1`, "trace-login-1"); err == nil {
+		t.Fatal("audit log update should be rejected")
+	}
+	if _, err := store.Exec(t.Context(), `DELETE FROM audit_log WHERE trace_id=$1`, "trace-login-1"); err == nil {
+		t.Fatal("audit log delete should be rejected")
+	}
+	var keptDetail string
+	if err := store.QueryRow(t.Context(), `SELECT detail FROM audit_log WHERE trace_id=$1 AND action='login_fail'`, "trace-login-1").Scan(&keptDetail); err != nil {
+		t.Fatal(err)
+	}
+	if keptDetail != "" {
+		t.Fatalf("audit log changed: %q", keptDetail)
+	}
 
 	ctx := withTrace(context.Background(), "trace-block-1")
 	started := time.Now()
@@ -233,6 +247,17 @@ func TestLoginAuditWechatAppleLogout(t *testing.T) {
 		t.Fatalf("wechat fail: %s %q %q %d", action, objectID, detail, operatorID)
 	}
 
+	wxStamp := strings.ReplaceAll(time.Now().Format("150405.000000000"), ".", "")
+	wxCancelled := "wx-cancelled-" + wxStamp
+	if _, err := store.Exec(t.Context(), `INSERT INTO app_users(wechat_openid, cancelled_at) VALUES ($1, now())`, wxCancelled); err != nil {
+		t.Fatal(err)
+	}
+	post("/api/app/v1/auth/wechat", "trace-wx-cancelled-"+wxStamp, "", `{"code":"`+wxCancelled+`"}`)
+	action, objectID, detail, operatorID = authRow("trace-wx-cancelled-" + wxStamp)
+	if action != "login_fail" || objectID != wxCancelled || detail != "wechat" || operatorID != 0 {
+		t.Fatalf("wechat cancelled: %s %q %q %d", action, objectID, detail, operatorID)
+	}
+
 	_, raw := post("/api/app/v1/auth/wechat", "trace-wx-ok", "", `{"code":"wx-audit-secret"}`)
 	var wx struct {
 		Code int `json:"code"`
@@ -255,6 +280,17 @@ func TestLoginAuditWechatAppleLogout(t *testing.T) {
 	action, objectID, detail, operatorID = authRow("trace-apple-fail")
 	if action != "login_fail" || objectID != "" || detail != "apple" || operatorID != 0 {
 		t.Fatalf("apple fail: %s %q %q %d", action, objectID, detail, operatorID)
+	}
+
+	appleStamp := strings.ReplaceAll(time.Now().Format("150405.000000000"), ".", "")
+	appleCancelled := "apple-cancelled-" + appleStamp
+	if _, err := store.Exec(t.Context(), `INSERT INTO app_users(apple_sub, cancelled_at) VALUES ($1, now())`, appleCancelled); err != nil {
+		t.Fatal(err)
+	}
+	post("/api/app/v1/auth/apple", "trace-apple-cancelled-"+appleStamp, "", `{"identity_token":"`+appleCancelled+`"}`)
+	action, objectID, detail, operatorID = authRow("trace-apple-cancelled-" + appleStamp)
+	if action != "login_fail" || objectID != appleCancelled || detail != "apple" || operatorID != 0 {
+		t.Fatalf("apple cancelled: %s %q %q %d", action, objectID, detail, operatorID)
 	}
 
 	_, raw = post("/api/app/v1/auth/apple", "trace-apple-ok", "", `{"identity_token":"apple-audit-secret"}`)
@@ -291,6 +327,307 @@ func TestLoginAuditWechatAppleLogout(t *testing.T) {
 	action, objectID, detail, operatorID = authRow("trace-logout")
 	if action != "logout" || objectID != fmtID(adm.Data.ID) || detail != "admin" || operatorID != adm.Data.ID {
 		t.Fatalf("logout audit: %s %q %q %d", action, objectID, detail, operatorID)
+	}
+}
+
+func TestCancelAndReadingDeleteAudit(t *testing.T) {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		dsn = "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable"
+	}
+	store, err := Open(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Skipf("no database: %v", err)
+	}
+	app := testApp(store)
+	ts := httptest.NewServer(app.Handler())
+	defer ts.Close()
+
+	email := uniqueEmail("audit-cancel")
+	token := register(t, ts, email)
+	uid := userIDByEmail(t, store, email)
+	stamp := strings.ReplaceAll(time.Now().Format("150405.000000000"), ".", "")
+	delTrace := "trace-del-" + stamp
+	cancelTrace := "trace-cancel-" + stamp
+	wxRetry := "trace-wx-retry-" + stamp
+	appleRetry := "trace-apple-retry-" + stamp
+	wx := "wx-cancel-" + fmtID(uid)
+	apple := "apple-cancel-" + fmtID(uid)
+	phone := "audit-phone-" + fmtID(uid)
+	if _, err := store.Exec(t.Context(), `UPDATE app_users SET wechat_openid=$2, apple_sub=$3, phone=$4 WHERE id=$1`, uid, wx, apple, phone); err != nil {
+		t.Fatal(err)
+	}
+
+	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "审计删除", "type": "normal"})
+	readingID := asID(reading["id"])
+	if readingID == 0 {
+		t.Fatalf("reading: %#v", reading)
+	}
+	if msg, _ := doCallExtra(t, ts, token, http.MethodDelete, "/api/app/v1/readings/"+fmtID(readingID), nil, map[string]string{"X-Trace-Id": delTrace}); msg != "" {
+		t.Fatal(msg)
+	}
+	var action, objectType, objectID, actor string
+	var operatorID int64
+	if err := store.QueryRow(t.Context(), `SELECT action, object_type, object_id, operator_id, actor_kind FROM audit_log WHERE trace_id=$1`, delTrace).
+		Scan(&action, &objectType, &objectID, &operatorID, &actor); err != nil {
+		t.Fatal(err)
+	}
+	if action != "delete" || objectType != "reading" || objectID != fmtID(readingID) || operatorID != uid || actor != "app_user" {
+		t.Fatalf("delete audit: %s %s %s %d %s", action, objectType, objectID, operatorID, actor)
+	}
+	var deleted bool
+	if err := store.QueryRow(t.Context(), `SELECT deleted_at IS NOT NULL FROM readings WHERE id=$1`, readingID).Scan(&deleted); err != nil || !deleted {
+		t.Fatalf("deleted_at err=%v deleted=%v", err, deleted)
+	}
+
+	if msg, _ := doCallExtra(t, ts, token, http.MethodPost, "/api/app/v1/auth/cancel", map[string]any{}, map[string]string{"X-Trace-Id": cancelTrace}); msg != "" {
+		t.Fatal(msg)
+	}
+	var detail string
+	if err := store.QueryRow(t.Context(), `SELECT action, object_type, object_id, detail, operator_id, actor_kind FROM audit_log WHERE trace_id=$1`, cancelTrace).
+		Scan(&action, &objectType, &objectID, &detail, &operatorID, &actor); err != nil {
+		t.Fatal(err)
+	}
+	if action != "account_cancel" || objectType != "app_user" || objectID != fmtID(uid) || operatorID != uid || actor != "app_user" {
+		t.Fatalf("cancel audit: %s %s %s %d %s", action, objectType, objectID, operatorID, actor)
+	}
+	var kept map[string]string
+	if err := json.Unmarshal([]byte(detail), &kept); err != nil {
+		t.Fatal(err)
+	}
+	if kept["email"] != email || kept["wechat_openid"] != wx || kept["apple_sub"] != apple || kept["phone"] != phone {
+		t.Fatalf("cancel detail: %#v", kept)
+	}
+	var emailLeft, wxLeft, appleLeft, phoneLeft string
+	var cancelled bool
+	if err := store.QueryRow(t.Context(), `SELECT COALESCE(email,''), COALESCE(wechat_openid,''), COALESCE(apple_sub,''), COALESCE(phone,''), cancelled_at IS NOT NULL FROM app_users WHERE id=$1`, uid).
+		Scan(&emailLeft, &wxLeft, &appleLeft, &phoneLeft, &cancelled); err != nil {
+		t.Fatal(err)
+	}
+	if !cancelled || emailLeft != "" || wxLeft != "" || appleLeft != "" || phoneLeft != "" {
+		t.Fatalf("identity left cancelled=%v email=%q wx=%q apple=%q phone=%q", cancelled, emailLeft, wxLeft, appleLeft, phoneLeft)
+	}
+
+	postFail := func(path, trace, body string) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, ts.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Trace-Id", trace)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		raw, _ := io.ReadAll(res.Body)
+		if !strings.Contains(string(raw), "注销") {
+			t.Fatalf("%s: %s", path, raw)
+		}
+	}
+	postFail("/api/app/v1/auth/wechat", wxRetry, `{"code":"`+wx+`"}`)
+	postFail("/api/app/v1/auth/apple", appleRetry, `{"identity_token":"`+apple+`"}`)
+	var wxObject, wxDetail, appleObject, appleDetail string
+	if err := store.QueryRow(t.Context(), `SELECT object_id, detail FROM audit_log WHERE trace_id=$1 AND action='login_fail'`, wxRetry).Scan(&wxObject, &wxDetail); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.QueryRow(t.Context(), `SELECT object_id, detail FROM audit_log WHERE trace_id=$1 AND action='login_fail'`, appleRetry).Scan(&appleObject, &appleDetail); err != nil {
+		t.Fatal(err)
+	}
+	if wxObject != wx || wxDetail != "wechat" || appleObject != apple || appleDetail != "apple" {
+		t.Fatalf("retry audit wx=%q %q apple=%q %q", wxObject, wxDetail, appleObject, appleDetail)
+	}
+}
+
+func TestRateLimitWritesAudit(t *testing.T) {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		dsn = "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable"
+	}
+	store, err := Open(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Skipf("no database: %v", err)
+	}
+	app := testApp(store)
+	ts := httptest.NewServer(app.Handler())
+	defer ts.Close()
+
+	post := func(path, ip, trace, token, body string) string {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, ts.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-For", ip)
+		req.Header.Set("X-Trace-Id", trace)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		raw, _ := io.ReadAll(res.Body)
+		var env struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(raw, &env)
+		return env.Message
+	}
+	audit := func(trace string) (action, objectType, objectID, detail, ip, actor string, operatorID int64) {
+		t.Helper()
+		err := store.QueryRow(t.Context(), `SELECT action, object_type, object_id, detail, client_ip, actor_kind, operator_id
+			FROM audit_log WHERE trace_id=$1`, trace).Scan(&action, &objectType, &objectID, &detail, &ip, &actor, &operatorID)
+		if err != nil {
+			t.Fatalf("audit %s: %v", trace, err)
+		}
+		return action, objectType, objectID, detail, ip, actor, operatorID
+	}
+	burst := func(path, ip, prefix, token, body string, allowed int) string {
+		t.Helper()
+		var last string
+		for i := 1; i <= allowed; i++ {
+			last = post(path, ip, fmt.Sprintf("%s-%02d", prefix, i), token, body)
+			if strings.Contains(last, "请求过于频繁") {
+				t.Fatalf("%s limited at %d: %s", path, i, last)
+			}
+		}
+		blocked := prefix + "-blocked"
+		msg := post(path, ip, blocked, token, body)
+		if !strings.Contains(msg, "请求过于频繁") {
+			t.Fatalf("%s after %d: %s", path, allowed, msg)
+		}
+		return blocked
+	}
+
+	email := uniqueEmail("rl-login")
+	loginTrace := burst("/api/app/v1/auth/login", "203.0.113.10", "trace-rl-login", "", `{"email":"`+email+`","code":"000000"}`, loginAccountLimit)
+	action, objectType, objectID, detail, ip, actor, operatorID := audit(loginTrace)
+	if action != "rate_limit" || objectType != "auth" || objectID != email || detail != "login" || ip != "203.0.113.10" || actor != "app_user" || operatorID != 0 {
+		t.Fatalf("login limit: %s %s %q %q %q %s %d", action, objectType, objectID, detail, ip, actor, operatorID)
+	}
+
+	adminTrace := burst("/api/admin/v1/auth/login", "203.0.113.11", "trace-rl-admin", "", `{"username":"rl-admin","password":"nope"}`, loginAccountLimit)
+	action, objectType, objectID, detail, ip, actor, operatorID = audit(adminTrace)
+	if action != "rate_limit" || objectType != "auth" || objectID != "rl-admin" || detail != "login" || ip != "203.0.113.11" || actor != "operator" || operatorID != 0 {
+		t.Fatalf("admin limit: %s %s %q %q %q %s %d", action, objectType, objectID, detail, ip, actor, operatorID)
+	}
+
+	wxTrace := burst("/api/app/v1/auth/wechat", "203.0.113.12", "trace-rl-wx", "", `{"code":""}`, loginIPLimit)
+	action, objectType, objectID, detail, ip, actor, operatorID = audit(wxTrace)
+	if action != "rate_limit" || objectType != "auth" || objectID != "" || detail != "login" || ip != "203.0.113.12" || actor != "app_user" || operatorID != 0 {
+		t.Fatalf("wechat limit: %s %s %q %q %q %s %d", action, objectType, objectID, detail, ip, actor, operatorID)
+	}
+
+	codeEmail := uniqueEmail("rl-code")
+	if msg := post("/api/app/v1/auth/email/code", "203.0.113.13", "trace-rl-code-ok", "", `{"email":"`+codeEmail+`","scene":"login"}`); msg != "" {
+		t.Fatal(msg)
+	}
+	if msg := post("/api/app/v1/auth/email/code", "203.0.113.13", "trace-rl-code-block", "", `{"email":"`+codeEmail+`","scene":"login"}`); !strings.Contains(msg, "发送过于频繁") {
+		t.Fatalf("cooldown: %s", msg)
+	}
+	action, objectType, objectID, detail, ip, actor, operatorID = audit("trace-rl-code-block")
+	if action != "rate_limit" || objectType != "auth" || objectID != codeEmail || detail != "email_code" || ip != "203.0.113.13" || actor != "app_user" || operatorID != 0 {
+		t.Fatalf("code limit: %s %s %q %q %q %s %d", action, objectType, objectID, detail, ip, actor, operatorID)
+	}
+
+	genEmail := uniqueEmail("rl-gen")
+	token := register(t, ts, genEmail)
+	uid := userIDByEmail(t, store, genEmail)
+	genTrace := burst("/api/app/v1/question-suggestions", "203.0.113.14", "trace-rl-gen", token, `{"question":"我应该接受这份工作吗？"}`, generationLimit)
+	action, objectType, objectID, detail, ip, actor, operatorID = audit(genTrace)
+	if action != "rate_limit" || objectType != "generation" || objectID != fmtID(uid) || detail != "generation" || ip != "203.0.113.14" || actor != "app_user" || operatorID != uid {
+		t.Fatalf("generation limit: %s %s %q %q %q %s %d want user %d", action, objectType, objectID, detail, ip, actor, operatorID, uid)
+	}
+}
+
+func TestAdminReadingTakedownAudit(t *testing.T) {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		dsn = "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable"
+	}
+	store, err := Open(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Skipf("no database: %v", err)
+	}
+	app := testApp(store)
+	ts := httptest.NewServer(app.Handler())
+	defer ts.Close()
+
+	email := uniqueEmail("audit-takedown")
+	token := register(t, ts, email)
+	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "审计下线", "type": "normal"})
+	readingID := asID(reading["id"])
+	if readingID == 0 {
+		t.Fatalf("reading: %#v", reading)
+	}
+	path := "/api/admin/v1/readings/" + fmtID(readingID) + "/takedown"
+	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": "readonly123"})
+	if msg, _ := doCall(t, ts, ro.access, http.MethodPost, path, map[string]any{}); msg == "" {
+		t.Fatal("readonly takedown succeeded")
+	}
+	var deleted bool
+	if err := store.QueryRow(t.Context(), `SELECT deleted_at IS NOT NULL FROM readings WHERE id=$1`, readingID).Scan(&deleted); err != nil || deleted {
+		t.Fatalf("readonly changed reading err=%v deleted=%v", err, deleted)
+	}
+
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	var operatorID int64
+	if err := store.QueryRow(t.Context(), `SELECT id FROM operators WHERE username='admin'`).Scan(&operatorID); err != nil {
+		t.Fatal(err)
+	}
+	trace := "trace-takedown-" + strings.ReplaceAll(time.Now().Format("150405.000000000"), ".", "")
+	ip := "203.0.113.77"
+	if msg, _ := doCallExtra(t, ts, admin.access, http.MethodPost, path, map[string]any{}, map[string]string{
+		"X-Trace-Id": trace, "X-Forwarded-For": ip,
+	}); msg != "" {
+		t.Fatal(msg)
+	}
+	var action, objectType, objectID, actor, clientIP, gotTrace string
+	var auditedOp int64
+	if err := store.QueryRow(t.Context(), `SELECT action, object_type, object_id, operator_id, actor_kind, client_ip, trace_id
+		FROM audit_log WHERE trace_id=$1`, trace).
+		Scan(&action, &objectType, &objectID, &auditedOp, &actor, &clientIP, &gotTrace); err != nil {
+		t.Fatal(err)
+	}
+	if action != "takedown" || objectType != "reading" || objectID != fmtID(readingID) || auditedOp != operatorID || actor != "operator" || clientIP != ip || gotTrace != trace {
+		t.Fatalf("takedown audit: %s %s %s op=%d %s %s %s", action, objectType, objectID, auditedOp, actor, clientIP, gotTrace)
+	}
+	if err := store.QueryRow(t.Context(), `SELECT deleted_at IS NOT NULL FROM readings WHERE id=$1`, readingID).Scan(&deleted); err != nil || !deleted {
+		t.Fatalf("deleted_at err=%v deleted=%v", err, deleted)
+	}
+	if msg, _ := doCall(t, ts, token, http.MethodGet, "/api/app/v1/readings/"+fmtID(readingID), nil); !strings.Contains(msg, "记录已删除") {
+		t.Fatalf("app still sees reading: %s", msg)
+	}
+	msg, raw := doCall(t, ts, token, http.MethodGet, "/api/app/v1/readings", nil)
+	if msg != "" {
+		t.Fatal(msg)
+	}
+	var listed struct {
+		Data struct {
+			Items []map[string]any `json:"items"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &listed); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range listed.Data.Items {
+		if asID(item["id"]) == readingID {
+			t.Fatalf("list still has reading %d", readingID)
+		}
+	}
+	if msg, _ := doCall(t, ts, admin.access, http.MethodPost, path, map[string]any{}); !strings.Contains(msg, "记录已下线") {
+		t.Fatalf("repeat: %s", msg)
+	}
+	var n int
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM audit_log WHERE action='takedown' AND object_id=$1`, fmtID(readingID)).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("takedown rows n=%d err=%v", n, err)
+	}
+	if _, err := store.Exec(t.Context(), `UPDATE audit_log SET detail='tampered' WHERE trace_id=$1`, trace); err == nil {
+		t.Fatal("takedown audit update should be rejected")
 	}
 }
 

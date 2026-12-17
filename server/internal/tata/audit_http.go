@@ -153,7 +153,9 @@ func (a *App) auditHTTP(next http.Handler) http.Handler {
 		w.Header().Set("X-Trace-Id", id)
 		sw := &statusWriter{ResponseWriter: w}
 		start := time.Now()
-		next.ServeHTTP(sw, r)
+		if a.allowRequest(sw, r) {
+			next.ServeHTTP(sw, r)
+		}
 		a.writeAccessLog(r, sw.status, time.Since(start))
 	})
 }

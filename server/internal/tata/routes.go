@@ -80,6 +80,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/admin/v1/readings/{id}", a.h(a.adminGetReading))
 	mux.HandleFunc("GET /api/admin/v1/readings/{id}/usages", a.h(a.adminReadingUsages))
 	mux.HandleFunc("POST /api/admin/v1/readings/{id}/retry", a.h(a.adminRetry))
+	mux.HandleFunc("POST /api/admin/v1/readings/{id}/takedown", a.h(a.adminTakedownReading))
 	mux.HandleFunc("POST /api/admin/v1/workflow/simulate", a.h(a.adminSimulate))
 
 	mux.HandleFunc("GET /api/admin/v1/ledger", a.h(a.adminLedger))

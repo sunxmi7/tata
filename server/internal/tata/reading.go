@@ -191,6 +191,47 @@ func (a *App) adminRetry(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// adminTakedownReading 把一条占卜从 App 端下线，并在同一事务写入审计。
+// 下线复用 deleted_at，App 列表和详情已有的删除判断会把它挡住。
+func (a *App) adminTakedownReading(w http.ResponseWriter, r *http.Request) error {
+	act, err := a.adminActor(r, true)
+	if err != nil {
+		return err
+	}
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	tx, err := a.Store.Begin(r.Context())
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(r.Context())
+	var found int64
+	err = tx.QueryRow(r.Context(), `SELECT id FROM readings WHERE id=$1`, id).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return biz("记录不存在")
+	}
+	if err != nil {
+		return err
+	}
+	tag, err := tx.Exec(r.Context(), `UPDATE readings SET deleted_at=now(), updated_at=now() WHERE id=$1 AND deleted_at IS NULL`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return biz("记录已下线")
+	}
+	if err := writeAudit(r.Context(), tx.Exec, act.id, "takedown", "reading", fmtID(id), "", "operator"); err != nil {
+		return err
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		return err
+	}
+	writeOK(w, true)
+	return nil
+}
+
 func (a *App) adminLedger(w http.ResponseWriter, r *http.Request) error {
 	if _, err := a.adminActor(r, false); err != nil {
 		return err
@@ -1629,8 +1670,21 @@ func (a *App) appDeleteReading(w http.ResponseWriter, r *http.Request) error {
 	if err := a.ownReading(r.Context(), id, uid, ""); err != nil {
 		return err
 	}
-	_, err = a.Store.Exec(r.Context(), `UPDATE readings SET deleted_at=now(), updated_at=now() WHERE id=$1 AND deleted_at IS NULL`, id)
+	tx, err := a.Store.Begin(r.Context())
 	if err != nil {
+		return err
+	}
+	defer tx.Rollback(r.Context())
+	tag, err := tx.Exec(r.Context(), `UPDATE readings SET deleted_at=now(), updated_at=now() WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL`, id, uid)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() > 0 {
+		if err := writeAudit(r.Context(), tx.Exec, uid, "delete", "reading", fmtID(id), "", "app_user"); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(r.Context()); err != nil {
 		return err
 	}
 	writeOK(w, true)
