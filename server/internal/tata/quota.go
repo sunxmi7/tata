@@ -954,6 +954,10 @@ func rollQueuedSubscription(ctx context.Context, tx Tx, uid int64) (bool, error)
 // creditDueAutoRenewals grants an Apple auto-renewal whose purchase date has
 // arrived. Those orders are deferred and are not in the membership queue.
 // A period that already ended is skipped. Only the latest open period is credited.
+//
+// Collect first, then write. database/sql forbids Exec on the same connection
+// while a Rows cursor from Query is still open; writing inside rows.Next made
+// GET /quota return internal once any deferred period had already ended.
 func creditDueAutoRenewals(ctx context.Context, tx Tx, uid int64) error {
 	now := time.Now().UTC()
 	rows, err := tx.Query(ctx, `SELECT o.id, o.period_end, o.store_transaction_id, o.sku_kind,
@@ -976,6 +980,7 @@ func creditDueAutoRenewals(ctx context.Context, tx Tx, uid int64) error {
 		grant  int
 		hasEnd bool
 	}
+	var expired []int64
 	var open []dueRenewal
 	for rows.Next() {
 		var item dueRenewal
@@ -996,11 +1001,7 @@ func creditDueAutoRenewals(ctx context.Context, tx Tx, uid int64) error {
 			item.kind = kind.String
 		}
 		if item.hasEnd && !item.end.After(now) {
-			if _, err = tx.Exec(ctx, `UPDATE iap_orders SET credit_status='skipped_expired', updated_at=now()
-				WHERE id=$1 AND credit_status='deferred'`, item.id); err != nil {
-				rows.Close()
-				return err
-			}
+			expired = append(expired, item.id)
 			continue
 		}
 		open = append(open, item)
@@ -1010,6 +1011,12 @@ func creditDueAutoRenewals(ctx context.Context, tx Tx, uid int64) error {
 		return err
 	}
 	rows.Close()
+	for _, id := range expired {
+		if _, err = tx.Exec(ctx, `UPDATE iap_orders SET credit_status='skipped_expired', updated_at=now()
+			WHERE id=$1 AND credit_status='deferred'`, id); err != nil {
+			return err
+		}
+	}
 	if len(open) == 0 {
 		return nil
 	}

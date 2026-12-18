@@ -465,6 +465,86 @@ func TestAppleAutoRenewExtendsExpiryWithoutPending(t *testing.T) {
 	}
 }
 
+// Expired Sandbox auto-renewals leave deferred iap_orders whose period_end is
+// already past. expireQuotaLots must skip them without failing GET /quota, or
+// the app keeps the last member UI and toasts「暂时无法确认会员状态」.
+func TestExpiredDeferredAutoRenewalsDoNotBreakQuota(t *testing.T) {
+	store, app, ts := newMergeApp(t)
+	email := fmt.Sprintf("iap-expired-deferred-%d@tata.local", time.Now().UnixNano())
+	token := register(t, ts, email)
+	uid := userIDByEmail(t, store, email)
+	grant := 4
+	product := fmt.Sprintf("test.expired.deferred.%d", time.Now().UnixNano())
+	insertIAPSKU(t, store, "month_subscription", "subscription", "app_store", product, &grant)
+	orig := fmt.Sprintf("orig-expired-deferred-%d", time.Now().UnixNano())
+	firstEnd := time.Now().Add(3 * time.Minute).UTC().Truncate(time.Second)
+	first := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, orig+"-1", orig, "receipt-expired-1", &firstEnd))
+	if first["credit_status"] != "credited" || quotaNum(first) != float64(grant) {
+		t.Fatalf("first: %#v", first)
+	}
+	secondEnd := firstEnd.Add(3 * time.Minute)
+	second, err := app.verifyPurchase(t.Context(), uid, iapPurchase{
+		Platform:              iapPlatformAppStore,
+		ProductID:             product,
+		TransactionID:         orig + "-2",
+		OriginalTransactionID: orig,
+		Receipt:               "receipt-expired-2",
+		ExpiresAt:             &secondEnd,
+		PurchasedAt:           &firstEnd,
+		AutoRenew:             true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second["credit_status"] != "deferred" {
+		t.Fatalf("second: %#v", second)
+	}
+	thirdEnd := secondEnd.Add(3 * time.Minute)
+	third, err := app.verifyPurchase(t.Context(), uid, iapPurchase{
+		Platform:              iapPlatformAppStore,
+		ProductID:             product,
+		TransactionID:         orig + "-3",
+		OriginalTransactionID: orig,
+		Receipt:               "receipt-expired-3",
+		ExpiresAt:             &thirdEnd,
+		PurchasedAt:           &secondEnd,
+		AutoRenew:             true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third["credit_status"] != "deferred" {
+		t.Fatalf("third: %#v", third)
+	}
+	if _, err := store.Exec(t.Context(), `UPDATE iap_orders
+		SET period_start=now() - interval '10 minutes', period_end=now() - interval '5 minutes'
+		WHERE user_id=$1 AND credit_status='deferred'`, uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Exec(t.Context(), `UPDATE subscriptions
+		SET expires_at=now() - interval '5 minutes' WHERE user_id=$1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	if err := expireQuotaLots(t.Context(), store, uid); err != nil {
+		t.Fatalf("expireQuotaLots after ended deferred renewals: %v", err)
+	}
+	quota := listOne(t, ts, token, "/api/app/v1/quota")
+	if quota["is_member"] != false {
+		t.Fatalf("quota after expiry: %#v", quota)
+	}
+	var skipped int
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM iap_orders
+		WHERE user_id=$1 AND credit_status='skipped_expired'`, uid).Scan(&skipped); err != nil {
+		t.Fatal(err)
+	}
+	if skipped != 2 {
+		t.Fatalf("skipped_expired=%d want 2", skipped)
+	}
+	if bal := quotaOf(t, store, uid); bal != 0 {
+		t.Fatalf("leftover member quota after expiry: %d", bal)
+	}
+}
+
 func mustTime(t *testing.T, v any) time.Time {
 	t.Helper()
 	switch got := v.(type) {
