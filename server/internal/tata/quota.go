@@ -37,11 +37,11 @@ import (
 // quota_settings.quota_cost is the member quota cost per charge. NULL means
 // do not invent an amount.
 // quota_settings.tokens_per_quota, when set, replaces that flat cost for
-// interpret, rewrite, yearly generation (month members / paid unlock path
-// still settle; active year subscription yearly reports do not), and member
-// follow-up. The amount is ceil((input + output tokens) / tokens_per_quota),
-// applied after the model returns usage. A positive balance only authorizes
-// the call.
+// interpret, rewrite, detect (question detection / spread-match assist),
+// yearly generation (month members / paid unlock path still settle; active
+// year subscription yearly reports do not), and member follow-up. The amount
+// is ceil((input + output tokens) / tokens_per_quota), applied after the model
+// returns usage. A positive balance only authorizes the call.
 
 const (
 	chargeKeyPlay = "play"
@@ -1286,11 +1286,16 @@ func quotaFromTokens(prompt, completion, total, per int) int {
 
 func tokenBilledKind(kind string) bool {
 	switch kind {
-	case "interpret", "rewrite", "yearly", "followup":
+	case "interpret", "rewrite", "detect", "yearly", "followup":
 		return true
 	default:
 		return false
 	}
+}
+
+// detectChargeKey is the once-per-reading key for question-detect token debits.
+func detectChargeKey() string {
+	return "detect"
 }
 
 func tokenAuthorizedKey(key string) bool {

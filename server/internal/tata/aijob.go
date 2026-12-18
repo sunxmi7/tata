@@ -662,7 +662,11 @@ func (a *App) executeDetect(ctx context.Context, id int64, question string) {
 	run.jobID = a.insertAIJob(bg, "detect", id, 0, 0, 0)
 	var uid int64
 	_ = a.Store.QueryRow(bg, `SELECT COALESCE(user_id, 0) FROM readings WHERE id=$1`, id).Scan(&uid)
-	bg = mergeAIBill(bg, aiBill{UserID: uid, ReadingID: id, JobID: run.jobID, Kind: "detect"})
+	detectBill := aiBill{UserID: uid, ReadingID: id, JobID: run.jobID, Kind: "detect"}
+	if uid > 0 {
+		detectBill.ChargeKey = detectChargeKey()
+	}
+	bg = mergeAIBill(bg, detectBill)
 	lastWrite := time.Now().Add(-time.Second)
 	vendor, model, output, callErr := a.runEinoStream(bg, "detect", question, func(chunk string) error {
 		partial := run.appendDelta(chunk)

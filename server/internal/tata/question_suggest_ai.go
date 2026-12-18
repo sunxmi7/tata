@@ -40,6 +40,8 @@ type storedDetectSnapshot struct {
 // resolveDetect keeps a confident local judgment. When the lexicon is unsure,
 // it asks the bound detect model for kind, scene, intent and rewrites.
 // A saved snapshot for the same question is reused. Model failure leaves the local result.
+// When tokens_per_quota is on, a member detect call settles against the pool;
+// members with an empty pool skip the model and keep the local result.
 func (a *App) resolveDetect(ctx context.Context, readingID int64, raw, themeKey string) (questionDetectResult, aiDetectResult, bool) {
 	det := detectQuestion(raw)
 	if strings.TrimSpace(themeKey) != "" {
@@ -57,6 +59,9 @@ func (a *App) resolveDetect(ctx context.Context, readingID int64, raw, themeKey 
 			return applyAIDetect(det, saved), saved, true
 		}
 	}
+	if !a.canCallDetectModel(ctx) {
+		return det, aiDetectResult{}, false
+	}
 	ai, ok := a.aiDetectStructured(ctx, det.Normalized)
 	if !ok {
 		return det, aiDetectResult{}, false
@@ -67,10 +72,41 @@ func (a *App) resolveDetect(ctx context.Context, readingID int64, raw, themeKey 
 	return applyAIDetect(det, ai), ai, true
 }
 
+// canCallDetectModel is false only when token billing is on, the actor is a
+// member, and the pool is empty — so we do not spend vendor tokens the user
+// cannot pay for. Guests, non-members, and flat-cost mode keep calling.
+func (a *App) canCallDetectModel(ctx context.Context) bool {
+	bill, _ := ctx.Value(aiBillKey{}).(aiBill)
+	if bill.UserID == 0 {
+		return true
+	}
+	on, err := tokenBillingOn(ctx, a.Store)
+	if err != nil || !on {
+		return true
+	}
+	member, err := hasActiveMembership(ctx, a.Store, bill.UserID)
+	if err != nil || !member {
+		return true
+	}
+	if err := expireQuotaLots(ctx, a.Store, bill.UserID); err != nil {
+		return false
+	}
+	bal, err := loadQuotaBalance(ctx, a.Store, bill.UserID)
+	if err != nil {
+		return false
+	}
+	return bal > 0
+}
+
 func (a *App) aiDetectStructured(ctx context.Context, question string) (aiDetectResult, bool) {
 	ctx, cancel := context.WithTimeout(ctx, questionSuggestAITimeout)
 	defer cancel()
-	ctx = mergeAIBill(ctx, aiBill{Kind: "detect"})
+	bill, _ := ctx.Value(aiBillKey{}).(aiBill)
+	extra := aiBill{Kind: "detect"}
+	if bill.UserID > 0 && bill.ReadingID > 0 {
+		extra.ChargeKey = detectChargeKey()
+	}
+	ctx = mergeAIBill(ctx, extra)
 	_, _, text, err := a.runEino(ctx, "detect", question)
 	if err != nil {
 		return aiDetectResult{}, false

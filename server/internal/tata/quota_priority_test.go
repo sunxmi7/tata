@@ -979,6 +979,44 @@ func TestTokenQuotaSettlesFromUsage(t *testing.T) {
 	}
 }
 
+func TestDetectTokenSettlesFromUsage(t *testing.T) {
+	store, ts := newMergeServer(t)
+	t.Cleanup(func() {
+		_, _ = store.Exec(context.Background(), `UPDATE quota_settings SET tokens_per_quota=NULL WHERE id=1`)
+	})
+	if _, err := store.Exec(t.Context(), `UPDATE quota_settings SET tokens_per_quota=1000, quota_cost=NULL WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	_, uid := registerUser(t, ts, store, "detectbill")
+	setMember(t, store, uid, "month")
+	setQuota(t, store, uid, 10)
+	var readingID int64
+	if err := store.QueryRow(t.Context(), `INSERT INTO readings(user_id, type, question, status, skip_detect)
+		VALUES ($1,'normal','我现在的情绪困扰，背后隐藏着什么？','QUESTION_CREATED',true) RETURNING id`, uid).Scan(&readingID); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Store: store}
+	ctx := mergeAIBill(t.Context(), aiBill{UserID: uid, ReadingID: readingID, Kind: "detect", ChargeKey: detectChargeKey()})
+	app.settleTokenUsage(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "detect", ChargeKey: detectChargeKey()}, 1500, 500, 2000)
+	if quotaOf(t, store, uid) != 8 {
+		t.Fatalf("detect charged balance %d", quotaOf(t, store, uid))
+	}
+	app.settleTokenUsage(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "detect", ChargeKey: detectChargeKey()}, 4000, 0, 4000)
+	if quotaOf(t, store, uid) != 8 {
+		t.Fatalf("detect retry charged again %d", quotaOf(t, store, uid))
+	}
+	var n int
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM quota_charges WHERE reading_id=$1 AND charge_key=$2`, readingID, detectChargeKey()).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("detect charges=%d err=%v", n, err)
+	}
+
+	setQuota(t, store, uid, 0)
+	emptyCtx := mergeAIBill(t.Context(), aiBill{UserID: uid, ReadingID: readingID, Kind: "detect"})
+	if app.canCallDetectModel(emptyCtx) {
+		t.Fatal("empty pool should skip detect model")
+	}
+}
+
 func TestYearSubscriptionYearlyGenerateFree(t *testing.T) {
 	store, ts := newMergeServer(t)
 	t.Cleanup(func() {
