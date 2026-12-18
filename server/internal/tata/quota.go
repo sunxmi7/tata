@@ -37,9 +37,11 @@ import (
 // quota_settings.quota_cost is the member quota cost per charge. NULL means
 // do not invent an amount.
 // quota_settings.tokens_per_quota, when set, replaces that flat cost for
-// interpret, rewrite, yearly generation, and member follow-up. The amount is
-// ceil((input + output tokens) / tokens_per_quota), applied after the model
-// returns usage. A positive balance only authorizes the call.
+// interpret, rewrite, yearly generation (month members / paid unlock path
+// still settle; active year subscription yearly reports do not), and member
+// follow-up. The amount is ceil((input + output tokens) / tokens_per_quota),
+// applied after the model returns usage. A positive balance only authorizes
+// the call.
 
 const (
 	chargeKeyPlay = "play"
@@ -1357,6 +1359,8 @@ func authorizeMemberTokens(ctx context.Context, tx Tx, opts chargeOpts) (quotaDe
 // settleTokenUsage debits a member pool from one finished model call.
 // The same charge key is spent at most once, so a retry does not bill again.
 // A short pool pays what is left; the text is already produced.
+// Yearly generation under an active year subscription is included in the
+// membership and is not settled here.
 func (a *App) settleTokenUsage(ctx context.Context, bill aiBill, prompt, completion, total int) {
 	if bill.UserID == 0 || bill.ChargeKey == "" || !tokenBilledKind(bill.Kind) {
 		return
@@ -1374,6 +1378,16 @@ func (a *App) settleTokenUsage(ctx context.Context, bill aiBill, prompt, complet
 			log.Printf("token quota: %v", err)
 		}
 		return
+	}
+	if bill.Kind == "yearly" {
+		yearSub, err := a.hasYearSubscription(ctx, bill.UserID)
+		if err != nil {
+			log.Printf("token quota: %v", err)
+			return
+		}
+		if yearSub {
+			return
+		}
 	}
 	cost := quotaFromTokens(prompt, completion, total, per)
 	if cost <= 0 {

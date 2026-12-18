@@ -484,6 +484,15 @@ func (a *App) requireYearlyUnlocked(ctx context.Context, uid int64, year int) er
 }
 
 func (a *App) chargeYearlyGenerate(ctx context.Context, uid int64, year int) error {
+	// Year subscription includes yearly report generation; unlock is free and
+	// the generate call does not spend the member quota pool (flat or token).
+	yearSub, err := a.hasYearSubscription(ctx, uid)
+	if err != nil {
+		return err
+	}
+	if yearSub {
+		return nil
+	}
 	member, err := hasActiveMembership(ctx, a.Store, uid)
 	if err != nil {
 		return err

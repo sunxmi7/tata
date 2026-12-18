@@ -979,6 +979,71 @@ func TestTokenQuotaSettlesFromUsage(t *testing.T) {
 	}
 }
 
+func TestYearSubscriptionYearlyGenerateFree(t *testing.T) {
+	store, ts := newMergeServer(t)
+	t.Cleanup(func() {
+		_, _ = store.Exec(context.Background(), `UPDATE quota_settings SET tokens_per_quota=NULL, quota_cost=NULL WHERE id=1`)
+	})
+	if _, err := store.Exec(t.Context(), `UPDATE quota_settings SET tokens_per_quota=NULL, quota_cost=5 WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Store: store}
+
+	_, yearUID := registerUser(t, ts, store, "yearfreey")
+	setMember(t, store, yearUID, "year")
+	setQuota(t, store, yearUID, 20)
+	if err := app.chargeYearlyGenerate(t.Context(), yearUID, 2026); err != nil {
+		t.Fatal(err)
+	}
+	if quotaOf(t, store, yearUID) != 20 {
+		t.Fatalf("year flat charge balance %d", quotaOf(t, store, yearUID))
+	}
+	setQuota(t, store, yearUID, 0)
+	if err := app.chargeYearlyGenerate(t.Context(), yearUID, 2026); err != nil {
+		t.Fatalf("year with empty pool: %v", err)
+	}
+
+	_, monthUID := registerUser(t, ts, store, "monthpayy")
+	setMember(t, store, monthUID, "month")
+	setQuota(t, store, monthUID, 20)
+	if err := app.chargeYearlyGenerate(t.Context(), monthUID, 2026); err != nil {
+		t.Fatal(err)
+	}
+	if quotaOf(t, store, monthUID) != 15 {
+		t.Fatalf("month flat charge balance %d", quotaOf(t, store, monthUID))
+	}
+
+	if _, err := store.Exec(t.Context(), `UPDATE quota_settings SET tokens_per_quota=1000, quota_cost=NULL WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	_, yearTokUID := registerUser(t, ts, store, "yeartoky")
+	setMember(t, store, yearTokUID, "year")
+	setQuota(t, store, yearTokUID, 20)
+	key := fmt.Sprintf("yearly:%d:2026", yearTokUID)
+	if err := app.chargeYearlyGenerate(t.Context(), yearTokUID, 2026); err != nil {
+		t.Fatal(err)
+	}
+	app.settleTokenUsage(t.Context(), aiBill{UserID: yearTokUID, Kind: "yearly", ChargeKey: key}, 9000, 1000, 10000)
+	if quotaOf(t, store, yearTokUID) != 20 {
+		t.Fatalf("year token settle balance %d", quotaOf(t, store, yearTokUID))
+	}
+
+	_, monthTokUID := registerUser(t, ts, store, "monthtoky")
+	setMember(t, store, monthTokUID, "month")
+	setQuota(t, store, monthTokUID, 20)
+	monthKey := fmt.Sprintf("yearly:%d:2026", monthTokUID)
+	if err := app.chargeYearlyGenerate(t.Context(), monthTokUID, 2026); err != nil {
+		t.Fatal(err)
+	}
+	if quotaOf(t, store, monthTokUID) != 20 {
+		t.Fatalf("month authorize should defer: %d", quotaOf(t, store, monthTokUID))
+	}
+	app.settleTokenUsage(t.Context(), aiBill{UserID: monthTokUID, Kind: "yearly", ChargeKey: monthKey}, 9000, 1000, 10000)
+	if quotaOf(t, store, monthTokUID) != 10 {
+		t.Fatalf("month token settle balance %d", quotaOf(t, store, monthTokUID))
+	}
+}
+
 func TestRewriteTokenDebitDoesNotLockDrawMode(t *testing.T) {
 	store, ts := newMergeServer(t)
 	t.Cleanup(func() {
