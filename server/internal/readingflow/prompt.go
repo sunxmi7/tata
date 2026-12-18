@@ -9,17 +9,17 @@ import (
 )
 
 // InterpretRulesVersion pins the product rules pack used to build system prompts.
-// Source: 《塔塔解读规则》1.0.5。多张牌仍用整体叙事，补上自然表达，避免报告腔。明日运势不写具体日期，用「当日」不用「今日」。不设固定字数。
-// 追问仍用第十二章与第十四章。年度运势与 AI 塔罗师不纳入。
-const InterpretRulesVersion = "interpret-rules-1.0.5"
+// Source: 《塔塔解读规则》1.0.6。P0–P4 优先级；单牌六项深度；多牌具名关联；正文可按主题组织。明日运势用「当日」。不设固定字数。
+// 追问见 followup 专属规则（文档 6.4）。年度运势与 AI 塔罗师不纳入。
+const InterpretRulesVersion = "interpret-rules-1.0.6"
 
 // YearlyRulesVersion pins the yearly-report rules. They are not part of the short-reading pack.
 // 《塔塔年度运势牌阵解读规则》V1.11：每宫正文五段，每季正文七段，段间空一行。不设字数下限。
 const YearlyRulesVersion = "yearly-rules-1.11.0"
 
 // FollowupRulesVersion pins follow-up rules for normal, daily and explore. Tarotist stays on its persona prompt.
-// 第十二章与第十四章未改。1.0.3 只要求追问沿用牌位优先、正逆位和预测边界，不套普通占卜篇幅。
-const FollowupRulesVersion = "followup-rules-1.0.3"
+// 《塔塔解读规则》1.0.6 §6.4：追问延续原占卜；单气泡；不重新抽牌；独立新问题建议重占。
+const FollowupRulesVersion = "followup-rules-1.0.6"
 
 // MonthlyQuoteRulesVersion pins the one-sentence monthly note. Stats and focus stay deterministic.
 const MonthlyQuoteRulesVersion = "monthly-quote-1.0.2"

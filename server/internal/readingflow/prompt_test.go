@@ -11,24 +11,27 @@ func TestInterpretSystemModes(t *testing.T) {
 	tomorrow := InterpretSystem(ModeDailyTomorrow)
 	explore := InterpretSystem(ModeExplore)
 	for _, text := range []string{normal, today, tomorrow, explore} {
-		if !strings.Contains(text, "问题导向") || !strings.Contains(text, "整体解读") || !strings.Contains(text, InterpretRulesVersion) {
+		if !strings.Contains(text, "P0") || !strings.Contains(text, "单牌六项深度") || !strings.Contains(text, InterpretRulesVersion) {
 			t.Fatalf("missing common rules: %s", text[:min(80, len(text))])
 		}
 		if strings.Contains(text, "逐张解释后给总评") {
 			t.Fatalf("old per-card summary instruction still present")
 		}
 	}
-	if !strings.Contains(normal, "普通占卜") || !strings.Contains(normal, "整体叙事") || !strings.Contains(normal, "整体判断") {
+	if !strings.Contains(normal, "普通占卜") || !strings.Contains(normal, "整体叙事") || !strings.Contains(normal, "核心观点") {
 		t.Fatalf("normal mode: %s", normal[len(normal)-200:])
 	}
 	if !strings.Contains(normal, "牌位优先") || !strings.Contains(normal, "不设固定字数") || !strings.Contains(normal, "结果牌") {
-		t.Fatalf("normal missing 1.0.5 depth rules")
+		t.Fatalf("normal missing 1.0.6 depth rules")
+	}
+	if !strings.Contains(normal, "感情与关系") || !strings.Contains(normal, "选择与决策") {
+		t.Fatalf("normal missing question-type guidance")
 	}
 	if strings.Contains(normal, "2300") || strings.Contains(today, "180–300") || strings.Contains(explore, "250–400") {
 		t.Fatalf("fixed length bands should be gone")
 	}
-	if !strings.Contains(normal, "不要每张牌都用") || !strings.Contains(tomorrow, "不写具体日期") || !strings.Contains(tomorrow, "当日") {
-		t.Fatalf("missing 1.0.5 voice or tomorrow wording")
+	if !strings.Contains(normal, "可按主题或牌位功能组织") || !strings.Contains(tomorrow, "不写具体日期") || !strings.Contains(tomorrow, "当日") {
+		t.Fatalf("missing 1.0.6 voice or tomorrow wording")
 	}
 	if !strings.Contains(today, "不套用普通占卜的多牌分析") || !strings.Contains(tomorrow, "不套用普通占卜的多牌分析") {
 		t.Fatalf("daily modes missing the scope limit")
@@ -70,7 +73,7 @@ func TestYearlySystemIndependent(t *testing.T) {
 
 func TestFollowupSystemIndependent(t *testing.T) {
 	text := FollowupSystem()
-	for _, want := range []string{"追问", "聊天气泡", "不重新抽牌", "重新占卜", "不沿用原牌面", "一条完整答复", FollowupRulesVersion} {
+	for _, want := range []string{"追问", "前端气泡", "不重新抽牌", "重新占卜", "不沿用原牌面", "一份完整正文", FollowupRulesVersion} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("followup system missing %q", want)
 		}
