@@ -89,6 +89,7 @@ type App struct {
 	Alipay     alipayClient
 	Upload     *Uploader
 	Push       *Pusher
+	Enc        *EncConfig
 	// 邀请奖励。启动时从 config invite 读入；0 表示未配置，按默认 3 次、5 人。
 	InviteRewardAmount int
 	InviteMaxPeople    int
@@ -150,6 +151,9 @@ func (a *App) dropSessions(aud string, sub int64) {
 		}
 	}
 	_ = kv.Del(index)
+	if aud == "app" {
+		a.dropEncSessions(sub)
+	}
 }
 
 func (a *App) parseAccess(r *http.Request, aud string) (sub int64, role string, err error) {

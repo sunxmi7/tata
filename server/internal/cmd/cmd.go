@@ -35,6 +35,25 @@ var Main = gcmd.Command{
 			app.InviteMaxPeople = tata.DefaultInviteMaxPeople
 		}
 		g.Log().Infof(ctx, "invite reward amount=%d max people=%d", app.InviteRewardAmount, app.InviteMaxPeople)
+		encSeeds, encErr := tata.ParseEncSeeds(g.Cfg().MustGet(ctx, "appEnc.keys").MapStrStr())
+		if encErr != nil {
+			g.Log().Warningf(ctx, "appEnc keys: %v", encErr)
+		}
+		app.Enc = &tata.EncConfig{
+			Enabled:        g.Cfg().MustGet(ctx, "appEnc.enabled").Bool(),
+			AllowPlaintext: g.Cfg().MustGet(ctx, "appEnc.allowPlaintext").Bool(),
+			DefaultKeyVer:  g.Cfg().MustGet(ctx, "appEnc.defaultKeyVer").Int(),
+			Seeds:          encSeeds,
+		}
+		if app.Enc.DefaultKeyVer <= 0 {
+			app.Enc.DefaultKeyVer = 1
+		}
+		if app.Enc.Enabled && app.Enc.HasAnyKey() {
+			g.Log().Infof(ctx, "appEnc enabled allowPlaintext=%v keys=%d", app.Enc.AllowPlaintext, len(app.Enc.Seeds))
+		} else if app.Enc.Enabled {
+			g.Log().Warning(ctx, "appEnc enabled but no valid keys; encryption inactive")
+			app.Enc.Enabled = false
+		}
 		tata.SetAssetPublicBase(g.Cfg().MustGet(ctx, "upload.publicBaseUrl").String())
 		app.Upload = tata.NewUploader(tata.UploadConfig{
 			Driver:   g.Cfg().MustGet(ctx, "upload.driver").String(),
