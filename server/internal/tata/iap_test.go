@@ -149,6 +149,15 @@ func TestIAPVerifyCreditsDiamondsAndIgnoresFreeQuota(t *testing.T) {
 	if orders[0]["subscription_status"] != "active" || orders[0]["user_id"].(float64) != float64(uid) {
 		t.Fatalf("admin subscription state: %#v", orders[0])
 	}
+	if _, ok := orders[0]["avatar_url"]; !ok {
+		t.Fatalf("admin order missing avatar_url: %#v", orders[0])
+	}
+	if _, ok := orders[0]["nickname"]; !ok {
+		t.Fatalf("admin order missing nickname: %#v", orders[0])
+	}
+	if orders[0]["order_uuid"] == nil || orders[0]["order_uuid"] == "" {
+		t.Fatalf("admin order missing order_uuid: %#v", orders[0])
+	}
 }
 
 func TestIAPEntitlementsMatchesQuotaForMember(t *testing.T) {

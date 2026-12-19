@@ -9,6 +9,8 @@ import { Table } from 'ant-design-vue';
 
 import { listYearlyQualifications } from '#/api/tata';
 
+import { formatChinaTime } from '../format-china-time';
+
 const rows = ref<YearlyQualification[]>([]);
 
 function sourceLabel(source: string) {
@@ -51,6 +53,12 @@ onMounted(async () => {
         </template>
         <template v-else-if="column.dataIndex === 'unlock_source'">
           {{ sourceLabel(record.unlock_source) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'unlocked_at'">
+          {{ formatChinaTime(record.unlocked_at) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'generated_at'">
+          {{ formatChinaTime(record.generated_at) }}
         </template>
       </template>
     </Table>

@@ -9,6 +9,8 @@ import { Table } from 'ant-design-vue';
 
 import { listInvites } from '#/api/tata';
 
+import { formatChinaTime } from '../format-china-time';
+
 const rows = ref<InviteRelation[]>([]);
 
 onMounted(async () => {
@@ -37,6 +39,24 @@ onMounted(async () => {
       row-key="id"
       :pagination="{ pageSize: 20 }"
       :locale="{ emptyText: '还没有邀请关系' }"
-    />
+    >
+      <template #bodyCell="{ column, record }">
+        <template v-if="column.dataIndex === 'inviter_granted_at'">
+          {{ formatChinaTime(record.inviter_granted_at) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'inviter_expires_at'">
+          {{ formatChinaTime(record.inviter_expires_at) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'invitee_granted_at'">
+          {{ formatChinaTime(record.invitee_granted_at) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'invitee_expires_at'">
+          {{ formatChinaTime(record.invitee_expires_at) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'created_at'">
+          {{ formatChinaTime(record.created_at) }}
+        </template>
+      </template>
+    </Table>
   </Page>
 </template>

@@ -25,6 +25,7 @@ import { fileListFromURL, fileListToURL, imageUploadProps } from '#/api/core/upl
 import { createBanner, getCopy, listBanners, updateBanner } from '#/api/tata';
 
 import { hasTataWrite } from '../access';
+import { formatChinaTime } from '../format-china-time';
 
 const rows = ref<Banner[]>([]);
 const homeCampaigns = ref<Record<string, any>[]>([]);
@@ -181,7 +182,13 @@ onMounted(load);
       :pagination="false"
     >
       <template #bodyCell="{ column, record }">
-        <template v-if="column.dataIndex === 'frequency'">
+        <template v-if="column.dataIndex === 'start_at'">
+          {{ formatChinaTime(record.start_at) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'end_at'">
+          {{ formatChinaTime(record.end_at) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'frequency'">
           {{ record.frequency === 'daily_once' ? `每天 ${record.daily_times || 1} 次` : '每次进入' }}
         </template>
         <template v-else-if="column.dataIndex === 'enabled'">

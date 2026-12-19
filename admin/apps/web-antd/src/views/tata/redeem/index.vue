@@ -27,6 +27,7 @@ import {
 } from '#/api/tata';
 
 import { hasTataWrite } from '../access';
+import { formatChinaTime } from '../format-china-time';
 
 const redeemSkuKinds = new Set([
   'month_subscription',
@@ -337,7 +338,10 @@ onMounted(async () => {
           {{ record.max_redemptions == null ? '不限' : record.max_redemptions }}
         </template>
         <template v-else-if="column.dataIndex === 'expires_at'">
-          {{ record.expires_at || '—' }}
+          {{ formatChinaTime(record.expires_at) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'created_at'">
+          {{ formatChinaTime(record.created_at) }}
         </template>
         <template v-else-if="column.dataIndex === 'enabled'">
           {{ record.enabled ? '是' : '否' }}

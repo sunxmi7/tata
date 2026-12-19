@@ -582,10 +582,12 @@ func (a *App) adminListIAPOrders(w http.ResponseWriter, r *http.Request) error {
 		o.period_start, o.period_end, o.source, o.verify_message, o.created_at, o.verified_at,
 		o.environment, o.verify_authority,
 		s.status, s.expires_at, s.sku_kind,
-		o.price_amount_minor, o.price_currency, sk.price_amount_minor, sk.price_currency
+		o.price_amount_minor, o.price_currency, sk.price_amount_minor, sk.price_currency,
+		o.paid_at, COALESCE(sk.display_name,''), COALESCE(u.name,''), COALESCE(u.avatar_url,'')
 		FROM iap_orders o
 		LEFT JOIN subscriptions s ON s.id = o.subscription_id
-		LEFT JOIN iap_skus sk ON sk.id = o.sku_id` + filter.where +
+		LEFT JOIN iap_skus sk ON sk.id = o.sku_id
+		LEFT JOIN app_users u ON u.id = o.user_id` + filter.where +
 		fmt.Sprintf(" ORDER BY o.id DESC LIMIT $%d OFFSET $%d", len(filter.args)+1, len(filter.args)+2)
 	rows, err := a.Store.Query(r.Context(), q, args...)
 	if err != nil {
@@ -594,7 +596,7 @@ func (a *App) adminListIAPOrders(w http.ResponseWriter, r *http.Request) error {
 	defer rows.Close()
 	list := []map[string]any{}
 	for rows.Next() {
-		item, err := scanAdminIAPOrderRow(rows)
+		item, err := scanAdminIAPOrderRow(r, rows)
 		if err != nil {
 			return err
 		}
@@ -2125,12 +2127,13 @@ func buildIAPOrderFilter(r *http.Request) (iapOrderListFilter, error) {
 	return f, nil
 }
 
-func scanAdminIAPOrderRow(rows *sql.Rows) (map[string]any, error) {
+func scanAdminIAPOrderRow(r *http.Request, rows *sql.Rows) (map[string]any, error) {
 	var id, uid int64
 	var orderUUID, channel, status, skuCode, skuKind, platform, productID, txn, original string
 	var verifyStatus, creditStatus, source, message, env, authority string
+	var skuName, nickname, avatar string
 	var credited sql.NullInt64
-	var periodStart, periodEnd, verifiedAt sql.NullTime
+	var periodStart, periodEnd, verifiedAt, paidAt sql.NullTime
 	var created time.Time
 	var subStatus, subKind sql.NullString
 	var subExpires sql.NullTime
@@ -2140,20 +2143,23 @@ func scanAdminIAPOrderRow(rows *sql.Rows) (map[string]any, error) {
 		&verifyStatus, &creditStatus, &credited, &periodStart, &periodEnd, &source, &message, &created, &verifiedAt,
 		&env, &authority,
 		&subStatus, &subExpires, &subKind,
-		&orderPrice, &orderCur, &skuPrice, &skuCur); err != nil {
+		&orderPrice, &orderCur, &skuPrice, &skuCur,
+		&paidAt, &skuName, &nickname, &avatar); err != nil {
 		return nil, err
 	}
 	item := map[string]any{
 		"id": id, "user_id": uid, "order_uuid": orderUUID, "channel": channel, "status": status,
-		"sku_code": skuCode, "sku_kind": skuKind,
+		"sku_code": skuCode, "sku_kind": skuKind, "sku_name": skuName,
 		"platform": platform, "product_id": productID, "store_transaction_id": txn, "original_transaction_id": original,
 		"verify_status": verifyStatus, "credit_status": creditStatus, "credited_quota": nullInt(credited),
 		"period_start": nullTime(periodStart), "period_end": nullTime(periodEnd),
 		"source": source, "verify_message": message, "created_at": created, "verified_at": nullTime(verifiedAt),
+		"paid_at":     nullTime(paidAt),
 		"environment": env, "verify_authority": authority,
 		"subscription_status": nullString(subStatus), "subscription_expires_at": nullTime(subExpires),
 		"subscription_sku_kind": nullString(subKind),
-		"unit":                  "quota",
+		"nickname":              nickname, "name": nickname, "avatar_url": profileAvatarURL(r, avatar),
+		"unit": "quota",
 	}
 	attachIAPOrderPrice(item, orderPrice, orderCur, skuPrice, skuCur)
 	return item, nil

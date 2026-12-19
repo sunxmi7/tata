@@ -9,6 +9,8 @@ import { Table } from 'ant-design-vue';
 
 import { listQuotaLots } from '#/api/tata';
 
+import { formatChinaTime } from '../format-china-time';
+
 const rows = ref<QuotaLot[]>([]);
 
 function sourceLabel(source: string) {
@@ -51,6 +53,12 @@ onMounted(async () => {
         </template>
         <template v-else-if="column.dataIndex === 'expired'">
           {{ record.expired ? '是' : '否' }}
+        </template>
+        <template v-else-if="column.dataIndex === 'granted_at'">
+          {{ formatChinaTime(record.granted_at) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'expires_at'">
+          {{ formatChinaTime(record.expires_at) }}
         </template>
       </template>
     </Table>

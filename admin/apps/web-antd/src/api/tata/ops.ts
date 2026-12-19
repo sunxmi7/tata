@@ -23,6 +23,13 @@ export interface AppUser {
   region_city?: string;
   region_status?: string;
   is_member?: boolean;
+  public_id?: string;
+  register_platform?: string;
+  device_id?: string;
+  register_type?: string;
+  membership_kind?: string;
+  membership_expires_at?: string | null;
+  last_login_at?: string | null;
 }
 
 export interface AdminPage<T> {
@@ -304,6 +311,9 @@ export function getUser(id: number) {
     recent_readings: Array<Record<string, unknown>>;
     recent_followups: Array<Record<string, unknown>>;
     recent_orders: Array<Record<string, unknown>>;
+    quota_total?: number | null;
+    quota_used?: number | null;
+    quota_remaining?: number | null;
     notes?: string[];
   }>(`/users/${id}`);
 }
@@ -452,6 +462,9 @@ export interface DeviceGuide {
   user_id?: number | null;
   reading_trial_used: boolean;
   created_at: string;
+  nickname?: string;
+  name?: string;
+  avatar_url?: string | null;
 }
 
 export function listOnboarding() {
@@ -467,6 +480,9 @@ export interface Membership {
   starts_at: string;
   expires_at: string;
   active: boolean;
+  nickname?: string;
+  name?: string;
+  avatar_url?: string | null;
 }
 
 export interface MembershipList {

@@ -51,6 +51,12 @@ func TestOnboardingGuideFollowsDeviceTrialFollowsAccount(t *testing.T) {
 		row, _ := raw.(map[string]any)
 		if row["device_id"] == deviceID && row["guide_completed"] == true {
 			found = true
+			if _, ok := row["avatar_url"]; !ok {
+				t.Fatalf("onboarding missing avatar_url: %#v", row)
+			}
+			if _, ok := row["nickname"]; !ok {
+				t.Fatalf("onboarding missing nickname: %#v", row)
+			}
 		}
 	}
 	if !found {

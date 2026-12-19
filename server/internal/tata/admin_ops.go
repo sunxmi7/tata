@@ -19,7 +19,42 @@ const adminUserSelectCols = `id, email, wechat_openid, apple_sub, phone,
 			  AND s.status = 'active'
 			  AND s.expires_at > now()
 			  AND s.merge_state NOT IN ('superseded','expired')
-		)`
+		),
+		COALESCE(public_id,''), COALESCE(register_platform,''),
+		COALESCE((
+			SELECT ud.device_id FROM user_devices ud
+			WHERE ud.user_id = app_users.id
+			ORDER BY ud.created_at DESC, ud.device_id DESC
+			LIMIT 1
+		), ''),
+		COALESCE((
+			SELECT s.sku_kind FROM subscriptions s
+			WHERE s.user_id = app_users.id
+			  AND s.status = 'active'
+			  AND s.expires_at > now()
+			  AND s.merge_state NOT IN ('superseded','expired')
+			ORDER BY CASE s.sku_kind WHEN 'year' THEN 0 WHEN 'month' THEN 1 ELSE 2 END, s.expires_at DESC
+			LIMIT 1
+		), ''),
+		(
+			SELECT s.expires_at FROM subscriptions s
+			WHERE s.user_id = app_users.id
+			  AND s.status = 'active'
+			  AND s.expires_at > now()
+			  AND s.merge_state NOT IN ('superseded','expired')
+			ORDER BY CASE s.sku_kind WHEN 'year' THEN 0 WHEN 'month' THEN 1 ELSE 2 END, s.expires_at DESC
+			LIMIT 1
+		),
+		(
+			SELECT MAX(a.created_at) FROM audit_log a
+			WHERE a.actor_kind = 'app_user' AND a.action = 'login' AND a.operator_id = app_users.id
+		),
+		COALESCE((
+			SELECT a.detail FROM audit_log a
+			WHERE a.actor_kind = 'app_user' AND a.action = 'login' AND a.operator_id = app_users.id
+			ORDER BY a.created_at ASC, a.id ASC
+			LIMIT 1
+		), '')`
 
 func (a *App) adminListUsers(w http.ResponseWriter, r *http.Request) error {
 	if _, err := a.adminActor(r, false); err != nil {
@@ -98,9 +133,16 @@ func (a *App) adminExportUsers(w http.ResponseWriter, r *http.Request) error {
 			fmt.Sprint(item["region_province"]),
 			fmt.Sprint(item["region_city"]),
 			fmt.Sprint(item["register_ip"]),
+			fmt.Sprint(item["public_id"]),
+			fmt.Sprint(item["register_platform"]),
+			fmt.Sprint(item["device_id"]),
+			fmt.Sprint(item["register_type"]),
+			fmt.Sprint(item["membership_kind"]),
+			nullCSV(item["membership_expires_at"]),
 			member,
 			nullCSV(item["cancelled_at"]),
 			nullCSV(item["merged_into"]),
+			nullCSV(item["last_login_at"]),
 			fmt.Sprint(item["created_at"]),
 		})
 	}
@@ -111,7 +153,9 @@ func (a *App) adminExportUsers(w http.ResponseWriter, r *http.Request) error {
 	return writeTable(w, r, "users.csv", []string{
 		"id", "name", "email", "phone", "wechat_openid", "apple_sub", "gender", "birth_date",
 		"timezone", "region_province", "region_city", "register_ip",
-		"is_member", "cancelled_at", "merged_into", "created_at",
+		"public_id", "register_platform", "device_id", "register_type",
+		"membership_kind", "membership_expires_at",
+		"is_member", "cancelled_at", "merged_into", "last_login_at", "created_at",
 	}, csvRows)
 }
 
@@ -216,11 +260,30 @@ func (a *App) adminGetUser(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
+	if err := expireQuotaLots(r.Context(), a.Store, id); err != nil {
+		return err
+	}
+	remaining, total, err := loadQuotaProgress(r.Context(), a.Store, id)
+	if err != nil {
+		return err
+	}
+	var used any
+	if n, ok := total.(int); ok {
+		spent := n - remaining
+		if spent < 0 {
+			spent = 0
+		}
+		used = spent
+	}
+
 	writeOK(w, map[string]any{
 		"user":             user,
 		"recent_readings":  readings,
 		"recent_followups": followups,
 		"recent_orders":    orders,
+		"quota_total":      total,
+		"quota_used":       used,
+		"quota_remaining":  remaining,
 		"notes":            []string{"会员/额度/赠送/邀请/年运请用现有权益接口按 user_id 查询", "功能使用仅含占卜和追问，不含点击轨迹", "活动没有参与或领奖流水"},
 	})
 	return nil
@@ -288,13 +351,16 @@ func scanAdminUser(r *http.Request, row scannable) (map[string]any, error) {
 	var id int64
 	var email, openid, apple, phone, gender, birth *string
 	var tz, name, avatar, prefs, registerIP, province, city, regionStatus string
+	var publicID, registerPlatform, deviceID, membershipKind, firstLogin string
 	var trial, tease, isMember bool
 	var cancelled *time.Time
 	var created time.Time
 	var merged *int64
+	var membershipExpires, lastLogin sql.NullTime
 	if err := row.Scan(&id, &email, &openid, &apple, &phone, &tz, &trial, &tease, &cancelled, &created,
 		&name, &avatar, &gender, &birth, &prefs, &merged, &registerIP, &province, &city, &regionStatus,
-		&isMember); err != nil {
+		&isMember, &publicID, &registerPlatform, &deviceID, &membershipKind, &membershipExpires,
+		&lastLogin, &firstLogin); err != nil {
 		return nil, err
 	}
 	return map[string]any{
@@ -305,8 +371,32 @@ func scanAdminUser(r *http.Request, row scannable) (map[string]any, error) {
 		"gender": gender, "birth_date": birth, "explore_preferences": parseExplorePreferences(prefs),
 		"merged_into": merged, "register_ip": registerIP,
 		"region_province": province, "region_city": city, "region_status": regionStatus,
-		"is_member": isMember,
+		"is_member": isMember, "public_id": publicID, "register_platform": registerPlatform,
+		"device_id": deviceID, "membership_kind": membershipKind,
+		"membership_expires_at": nullTime(membershipExpires),
+		"last_login_at":         nullTime(lastLogin),
+		"register_type":         adminRegisterType(firstLogin, email, openid, apple, phone),
 	}, nil
+}
+
+func adminRegisterType(firstLogin string, email, wechat, apple, phone *string) string {
+	switch strings.TrimSpace(firstLogin) {
+	case "email", "wechat", "apple", "phone":
+		return strings.TrimSpace(firstLogin)
+	}
+	if email != nil && strings.TrimSpace(*email) != "" {
+		return "email"
+	}
+	if wechat != nil && strings.TrimSpace(*wechat) != "" {
+		return "wechat"
+	}
+	if apple != nil && strings.TrimSpace(*apple) != "" {
+		return "apple"
+	}
+	if phone != nil && strings.TrimSpace(*phone) != "" {
+		return "phone"
+	}
+	return ""
 }
 
 func nullCSV(v any) string {

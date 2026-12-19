@@ -10,6 +10,7 @@ import dayjs from 'dayjs';
 
 import { downloadAdminCSV, listAudit } from '#/api/tata';
 
+import { formatChinaTime } from '../format-china-time';
 import { useTataLookups } from '../use-tata-lookups';
 
 const rows = ref<AuditRow[]>([]);
@@ -104,7 +105,10 @@ onMounted(load);
       :locale="{ emptyText: '暂无审计记录' }"
     >
       <template #bodyCell="{ column, record }">
-        <template v-if="column.dataIndex === 'operator_id'">
+        <template v-if="column.dataIndex === 'created_at'">
+          {{ formatChinaTime(record.created_at) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'operator_id'">
           {{ operatorLabel(record.operator_id) }}
         </template>
       </template>

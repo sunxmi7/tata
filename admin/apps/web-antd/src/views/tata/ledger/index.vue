@@ -9,6 +9,7 @@ import { Table } from 'ant-design-vue';
 
 import { listLedger } from '#/api/tata';
 
+import { formatChinaTime } from '../format-china-time';
 import { useTataLookups } from '../use-tata-lookups';
 
 const rows = ref<LedgerRow[]>([]);
@@ -30,7 +31,7 @@ function drawText(record: LedgerRow, field: 'source' | 'expires_at' | 'remaining
   return draws
     .map((draw) => {
       if (field === 'source') return sourceLabel(draw.source);
-      if (field === 'expires_at') return draw.expires_at || '';
+      if (field === 'expires_at') return draw.expires_at ? formatChinaTime(draw.expires_at, '') : '';
       return String(draw.remaining_after);
     })
     .join('；');
@@ -78,6 +79,9 @@ onMounted(async () => {
         </template>
         <template v-else-if="column.dataIndex === 'expires_at'">
           {{ drawText(record, 'expires_at') }}
+        </template>
+        <template v-else-if="column.dataIndex === 'created_at'">
+          {{ formatChinaTime(record.created_at) }}
         </template>
       </template>
     </Table>

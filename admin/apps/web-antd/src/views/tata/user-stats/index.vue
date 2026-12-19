@@ -8,9 +8,10 @@ import { Page } from '@vben/common-ui';
 import { EchartsUI, useEcharts } from '@vben/plugins/echarts';
 
 import { Card } from 'ant-design-vue';
-import dayjs from 'dayjs';
 
 import { getUserStats } from '#/api/tata';
+
+import { formatChinaTime } from '../format-china-time';
 
 const props = defineProps<{ embedded?: boolean; from?: string; grain?: 'day' | 'week' | 'month'; to?: string }>();
 
@@ -52,8 +53,7 @@ const colors = [
 ];
 
 function clock(value: string) {
-  const parsed = dayjs(value);
-  return parsed.isValid() ? parsed.format('YYYY-MM-DD HH:mm') : value;
+  return formatChinaTime(value, value);
 }
 
 function dayLabel(date: string) {

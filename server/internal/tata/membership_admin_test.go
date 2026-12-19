@@ -73,6 +73,12 @@ func TestAdminGrantMembershipCreatesAndExtends(t *testing.T) {
 	if len(items) != 1 || items[0].(map[string]any)["active"] != true {
 		t.Fatalf("list: %#v", listed)
 	}
+	if _, ok := items[0].(map[string]any)["avatar_url"]; !ok {
+		t.Fatalf("membership missing avatar_url: %#v", items[0])
+	}
+	if _, ok := items[0].(map[string]any)["nickname"]; !ok {
+		t.Fatalf("membership missing nickname: %#v", items[0])
+	}
 
 	upgraded := create(t, ts, admin.access, "/api/admin/v1/memberships", map[string]any{
 		"user_id": uid, "sku_kind": "year", "note": "升成年卡",

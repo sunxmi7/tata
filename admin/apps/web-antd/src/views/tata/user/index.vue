@@ -29,6 +29,7 @@ import {
 } from '#/api/tata';
 
 import { hasTataWrite } from '../access';
+import { formatChinaTime } from '../format-china-time';
 
 const canWrite = hasTataWrite('accounts');
 const rows = ref<AppUser[]>([]);
@@ -49,7 +50,51 @@ const years = ref<YearlyQualification[]>([]);
 const recentReadings = ref<Array<Record<string, unknown>>>([]);
 const recentFollowups = ref<Array<Record<string, unknown>>>([]);
 const recentOrders = ref<Array<Record<string, unknown>>>([]);
+const quotaTotal = ref<number | null>(null);
+const quotaUsed = ref<number | null>(null);
+const quotaRemaining = ref<number | null>(null);
 const range = ref<[dayjs.Dayjs, dayjs.Dayjs] | undefined>(undefined);
+
+function formatTime(value: unknown) {
+  return formatChinaTime(value);
+}
+
+function membershipLabel(row: AppUser) {
+  if (row.membership_kind === 'year') return '年度会员';
+  if (row.membership_kind === 'month') return '月度会员';
+  if (row.membership_kind === 'trial') return '三天体验';
+  if (row.is_member) return '会员';
+  return '非会员';
+}
+
+function deviceLabel(row: AppUser) {
+  const platform = String(row.register_platform || '').toLowerCase();
+  const device = String(row.device_id || '').trim();
+  const os = platform === 'ios' ? 'iOS' : platform === 'android' ? 'Android' : '';
+  if (os && device) return `${os} · ${device}`;
+  if (os) return os;
+  if (device) return device;
+  return '—';
+}
+
+function thirdPartyLabel(row: AppUser) {
+  const parts: string[] = [];
+  if (row.wechat_openid) parts.push('微信');
+  if (row.apple_sub) parts.push('苹果');
+  return parts.length ? parts.join('、') : '未绑定';
+}
+
+function registerTypeLabel(value: unknown) {
+  if (value === 'email') return '邮箱';
+  if (value === 'wechat') return '微信';
+  if (value === 'apple') return '苹果';
+  if (value === 'phone') return '手机';
+  return '未知';
+}
+
+function quotaText(value: number | null) {
+  return value == null ? '—' : String(value);
+}
 
 function canRestore(row: AppUser) {
   if (row.merged_into) return false;
@@ -168,6 +213,9 @@ async function showEntitlements(row: AppUser) {
   recentReadings.value = [];
   recentFollowups.value = [];
   recentOrders.value = [];
+  quotaTotal.value = null;
+  quotaUsed.value = null;
+  quotaRemaining.value = null;
   try {
     const [member, gift, invite, lot, year, detail] = await Promise.all([
       listMemberships(row.id),
@@ -185,6 +233,9 @@ async function showEntitlements(row: AppUser) {
     recentReadings.value = detail.recent_readings || [];
     recentFollowups.value = detail.recent_followups || [];
     recentOrders.value = detail.recent_orders || [];
+    quotaTotal.value = detail.quota_total ?? null;
+    quotaUsed.value = detail.quota_used ?? null;
+    quotaRemaining.value = detail.quota_remaining ?? null;
   } finally {
     loading.value = false;
   }
@@ -252,12 +303,17 @@ load();
         { title: 'ID', dataIndex: 'id', width: 72 },
         { title: '头像', dataIndex: 'avatar_url', width: 72 },
         { title: '昵称', dataIndex: 'nickname', width: 120 },
-        { title: '性别', dataIndex: 'gender', width: 96 },
-        { title: '地区', dataIndex: 'region_province', width: 120 },
-        { title: '邮箱', dataIndex: 'email' },
-        { title: '是否会员', dataIndex: 'is_member', width: 96 },
+        { title: '会员等级', dataIndex: 'membership_kind', width: 110 },
         { title: '注册时间', dataIndex: 'created_at', width: 180 },
-        { title: '状态', dataIndex: 'cancelled_at', width: 160 },
+        { title: '设备', dataIndex: 'device_id', width: 180 },
+        { title: '第三方绑定', dataIndex: 'wechat_openid', width: 120 },
+        { title: '邮箱绑定', dataIndex: 'email', width: 100 },
+        { title: 'IP', dataIndex: 'register_ip', width: 140 },
+        { title: 'UUID', dataIndex: 'public_id', width: 110 },
+        { title: '会员到期时间', dataIndex: 'membership_expires_at', width: 180 },
+        { title: '注册类型', dataIndex: 'register_type', width: 100 },
+        { title: '注销状态', dataIndex: 'cancelled_at', width: 160 },
+        { title: '最后登录时间', dataIndex: 'last_login_at', width: 180 },
         { title: '操作', dataIndex: 'action', width: 200, fixed: 'right' },
       ]"
       :data-source="rows"
@@ -273,7 +329,7 @@ load();
           load();
         },
       }"
-      :scroll="{ x: 1360 }"
+      :scroll="{ x: 2100 }"
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.dataIndex === 'avatar_url'">
@@ -283,19 +339,36 @@ load();
         <template v-else-if="column.dataIndex === 'nickname'">
           {{ record.nickname || record.name || '—' }}
         </template>
-        <template v-else-if="column.dataIndex === 'gender'">
-          {{ record.gender || '未填写' }}
+        <template v-else-if="column.dataIndex === 'membership_kind'">
+          <Tag v-if="record.is_member" color="blue">{{ membershipLabel(record as AppUser) }}</Tag>
+          <Tag v-else>非会员</Tag>
         </template>
-        <template v-else-if="column.dataIndex === 'region_province'">
-          {{
-            record.region_province
-              ? `${record.region_province}${record.region_city ? ` · ${record.region_city}` : ''}`
-              : '未知'
-          }}
+        <template v-else-if="column.dataIndex === 'created_at'">
+          {{ formatTime(record.created_at) }}
         </template>
-        <template v-else-if="column.dataIndex === 'is_member'">
-          <Tag v-if="record.is_member" color="blue">是</Tag>
-          <Tag v-else>否</Tag>
+        <template v-else-if="column.dataIndex === 'device_id'">
+          {{ deviceLabel(record as AppUser) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'wechat_openid'">
+          {{ thirdPartyLabel(record as AppUser) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'email'">
+          {{ record.email ? '已绑定' : '未绑定' }}
+        </template>
+        <template v-else-if="column.dataIndex === 'register_ip'">
+          {{ record.register_ip || '—' }}
+        </template>
+        <template v-else-if="column.dataIndex === 'public_id'">
+          {{ record.public_id || '—' }}
+        </template>
+        <template v-else-if="column.dataIndex === 'membership_expires_at'">
+          {{ formatTime(record.membership_expires_at) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'register_type'">
+          {{ registerTypeLabel(record.register_type) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'last_login_at'">
+          {{ formatTime(record.last_login_at) }}
         </template>
         <template v-else-if="column.dataIndex === 'cancelled_at'">
           <Tag v-if="record.merged_into" color="orange">已合并 → {{ record.merged_into }}</Tag>
@@ -326,6 +399,21 @@ load();
         </Popconfirm>
         <Button danger @click="confirmDelete(current)">删除账号</Button>
       </Space>
+      <h3 class="mb-2 font-medium">额度</h3>
+      <div class="mb-4 grid grid-cols-3 gap-3">
+        <div class="rounded border border-solid border-gray-200 p-3">
+          <div class="text-sm opacity-70">总共额度</div>
+          <div class="mt-1 text-xl font-medium">{{ quotaText(quotaTotal) }}</div>
+        </div>
+        <div class="rounded border border-solid border-gray-200 p-3">
+          <div class="text-sm opacity-70">使用额度</div>
+          <div class="mt-1 text-xl font-medium">{{ quotaText(quotaUsed) }}</div>
+        </div>
+        <div class="rounded border border-solid border-gray-200 p-3">
+          <div class="text-sm opacity-70">剩余额度</div>
+          <div class="mt-1 text-xl font-medium">{{ quotaText(quotaRemaining) }}</div>
+        </div>
+      </div>
       <h3 class="mb-2 font-medium">最近占卜</h3>
       <Table
         :columns="[
@@ -354,7 +442,13 @@ load();
         :pagination="false"
         row-key="id"
         size="small"
-      />
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.dataIndex === 'created_at'">
+            {{ formatTime(record.created_at) }}
+          </template>
+        </template>
+      </Table>
       <h3 class="mb-2 mt-4 font-medium">最近订单</h3>
       <Table
         :columns="[
@@ -397,6 +491,12 @@ load();
           <template v-else-if="column.dataIndex === 'active'">
             {{ record.active ? '是' : '否' }}
           </template>
+          <template v-else-if="column.dataIndex === 'starts_at'">
+            {{ formatTime(record.starts_at) }}
+          </template>
+          <template v-else-if="column.dataIndex === 'expires_at'">
+            {{ formatTime(record.expires_at) }}
+          </template>
         </template>
       </Table>
       <h3 class="mb-2 mt-4 font-medium">注册赠送</h3>
@@ -414,7 +514,22 @@ load();
         :pagination="false"
         row-key="user_id"
         size="small"
-      />
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.dataIndex === 'granted_at'">
+            {{ formatTime(record.granted_at) }}
+          </template>
+          <template v-else-if="column.dataIndex === 'usable_at'">
+            {{ formatTime(record.usable_at) }}
+          </template>
+          <template v-else-if="column.dataIndex === 'expires_at'">
+            {{ formatTime(record.expires_at) }}
+          </template>
+          <template v-else-if="column.dataIndex === 'used_at'">
+            {{ formatTime(record.used_at) }}
+          </template>
+        </template>
+      </Table>
       <h3 class="mb-2 mt-4 font-medium">邀请</h3>
       <Table
         :columns="[
@@ -449,6 +564,9 @@ load();
           <template v-if="column.dataIndex === 'source'">
             {{ lotSource(record.source) }}
           </template>
+          <template v-else-if="column.dataIndex === 'expires_at'">
+            {{ formatTime(record.expires_at) }}
+          </template>
         </template>
       </Table>
       <h3 class="mb-2 mt-4 font-medium">年运资格</h3>
@@ -475,6 +593,12 @@ load();
           </template>
           <template v-else-if="column.dataIndex === 'unlock_source'">
             {{ yearSource(record.unlock_source) }}
+          </template>
+          <template v-else-if="column.dataIndex === 'unlocked_at'">
+            {{ formatTime(record.unlocked_at) }}
+          </template>
+          <template v-else-if="column.dataIndex === 'generated_at'">
+            {{ formatTime(record.generated_at) }}
           </template>
         </template>
       </Table>

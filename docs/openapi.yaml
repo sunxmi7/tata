@@ -2223,6 +2223,33 @@ components:
         created_at:
           type: string
           format: date-time
+        is_member:
+          type: boolean
+        public_id:
+          type: string
+          description: 对外短码。列表按 UUID 展示。
+        register_platform:
+          type: string
+          description: 注册端 ios/android，空为未知。
+        device_id:
+          type: string
+          description: 最近一次登录记下的设备。
+        register_type:
+          type: string
+          description: 首次登录方式 email/wechat/apple/phone。
+        membership_kind:
+          type: string
+          description: 当前有效会员档位 month/year/trial，非会员为空。
+        membership_expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_login_at:
+          type: string
+          format: date-time
+          nullable: true
+        register_ip:
+          type: string
     UserStats:
       type: object
       properties:
@@ -4419,6 +4446,23 @@ components:
           nullable: true
         subscription_sku_kind:
           type: string
+          nullable: true
+        order_uuid:
+          type: string
+        channel:
+          type: string
+        status:
+          type: string
+        sku_name:
+          type: string
+        nickname:
+          type: string
+        avatar_url:
+          type: string
+          nullable: true
+        paid_at:
+          type: string
+          format: date-time
           nullable: true
         unit:
           type: string

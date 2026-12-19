@@ -31,10 +31,28 @@ func TestAdminUsersPageAndSearch(t *testing.T) {
 	if found[0]["is_member"] != false {
 		t.Fatalf("non-member should be false: %#v", found[0])
 	}
+	if _, ok := found[0]["avatar_url"]; !ok {
+		t.Fatalf("list missing avatar_url: %#v", found[0])
+	}
+	if found[0]["nickname"] == nil {
+		t.Fatalf("list missing nickname: %#v", found[0])
+	}
+	if found[0]["register_type"] != "email" {
+		t.Fatalf("register_type: %#v", found[0]["register_type"])
+	}
+	if found[0]["last_login_at"] == nil {
+		t.Fatalf("last_login_at missing after register: %#v", found[0])
+	}
 	setMember(t, store, uid, "month")
 	found = list(t, ts, admin.access, "/api/admin/v1/users?q="+email)
 	if len(found) != 1 || found[0]["is_member"] != true {
 		t.Fatalf("active member should be true: %#v", found)
+	}
+	if found[0]["membership_kind"] != "month" {
+		t.Fatalf("membership_kind: %#v", found[0])
+	}
+	if found[0]["membership_expires_at"] == nil {
+		t.Fatalf("membership_expires_at: %#v", found[0])
 	}
 	detail := listOne(t, ts, admin.access, fmt.Sprintf("/api/admin/v1/users/%d", uid))
 	user := detail["user"].(map[string]any)
@@ -43,6 +61,15 @@ func TestAdminUsersPageAndSearch(t *testing.T) {
 	}
 	if _, ok := detail["recent_followups"].([]any); !ok {
 		t.Fatalf("recent_followups: %#v", detail["recent_followups"])
+	}
+	if _, ok := detail["quota_remaining"]; !ok {
+		t.Fatalf("quota_remaining: %#v", detail)
+	}
+	if _, ok := detail["quota_total"]; !ok {
+		t.Fatalf("quota_total: %#v", detail)
+	}
+	if _, ok := detail["quota_used"]; !ok {
+		t.Fatalf("quota_used: %#v", detail)
 	}
 }
 

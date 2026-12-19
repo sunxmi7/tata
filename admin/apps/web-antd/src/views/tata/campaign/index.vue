@@ -24,6 +24,7 @@ import { fileListFromURL, fileListToURL, imageUploadProps } from '#/api/core/upl
 import { createCopy, deleteCopy, getCopy, updateCopy } from '#/api/tata';
 
 import { hasTataWrite } from '../access';
+import { formatChinaTime } from '../format-china-time';
 
 const canWrite = hasTataWrite('content');
 const campaigns = ref<Record<string, unknown>[]>([]);
@@ -89,8 +90,7 @@ function timeLabel(value: unknown) {
   if (typeof value !== 'string' || value.trim() === '') {
     return '不限制';
   }
-  const parsed = dayjs(value);
-  return parsed.isValid() ? parsed.format('YYYY-MM-DD HH:mm') : value;
+  return formatChinaTime(value, value);
 }
 
 function toPicker(value: string) {

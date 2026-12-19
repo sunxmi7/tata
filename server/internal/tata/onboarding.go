@@ -437,7 +437,7 @@ func (a *App) adminListOnboarding(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	rows, err := a.Store.Query(r.Context(), `SELECT d.device_id, d.guide_completed, d.consumed, d.user_id, d.created_at,
-		COALESCE(u.reading_trial_used, FALSE)
+		COALESCE(u.reading_trial_used, FALSE), COALESCE(u.name,''), COALESCE(u.avatar_url,'')
 		FROM device_experiences d
 		LEFT JOIN app_users u ON u.id=d.user_id
 		ORDER BY d.created_at DESC LIMIT 200`)
@@ -447,17 +447,24 @@ func (a *App) adminListOnboarding(w http.ResponseWriter, r *http.Request) error 
 	defer rows.Close()
 	list := []map[string]any{}
 	for rows.Next() {
-		var device string
+		var device, name, avatar string
 		var guideDone, consumed, trialUsed bool
 		var userID sql.NullInt64
 		var created time.Time
-		if err := rows.Scan(&device, &guideDone, &consumed, &userID, &created, &trialUsed); err != nil {
+		if err := rows.Scan(&device, &guideDone, &consumed, &userID, &created, &trialUsed, &name, &avatar); err != nil {
 			return err
 		}
-		list = append(list, map[string]any{
+		item := map[string]any{
 			"device_id": device, "guide_completed": guideDone, "device_trial_consumed": consumed,
 			"user_id": nullInt(userID), "reading_trial_used": trialUsed, "created_at": created,
-		})
+			"nickname": name, "name": name,
+		}
+		if userID.Valid {
+			item["avatar_url"] = profileAvatarURL(r, avatar)
+		} else {
+			item["avatar_url"] = nil
+		}
+		list = append(list, item)
 	}
 	if err := rows.Err(); err != nil {
 		return err
