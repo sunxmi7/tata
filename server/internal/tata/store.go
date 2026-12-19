@@ -1130,6 +1130,22 @@ UPDATE device_experiences SET guide_offered=TRUE, guide_completed=TRUE
 		btrim(gender)<>'' OR btrim(birth_date)<>''
 		OR (btrim(explore_preferences)<>'' AND btrim(explore_preferences)<>'[]')
 	);
+UPDATE device_experiences d
+SET user_id = src.user_id
+FROM (
+	SELECT d2.device_id,
+		COALESCE(
+			(SELECT ud.user_id FROM user_devices ud
+				WHERE lower(ud.device_id)=lower(d2.device_id)
+				ORDER BY ud.created_at DESC, ud.user_id DESC LIMIT 1),
+			(SELECT r.user_id FROM readings r
+				WHERE r.user_id IS NOT NULL AND COALESCE(r.device_id,'')<>'' AND lower(r.device_id)=lower(d2.device_id)
+				ORDER BY r.id DESC LIMIT 1)
+		) AS user_id
+	FROM device_experiences d2
+	WHERE d2.user_id IS NULL
+) src
+WHERE d.device_id=src.device_id AND d.user_id IS NULL AND src.user_id IS NOT NULL;
 DROP INDEX IF EXISTS device_experiences_anon_idx;
 ALTER TABLE readings DROP COLUMN IF EXISTS anonymous_id;
 ALTER TABLE device_experiences DROP COLUMN IF EXISTS anonymous_id;
@@ -1441,7 +1457,7 @@ COMMENT ON TABLE registration_gifts IS '注册赠送的独立记录。与新人�
 COMMENT ON TABLE user_devices IS '账号登录时记下的设备。注销不删这行。同一设备再注册新账号时不再发注册赠送和邀请奖励。';
 COMMENT ON COLUMN app_users.cancelled_at IS '软删除时刻。行和占卜记录保留。邮箱、微信、苹果、手机号、设备写入 identity_claims 后不能再注册。';
 COMMENT ON TABLE quota_charges IS '单次解读扣费。entitlement=daily_free/invite_reward/admin_grant_free/member_quota/ai_trial/onboard_trial。';
-COMMENT ON TABLE device_experiences IS '设备只决定引导出不出现。第一次查询展示引导并记下 guide_offered，之后即使没建档案、卸载重装，只要 device_id 不变就不再展示。';
+COMMENT ON TABLE device_experiences IS '设备只决定引导出不出现。第一次查询展示引导并记下 guide_offered，之后即使没建档案、卸载重装，只要 device_id 不变就不再展示。user_id 在登录或完成引导时回填，领取新人解读时写成实际消耗账号。';
 COMMENT ON COLUMN app_users.onboard_trial_eligible IS '仅本次登录新注册的账号为真，才有新人引导那一次免费解读。老账号换设备不再领，改扣免费次数；没有次数则不解读。';
 COMMENT ON COLUMN readings.onboard_experience IS '新人引导那一次解读，只给新注册账号。AI 成功后才扣账号资格，失败不扣。老账号换设备的引导解读不标这个，按普通占卜扣免费次数。';
 COMMENT ON COLUMN readings.device_id IS '登录前的进度按设备保存。登录时把同一设备、尚未归属账号的记录挂到该账号。';

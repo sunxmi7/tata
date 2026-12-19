@@ -688,15 +688,28 @@ func consumeOnboardExperience(ctx context.Context, tx Tx, uid, readingID int64) 
 	if err := tx.QueryRow(ctx, `SELECT reading_trial_used FROM app_users WHERE id=$1 FOR UPDATE`, uid).Scan(&used); err != nil {
 		return false, err
 	}
-	var deviceID string
-	err := tx.QueryRow(ctx, `SELECT device_id FROM device_experiences WHERE reading_id=$1 FOR UPDATE`, readingID).Scan(&deviceID)
-	if err == nil {
-		if _, err := tx.Exec(ctx, `UPDATE device_experiences SET consumed=TRUE, user_id=$1, consumed_at=COALESCE(consumed_at, now())
-			WHERE device_id=$2 AND consumed=FALSE`, uid, deviceID); err != nil {
+	deviceID, err := onboardDeviceForReading(ctx, tx, readingID)
+	if err != nil {
+		return false, err
+	}
+	if deviceID != "" {
+		tag, err := tx.Exec(ctx, `UPDATE device_experiences
+			SET consumed=TRUE, user_id=$1, reading_id=COALESCE(reading_id, $2), consumed_at=COALESCE(consumed_at, now())
+			WHERE lower(device_id)=lower($3)`, uid, readingID, deviceID)
+		if err != nil {
 			return false, err
 		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return false, err
+		if tag.RowsAffected() == 0 {
+			if _, err := tx.Exec(ctx, `INSERT INTO device_experiences(device_id, user_id, reading_id, consumed, consumed_at, guide_offered)
+				VALUES ($1,$2,$3,TRUE,now(),TRUE)
+				ON CONFLICT (device_id) DO UPDATE SET
+					consumed=TRUE,
+					user_id=EXCLUDED.user_id,
+					reading_id=COALESCE(device_experiences.reading_id, EXCLUDED.reading_id),
+					consumed_at=COALESCE(device_experiences.consumed_at, now())`, deviceID, uid, readingID); err != nil {
+				return false, err
+			}
+		}
 	}
 	if used {
 		return false, nil
@@ -706,6 +719,29 @@ func consumeOnboardExperience(ctx context.Context, tx Tx, uid, readingID int64) 
 		return false, err
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+func onboardDeviceForReading(ctx context.Context, tx Tx, readingID int64) (string, error) {
+	var deviceID string
+	err := tx.QueryRow(ctx, `SELECT device_id FROM device_experiences WHERE reading_id=$1 FOR UPDATE`, readingID).Scan(&deviceID)
+	if err == nil {
+		return canonicalDevice(deviceID), nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	var stored sql.NullString
+	err = tx.QueryRow(ctx, `SELECT device_id FROM readings WHERE id=$1`, readingID).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !stored.Valid {
+		return "", nil
+	}
+	return canonicalDevice(stored.String), nil
 }
 
 type lotDraw struct {

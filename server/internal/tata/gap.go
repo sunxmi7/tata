@@ -77,7 +77,11 @@ func (a *App) rememberLoginDevice(ctx context.Context, uid int64, deviceID strin
 		return nil
 	}
 	_, err := a.Store.Exec(ctx, `INSERT INTO user_devices(user_id, device_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, uid, deviceID)
-	return err
+	if err != nil {
+		return err
+	}
+	bindOnboardingUser(ctx, a.Store, uid, deviceID)
+	return nil
 }
 
 func (a *App) claimDevices(ctx context.Context, uid int64) {

@@ -928,6 +928,9 @@ func (a *App) createNormal(ctx context.Context, uid int64, question, kind string
 			return nil, err
 		}
 	}
+	if onboard {
+		bindOnboardingReading(ctx, tx, uid, id, boundDevice)
+	}
 	if drawMode == "numerology" {
 		if err := storeNumerologyMap(ctx, tx, id); err != nil {
 			return nil, err

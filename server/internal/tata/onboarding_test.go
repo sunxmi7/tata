@@ -1,6 +1,7 @@
 package tata
 
 import (
+	"database/sql"
 	"fmt"
 	"net/http"
 	"strings"
@@ -51,16 +52,57 @@ func TestOnboardingGuideFollowsDeviceTrialFollowsAccount(t *testing.T) {
 		row, _ := raw.(map[string]any)
 		if row["device_id"] == deviceID && row["guide_completed"] == true {
 			found = true
-			if _, ok := row["avatar_url"]; !ok {
-				t.Fatalf("onboarding missing avatar_url: %#v", row)
+			if asID(row["user_id"]) != uid {
+				t.Fatalf("onboarding user_id: %#v", row)
 			}
-			if _, ok := row["nickname"]; !ok {
+			if row["nickname"] == nil || row["nickname"] == "" {
 				t.Fatalf("onboarding missing nickname: %#v", row)
+			}
+			if row["avatar_url"] == nil || row["avatar_url"] == "" {
+				t.Fatalf("onboarding missing avatar_url: %#v", row)
 			}
 		}
 	}
 	if !found {
 		t.Fatalf("admin onboarding: %#v", listed)
+	}
+}
+
+func TestLoginBackfillsOnboardingUser(t *testing.T) {
+	store, ts := newMergeServer(t)
+	deviceID := fmt.Sprintf("device-login-bind-%d", time.Now().UnixNano())
+	listOne(t, ts, "", "/api/app/v1/onboarding?device_id="+deviceID)
+	email := uniqueEmail("loginbind")
+	otp := sendEmailCode(t, ts, "", email, "login")
+	session := create(t, ts, "", "/api/app/v1/auth/login", map[string]any{
+		"email": email, "code": otp, "device_id": deviceID,
+	})
+	uid := asID(session["id"])
+	var bound sql.NullInt64
+	if err := store.QueryRow(t.Context(), `SELECT user_id FROM device_experiences WHERE lower(device_id)=lower($1)`, deviceID).Scan(&bound); err != nil {
+		t.Fatal(err)
+	}
+	if !bound.Valid || bound.Int64 != uid {
+		t.Fatalf("login did not backfill user_id: %#v", bound)
+	}
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	listed := listOne(t, ts, admin.access, "/api/admin/v1/onboarding")
+	found := false
+	for _, raw := range listed["items"].([]any) {
+		row, _ := raw.(map[string]any)
+		if row["device_id"] != deviceID {
+			continue
+		}
+		found = true
+		if asID(row["user_id"]) != uid {
+			t.Fatalf("admin onboarding user: %#v", row)
+		}
+		if row["nickname"] == nil || row["nickname"] == "" || row["avatar_url"] == nil || row["avatar_url"] == "" {
+			t.Fatalf("admin onboarding profile: %#v", row)
+		}
+	}
+	if !found {
+		t.Fatalf("admin onboarding missing device: %#v", listed)
 	}
 }
 
@@ -254,6 +296,14 @@ func TestOnboardChargesOnSuccessAndAbandonExpires(t *testing.T) {
 	}
 	if !used {
 		t.Fatal("success did not consume the starter reading")
+	}
+	var boundUser int64
+	var consumed bool
+	if err := store.QueryRow(t.Context(), `SELECT user_id, consumed FROM device_experiences WHERE lower(device_id)=lower($1)`, deviceID).Scan(&boundUser, &consumed); err != nil {
+		t.Fatal(err)
+	}
+	if boundUser != uid || !consumed {
+		t.Fatalf("device experience user=%d consumed=%v", boundUser, consumed)
 	}
 	msg, _ := call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/followups", rid), map[string]any{"text": "再问一句", "continuation": true})
 	if !strings.Contains(msg, "不能追问") {

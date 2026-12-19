@@ -45,6 +45,34 @@ type deviceGuide struct {
 	preferences string
 }
 
+// bindOnboardingUser records the logged-in account on an existing guide row.
+// The first bound account stays; later logins on the same device do not overwrite it.
+func bindOnboardingUser(ctx context.Context, ex execer, uid int64, deviceID string) {
+	deviceID = canonicalDevice(deviceID)
+	if uid <= 0 || deviceID == "" || ex == nil {
+		return
+	}
+	_, _ = ex.Exec(ctx, `UPDATE device_experiences SET user_id=$1
+		WHERE lower(device_id)=lower($2) AND user_id IS NULL`, uid, deviceID)
+}
+
+// bindOnboardingReading ties a starter reading to its device row so consume can
+// mark the device and keep the account that owns the reading.
+func bindOnboardingReading(ctx context.Context, ex execer, uid, readingID int64, deviceID string) {
+	deviceID = strings.TrimSpace(deviceID)
+	if readingID <= 0 || deviceID == "" || ex == nil {
+		return
+	}
+	if uid > 0 {
+		_, _ = ex.Exec(ctx, `UPDATE device_experiences
+			SET reading_id=COALESCE(reading_id, $1), user_id=COALESCE(user_id, $2)
+			WHERE lower(device_id)=lower($3)`, readingID, uid, deviceID)
+		return
+	}
+	_, _ = ex.Exec(ctx, `UPDATE device_experiences SET reading_id=COALESCE(reading_id, $1)
+		WHERE lower(device_id)=lower($2)`, readingID, deviceID)
+}
+
 func (a *App) loadDeviceGuide(r *http.Request, deviceID string) (deviceGuide, error) {
 	var g deviceGuide
 	// Case-insensitive: onboarding writes and login merge must share one key.
@@ -175,6 +203,9 @@ func (a *App) appGetOnboarding(w http.ResponseWriter, r *http.Request) error {
 		}
 		g.found = true
 	}
+	if uid := a.optionalAppUser(r); uid > 0 {
+		bindOnboardingUser(r.Context(), a.Store, uid, deviceID)
+	}
 	view, err := a.onboardingView(r, g)
 	if err != nil {
 		return err
@@ -276,6 +307,7 @@ func (a *App) appPutOnboarding(w http.ResponseWriter, r *http.Request) error {
 	g.guideDone = done
 	g.offered = true
 	if uid := a.optionalAppUser(r); uid > 0 {
+		bindOnboardingUser(r.Context(), a.Store, uid, deviceID)
 		a.attachDeviceProfileDraft(r.Context(), uid, deviceID)
 	}
 	view, err := a.onboardingView(r, g)
@@ -354,6 +386,7 @@ func (a *App) appSyncOnboarding(w http.ResponseWriter, r *http.Request) error {
 	if nerr != nil {
 		return nerr
 	}
+	bindOnboardingUser(r.Context(), a.Store, uid, deviceID)
 	a.attachDeviceProfileDraft(r.Context(), uid, deviceID)
 	question := strings.TrimSpace(req.Question)
 	if question == "" {
@@ -410,6 +443,9 @@ func (a *App) appSyncOnboarding(w http.ResponseWriter, r *http.Request) error {
 			updated_at=now() WHERE id=$7`, uid, question, status, deviceID, spread, cards, existing, onboard); err != nil {
 			return err
 		}
+		if onboard {
+			bindOnboardingReading(r.Context(), a.Store, uid, existing, deviceID)
+		}
 		item, err := a.loadReadingAbs(r.Context(), r, existing)
 		if err != nil {
 			return err
@@ -424,6 +460,9 @@ func (a *App) appSyncOnboarding(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if onboard {
+		bindOnboardingReading(r.Context(), a.Store, uid, id, deviceID)
+	}
 	item, err := a.loadReadingAbs(r.Context(), r, id)
 	if err != nil {
 		return err
@@ -436,10 +475,21 @@ func (a *App) adminListOnboarding(w http.ResponseWriter, r *http.Request) error 
 	if _, err := a.adminActor(r, false); err != nil {
 		return err
 	}
-	rows, err := a.Store.Query(r.Context(), `SELECT d.device_id, d.guide_completed, d.consumed, d.user_id, d.created_at,
+	rows, err := a.Store.Query(r.Context(), `SELECT d.device_id, d.guide_completed, d.consumed, linked.user_id, d.created_at,
 		COALESCE(u.reading_trial_used, FALSE), COALESCE(u.name,''), COALESCE(u.avatar_url,'')
 		FROM device_experiences d
-		LEFT JOIN app_users u ON u.id=d.user_id
+		LEFT JOIN LATERAL (
+			SELECT COALESCE(
+				d.user_id,
+				(SELECT ud.user_id FROM user_devices ud
+					WHERE lower(ud.device_id)=lower(d.device_id)
+					ORDER BY ud.created_at DESC, ud.user_id DESC LIMIT 1),
+				(SELECT r.user_id FROM readings r
+					WHERE r.user_id IS NOT NULL AND COALESCE(r.device_id,'')<>'' AND lower(r.device_id)=lower(d.device_id)
+					ORDER BY r.id DESC LIMIT 1)
+			) AS user_id
+		) linked ON true
+		LEFT JOIN app_users u ON u.id=linked.user_id
 		ORDER BY d.created_at DESC LIMIT 200`)
 	if err != nil {
 		return err
