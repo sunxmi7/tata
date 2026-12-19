@@ -162,6 +162,14 @@ body 只有：
 - AAD = 上面那段 UTF-8 字节。
 - 算法：AES-256-GCM，key = `k_req`。
 
+**年报解锁** `POST /api/app/v1/yearly-reports/{year}/unlock` 原来没有业务字段。HTTP body 仍必须是 `{ "ct": "..." }`，**不能空 body、也不能发零字节 HTTP body**。`ct` 里加密的明文固定为两个字节的 JSON：
+
+```json
+{}
+```
+
+不要加密零字节。服务端解密后不读这个 body，解锁仍只看 path 里的 `year` 和登录态；但契约统一用 `{}`。path 仍参与 AAD，改 `year` 会解密失败。
+
 ---
 
 ## 6. 业务响应
