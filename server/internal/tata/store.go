@@ -217,6 +217,8 @@ UPDATE readings SET target_date=to_char((business_date::date + 1), 'YYYY-MM-DD')
 		AND (COALESCE(quota_cycle,'')='' OR quota_cycle=business_date);
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS skip_detect BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS detect_snapshot TEXT NOT NULL DEFAULT '';
+ALTER TABLE readings ADD COLUMN IF NOT EXISTS content_lang TEXT NOT NULL DEFAULT 'zh-Hans';
+UPDATE readings SET content_lang='zh-Hans' WHERE content_lang IS NULL OR content_lang='';
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS reward_consumed BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS numerology_map TEXT NOT NULL DEFAULT '';
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS draw_mode TEXT NOT NULL DEFAULT '';
@@ -699,11 +701,16 @@ CREATE TABLE IF NOT EXISTS monthly_report_saves (
 CREATE TABLE IF NOT EXISTS monthly_report_quotes (
   user_id BIGINT NOT NULL,
   month TEXT NOT NULL,
+  lang TEXT NOT NULL DEFAULT 'zh-Hans',
   fingerprint TEXT NOT NULL DEFAULT '',
   quote TEXT NOT NULL DEFAULT '',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  PRIMARY KEY (user_id, month)
+  PRIMARY KEY (user_id, month, lang)
 );
+ALTER TABLE monthly_report_quotes ADD COLUMN IF NOT EXISTS lang TEXT NOT NULL DEFAULT 'zh-Hans';
+UPDATE monthly_report_quotes SET lang='zh-Hans' WHERE lang IS NULL OR lang='';
+ALTER TABLE monthly_report_quotes DROP CONSTRAINT IF EXISTS monthly_report_quotes_pkey;
+ALTER TABLE monthly_report_quotes ADD CONSTRAINT monthly_report_quotes_pkey PRIMARY KEY (user_id, month, lang);
 CREATE TABLE IF NOT EXISTS yearly_reports (
   user_id BIGINT NOT NULL,
   year INT NOT NULL,
@@ -724,6 +731,8 @@ ALTER TABLE yearly_reports ADD COLUMN IF NOT EXISTS report_status TEXT NOT NULL 
 ALTER TABLE yearly_reports ADD COLUMN IF NOT EXISTS fail_reason TEXT;
 ALTER TABLE yearly_reports ADD COLUMN IF NOT EXISTS generated_at TIMESTAMPTZ;
 ALTER TABLE yearly_reports ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE yearly_reports ADD COLUMN IF NOT EXISTS content_lang TEXT NOT NULL DEFAULT 'zh-Hans';
+UPDATE yearly_reports SET content_lang='zh-Hans' WHERE content_lang IS NULL OR content_lang='';
 ALTER TABLE yearly_reports DROP CONSTRAINT IF EXISTS yearly_reports_report_status_chk;
 ALTER TABLE yearly_reports ADD CONSTRAINT yearly_reports_report_status_chk
   CHECK (report_status IN ('pending','generating','ready','failed'));
@@ -1340,7 +1349,8 @@ COMMENT ON COLUMN banners.button_ko IS '按钮韩语。空则用 copy。';
 COMMENT ON TABLE readings IS '一次解读。对应 /readings*。type=normal/tarotist/explore/daily。';
 COMMENT ON COLUMN readings.type IS 'normal 普通、tarotist 占卜师、explore 探索、daily 今日一牌。';
 COMMENT ON COLUMN readings.theme_key IS '探索主题键。创建时可写；选阵后若为空则从 spreads.theme_key 回填。yes_or_no/either_or 为此刻抉择，其余为主题占卜。';
-COMMENT ON COLUMN readings.detect_snapshot IS '问题检测模型的结构化结果 JSON。问题文本一致时，选阵沿用其中的具体/宽泛和意图。空表示没有可用的模型结论。';
+COMMENT ON COLUMN readings.detect_snapshot IS '问题检测模型的结构化结果 JSON。问题文本和 App 语言都一致时，选阵沿用其中的具体/宽泛和意图。空表示没有可用的模型结论。';
+COMMENT ON COLUMN readings.content_lang IS '这次解读受理时的 App 语言。缺省 zh-Hans。后台生成从这里读，不从请求头读。';
 COMMENT ON COLUMN readings.status IS '流程状态：QUESTION_CREATED → … → INTERPRETING → COMPLETED。INTERPRETING 时 interpretation 可能是未完成片段。';
 COMMENT ON COLUMN readings.interpretation IS '解读正文。任务进行中为已生成片段，完成后为全文。App 退出再进用 GET /readings/{id} 取。';
 COMMENT ON TABLE ai_jobs IS 'AI 生成任务。HTTP/SSE 断开后仍在跑；结果写入 readings 或 yearly_reports。';
@@ -1376,6 +1386,7 @@ COMMENT ON COLUMN yearly_reports.rhythm_cards IS '十二宫 12 张 JSON（自我
 COMMENT ON COLUMN yearly_reports.domain_cards IS '四季 4 张 JSON（春夏秋冬），含 orientation。空表示未抽。可以与十二宫出现同一张牌，本套内部不能重复。新客户端 cards 提交的正逆位原样保存。接口字段 domain_cards / season_cards。';
 COMMENT ON COLUMN yearly_reports.report IS '模型生成的年度报告。新结果是 JSON（主题、关键词、每宫一句、四季一句、建议、信、分享）。旧数据仍可能是整段正文。未生成前为空。';
 COMMENT ON COLUMN yearly_reports.report_status IS 'pending / generating / ready / failed。';
+COMMENT ON COLUMN yearly_reports.content_lang IS '这次年报受理时的 App 语言。缺省 zh-Hans。后台生成从这里读，不从请求头读。';
 
 COMMENT ON TABLE iap_skus IS '付费商品目录。会员、额度补充包、年运单买、牌组共用这一张表，用 kind 区分。到账不在这张表。';
 COMMENT ON COLUMN iap_skus.kind IS 'month_subscription 月卡；year_subscription 年卡；quota_pack 额度补充包；yearly_unlock 年运单买；deck_year/deck_bundle/deck_single/deck_addon 牌组。';

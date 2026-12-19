@@ -70,16 +70,16 @@ func TestMonthlyFocusStates(t *testing.T) {
 func TestAcceptMonthlyQuote(t *testing.T) {
 	raw := "这段关系需要把话说清楚再往前走。"
 	echo := "【演示解读】牌面由业务固定，这里只解读，不改牌。\n只根据下列本月已完成的记录写一句寄语。"
-	if _, ok := acceptMonthlyQuote(echo, "关系的发展", []string{raw}); ok {
+	if _, ok := acceptMonthlyQuote(echo, "关系的发展", []string{raw}, "zh-Hans"); ok {
 		t.Fatal("demo echo must be rejected")
 	}
-	if _, ok := acceptMonthlyQuote(raw, "", []string{raw}); ok {
+	if _, ok := acceptMonthlyQuote(raw, "", []string{raw}, "zh-Hans"); ok {
 		t.Fatal("copied interpretation must be rejected")
 	}
-	if _, ok := acceptMonthlyQuote("关系的发展需要再等等。", "关系的发展", []string{raw}); ok {
+	if _, ok := acceptMonthlyQuote("关系的发展需要再等等。", "关系的发展", []string{raw}, "zh-Hans"); ok {
 		t.Fatal("quote must not repeat the focus title")
 	}
-	got, ok := acceptMonthlyQuote("「把期待说清楚，比反复猜测对方更有用。」", "关系的发展", []string{raw})
+	got, ok := acceptMonthlyQuote("「把期待说清楚，比反复猜测对方更有用。」", "关系的发展", []string{raw}, "zh-Hans")
 	if !ok || got != "把期待说清楚，比反复猜测对方更有用。" {
 		t.Fatalf("accepted quote: %q %v", got, ok)
 	}

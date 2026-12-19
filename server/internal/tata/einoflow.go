@@ -101,6 +101,18 @@ func isBailianBase(raw string) bool {
 	return host == "dashscope.aliyuncs.com" || host == "dashscope-intl.aliyuncs.com" || strings.HasSuffix(host, ".maas.aliyuncs.com")
 }
 
+func withTaskLanguage(ctx context.Context, task string, vars map[string]any) map[string]any {
+	if vars == nil {
+		vars = map[string]any{}
+	}
+	sys, _ := vars["system"].(string)
+	if strings.TrimSpace(sys) == "" {
+		sys = readingflow.DefaultSystem(task)
+	}
+	vars["system"] = withOutputLanguage(sys, contentLangFromContext(ctx))
+	return vars
+}
+
 func (a *App) runEino(ctx context.Context, task, userPrompt string) (string, string, string, error) {
 	return a.runEinoVars(ctx, task, map[string]any{"question": userPrompt})
 }
@@ -108,6 +120,7 @@ func (a *App) runEino(ctx context.Context, task, userPrompt string) (string, str
 func (a *App) runEinoVars(ctx context.Context, task string, vars map[string]any) (string, string, string, error) {
 	started := time.Now()
 	ctx = ensureTrace(ctx)
+	vars = withTaskLanguage(ctx, task, vars)
 	user, full := promptTexts(task, vars)
 	if err := a.rejectModel(ctx, task, user, full, started); err != nil {
 		return "", "", "", err
@@ -134,6 +147,7 @@ func (a *App) runEinoStream(ctx context.Context, task, userPrompt string, onChun
 func (a *App) runEinoStreamVars(ctx context.Context, task string, vars map[string]any, onChunk func(string) error) (string, string, string, error) {
 	started := time.Now()
 	ctx = ensureTrace(ctx)
+	vars = withTaskLanguage(ctx, task, vars)
 	user, full := promptTexts(task, vars)
 	if err := a.rejectModel(ctx, task, user, full, started); err != nil {
 		return "", "", "", err

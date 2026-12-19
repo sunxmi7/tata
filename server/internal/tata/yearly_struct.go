@@ -172,6 +172,25 @@ func seasonCitesPalace(text string) bool {
 			return true
 		}
 	}
+	lower := strings.ToLower(text)
+	for _, name := range []string{
+		"house 1", "house 2", "house 3", "house 4", "house 5", "house 6",
+		"house 7", "house 8", "house 9", "house 10", "house 11", "house 12",
+		"1st house", "2nd house", "3rd house", "4th house", "5th house", "6th house",
+		"7th house", "8th house", "9th house", "10th house", "11th house", "12th house",
+		"self house", "wealth house", "communication house", "home house", "creativity house",
+		"daily house", "partnership house", "depth house", "travel house", "career house",
+		"community house", "unconscious house",
+		"第1ハウス", "第2ハウス", "第3ハウス", "第4ハウス", "第5ハウス", "第6ハウス",
+		"第7ハウス", "第8ハウス", "第9ハウス", "第10ハウス", "第11ハウス", "第12ハウス",
+		"1ハウス", "12ハウス",
+		"1하우스", "2하우스", "3하우스", "4하우스", "5하우스", "6하우스",
+		"7하우스", "8하우스", "9하우스", "10하우스", "11하우스", "12하우스",
+	} {
+		if strings.Contains(lower, name) {
+			return true
+		}
+	}
 	return strings.Contains(text, "第") && strings.Contains(text, "宫")
 }
 

@@ -18,6 +18,17 @@ var leakPrefixes = []string{
 	"好的，我来为你解读",
 	"根据系统提供的牌面信息",
 	"作为塔罗解读助手",
+	"Based on the cards provided",
+	"I will interpret the cards",
+	"Here is the reading",
+	"As a tarot reader",
+	"According to the system prompt",
+	"与えられたカードに基づき",
+	"これから鑑定します",
+	"システムプロンプト",
+	"주어진 카드를 바탕으로",
+	"지금부터 해석하겠습니다",
+	"시스템 프롬프트",
 }
 
 // lengthHintPrefix marks the per-draw length note. It is not a heading: the stripper drops the whole line,

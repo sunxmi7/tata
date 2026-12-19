@@ -36,7 +36,7 @@ info:
     全局 CORS 允许头：`Authorization`、`Content-Type`、`Idempotency-Key`、`Accept-Language`、`X-Language`、`Accept`。`OPTIONS` 返回 204，没有单独业务路径。
 
     ## App 语言（Accept-Language）
-    语言偏好**不上云**（无 `profile.locale`）。客户端本地保存；App 请求携带 **`Accept-Language`**（推荐 `zh-Hans`、`zh-Hant`、`en`、`ja`、`ko`），亦可传 **`X-Language`**。未带头或无法识别时按 **`zh-Hans`**。服务端用该头查 `server/internal/tata/i18n/*.json`（简体原文为 key），本地化错误 `message`、额度提示、状态/类型标签、牌名、牌组名、预设问题和固定空状态文案；用户协议与隐私政策正文读 `server/internal/tata/legal/*.md`。运营 CMS（帮助正文、活动详情、占卜师文案）和 AI 解读原文仍按入库语言返回。`error_code` 不随语言变化。
+    语言偏好**不上云**（无 `profile.locale`）。客户端本地保存；App 请求携带 **`Accept-Language`**（推荐 `zh-Hans`、`zh-Hant`、`en`、`ja`、`ko`），亦可传 **`X-Language`**。未带头或无法识别时按 **`zh-Hans`**。服务端用该头查 `server/internal/tata/i18n/*.json`（简体原文为 key），本地化错误 `message`、额度提示、状态/类型标签、牌名、牌组名、预设问题和固定空状态文案；用户协议与隐私政策正文读 `server/internal/tata/legal/*.md`。运营 CMS（帮助正文、活动详情、占卜师文案）仍按入库语言返回。新生成的解读、追问、年报、寄语、检测说明和改写问句按受理时的 App 语言返回；已经生成的旧内容仍按入库语言返回，不翻译。`error_code` 不随语言变化。
 
     ## 未配置的价格、验单与占位
     - 种子 SKU（金额单位分，启动时按价目表写回）：`sub_month` 1990 / `tarot.himoou.member.month`；`sub_year` 8800 / `tarot.himoou.member.year`，`is_recommended=true`。`pack_quota_20/60/100` 为 2000/6000/10000，商品号 `tarot.himoou.limit.20/60/100`。大约解读次数 `quota_grant` 和实际额度 `actual_quota` 不由种子写入，只在价位里改。`unlock_yearly` 1990 / `tarot.himoou.annual.19.9`。四套单牌共用 `tarot.himoou.tarot.6.6`（680），四套打包 `tarot.himoou.tarot.12`（1200）。年度畅享不单独售卖，包含在年卡里。未配置字段保持 null，不编造。

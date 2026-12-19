@@ -415,6 +415,7 @@ func (a *App) ensureInterpretJob(ctx context.Context, id int64, adminRetry bool)
 		return run, nil
 	}
 	a.jobs().forgetLater(key, run)
+	a.stampReadingLang(ctx, id)
 	if err := a.claimInterpret(ctx, id); err != nil {
 		if errors.Is(err, errInterpretAlreadyDone) {
 			run.finish(nil, nil)
@@ -486,7 +487,7 @@ func (a *App) claimInterpret(ctx context.Context, id int64) error {
 func (a *App) executeInterpret(ctx context.Context, id int64) {
 	key := "interpret:" + fmtID(id)
 	run := a.jobs().ensure(key)
-	bg := ensureTrace(detachAudit(ctx))
+	bg := withContentLang(ensureTrace(detachAudit(ctx)), a.readingContentLang(ctx, id))
 	fail := func(err error) {
 		a.persistJobDone(bg, run.jobID, err, run.snapshot())
 		run.finish(err, nil)
@@ -550,14 +551,16 @@ func (a *App) executeInterpret(ctx context.Context, id int64) {
 
 	themeTitle, spreadName, _ := a.interpretThemeContext(bg, id)
 	positions := a.loadReadingPositions(bg, id)
+	lang := contentLangFromContext(bg)
 	prompt := buildInterpretPrompt(kind, deref(question), themeTitle, spreadName, *cards, positions)
+	prompt += a.cardGlossaryBlock(bg, lang, *cards)
 	if kind == "tarotist" {
 		var tid *int64
 		_ = a.Store.QueryRow(bg, `SELECT tarotist_id FROM readings WHERE id=$1`, id).Scan(&tid)
 		if tid != nil {
 			var name, persona, voice, banned, ask string
 			_ = a.Store.QueryRow(bg, `SELECT name, persona, voice, banned, ask_style FROM tarotists WHERE id=$1`, *tid).Scan(&name, &persona, &voice, &banned, &ask)
-			prompt = "共用解牌：先按牌面、牌位、正逆位解释，再按人设说话。不得改牌。\n人设：" + name + "。" + persona + "\n语音：" + voice + "。禁止：" + banned + "。追问：" + ask + "\n" + buildInterpretPrompt(kind, deref(question), themeTitle, spreadName, *cards, positions)
+			prompt = "共用解牌：先按牌面、牌位、正逆位解释，再按人设说话。不得改牌。\n人设：" + name + "。" + persona + "\n语音：" + voice + "。禁止：" + banned + "。追问：" + ask + "\n" + buildInterpretPrompt(kind, deref(question), themeTitle, spreadName, *cards, positions) + a.cardGlossaryBlock(bg, lang, *cards)
 		}
 	}
 
@@ -585,7 +588,7 @@ func (a *App) executeInterpret(ctx context.Context, id int64) {
 		if time.Since(lastWrite) >= 200*time.Millisecond {
 			lastWrite = time.Now()
 			a.persistJobPartial(bg, run.jobID, partial)
-			_, _ = a.Store.Exec(bg, `UPDATE readings SET interpretation=$1, updated_at=now() WHERE id=$2 AND status='INTERPRETING'`, partial, id)
+			_, _ = a.Store.Exec(bg, `UPDATE readings SET interpretation=$1, updated_at=now() WHERE id=$2 AND status='INTERPRETING'`, finalizeGeneratedText(lang, partial), id)
 		}
 		return nil
 	})
@@ -609,6 +612,7 @@ func (a *App) executeInterpret(ctx context.Context, id int64) {
 			return
 		}
 	}
+	text = finalizeGeneratedText(lang, text)
 	tx, err := a.Store.Begin(bg)
 	if err != nil {
 		fail(err)
@@ -744,7 +748,7 @@ func (a *App) ensureFollowupJob(ctx context.Context, readingID, uid, turn int64,
 func (a *App) executeFollowup(ctx context.Context, readingID, uid, turn int64, text string) {
 	key := fmt.Sprintf("followup:%d:%d", readingID, turn)
 	run := a.jobs().ensure(key)
-	bg := ensureTrace(detachAudit(ctx))
+	bg := withContentLang(ensureTrace(detachAudit(ctx)), a.readingContentLang(ctx, readingID))
 	if run.jobID == 0 {
 		run.jobID = a.insertAIJob(bg, "followup", readingID, uid, 0, int(turn))
 	}
@@ -811,6 +815,7 @@ func (a *App) launchYearlyJob(ctx context.Context, uid int64, year int, row year
 	if row.reportStatus == "ready" && strings.TrimSpace(row.report) != "" {
 		return finishedRun(nil, nil), nil
 	}
+	a.stampYearlyLang(ctx, uid, year)
 	if _, _, _, _, _, _, err := a.binding(ctx, "interpret"); err != nil {
 		_, _ = a.Store.Exec(ctx, `UPDATE yearly_reports SET report_status='failed', fail_reason=$1, updated_at=now() WHERE user_id=$2 AND year=$3`, "未绑定供应商", uid, year)
 		return nil, err
@@ -849,7 +854,7 @@ func (a *App) launchYearlyJob(ctx context.Context, uid int64, year int, row year
 func (a *App) executeYearly(ctx context.Context, uid int64, year int, row yearlyRow) {
 	key := fmt.Sprintf("yearly:%d:%d", uid, year)
 	run := a.jobs().ensure(key)
-	bg := ensureTrace(detachAudit(ctx))
+	bg := withContentLang(ensureTrace(detachAudit(ctx)), a.yearlyContentLang(ctx, uid, year))
 	fail := func(err error) {
 		_, _ = a.Store.Exec(bg, `UPDATE yearly_reports SET report_status='failed', fail_reason=$1, updated_at=now() WHERE user_id=$2 AND year=$3`, err.Error(), uid, year)
 		a.persistJobDone(bg, run.jobID, err, run.snapshot())
@@ -894,7 +899,7 @@ func (a *App) executeYearly(ctx context.Context, uid int64, year int, row yearly
 		fail(err)
 		return
 	}
-	text = string(blob)
+	text = finalizeGeneratedText(contentLangFromContext(bg), string(blob))
 	if _, err := a.Store.Exec(bg, `UPDATE yearly_reports SET report_status='ready', report=$1, fail_reason=NULL, generated_at=now(), updated_at=now()
 		WHERE user_id=$2 AND year=$3`, text, uid, year); err != nil {
 		fail(err)

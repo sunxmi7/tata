@@ -1,6 +1,7 @@
 package tata
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -30,6 +31,26 @@ func reportsDemoMode(r *http.Request) string {
 		return "ready"
 	}
 	return ""
+}
+
+func localizeDemoMonthly(ctx context.Context, view map[string]any) map[string]any {
+	if view == nil {
+		return view
+	}
+	if title, _ := view["empty_title"].(string); title != "" {
+		view["empty_title"] = T(ctx, title)
+	}
+	if focus, ok := view["focus"].(map[string]any); ok {
+		for _, key := range []string{"text", "detail", "count_text"} {
+			if s, _ := focus[key].(string); s != "" {
+				focus[key] = localizeServerText(ctx, s)
+			}
+		}
+	}
+	if quote, _ := view["quote"].(string); quote != "" {
+		view["quote"] = quote
+	}
+	return view
 }
 
 func demoMonthlyReport(month, mode string, now time.Time) map[string]any {

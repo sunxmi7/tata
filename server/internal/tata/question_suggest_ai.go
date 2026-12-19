@@ -7,6 +7,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"tata/server/internal/readingflow"
 )
 
 const questionSuggestAITimeout = 8 * time.Second
@@ -34,6 +36,7 @@ type aiDetectResult struct {
 
 type storedDetectSnapshot struct {
 	Question string `json:"question"`
+	Lang     string `json:"lang"`
 	aiDetectResult
 }
 
@@ -55,7 +58,7 @@ func (a *App) resolveDetect(ctx context.Context, readingID int64, raw, themeKey 
 		return det, aiDetectResult{}, false
 	}
 	if readingID > 0 {
-		if saved, ok := a.loadDetectSnapshot(ctx, readingID, det.Normalized); ok {
+		if saved, ok := a.loadDetectSnapshot(ctx, readingID, det.Normalized, AppLanguageFromContext(ctx)); ok {
 			return applyAIDetect(det, saved), saved, true
 		}
 	}
@@ -67,7 +70,7 @@ func (a *App) resolveDetect(ctx context.Context, readingID int64, raw, themeKey 
 		return det, aiDetectResult{}, false
 	}
 	if readingID > 0 {
-		_ = a.saveDetectSnapshot(ctx, readingID, det.Normalized, ai)
+		_ = a.saveDetectSnapshot(ctx, readingID, det.Normalized, AppLanguageFromContext(ctx), ai)
 	}
 	return applyAIDetect(det, ai), ai, true
 }
@@ -107,11 +110,23 @@ func (a *App) aiDetectStructured(ctx context.Context, question string) (aiDetect
 		extra.ChargeKey = detectChargeKey()
 	}
 	ctx = mergeAIBill(ctx, extra)
-	_, _, text, err := a.runEino(ctx, "detect", question)
+	_, _, text, err := a.runEinoVars(ctx, "detect", map[string]any{
+		"question": question,
+		"system":   withOutputLanguage(readingflow.DefaultSystem("detect"), AppLanguageFromContext(ctx)),
+	})
 	if err != nil {
 		return aiDetectResult{}, false
 	}
-	return parseAIDetect(text)
+	ai, ok := parseAIDetect(text)
+	if !ok {
+		return aiDetectResult{}, false
+	}
+	lang := AppLanguageFromContext(ctx)
+	ai.Reason = finalizeGeneratedText(lang, ai.Reason)
+	for i, line := range ai.Rewrites {
+		ai.Rewrites[i] = finalizeGeneratedText(lang, line)
+	}
+	return ai, true
 }
 
 func parseAIDetect(raw string) (aiDetectResult, bool) {
@@ -258,7 +273,7 @@ func aiRewriteRows(ai aiDetectResult) []presetRow {
 	return rows
 }
 
-func (a *App) loadDetectSnapshot(ctx context.Context, readingID int64, question string) (aiDetectResult, bool) {
+func (a *App) loadDetectSnapshot(ctx context.Context, readingID int64, question, lang string) (aiDetectResult, bool) {
 	var raw string
 	if err := a.Store.QueryRow(ctx, `SELECT COALESCE(detect_snapshot,'') FROM readings WHERE id=$1`, readingID).Scan(&raw); err != nil {
 		return aiDetectResult{}, false
@@ -270,11 +285,18 @@ func (a *App) loadDetectSnapshot(ctx context.Context, readingID int64, question 
 	if err := json.Unmarshal([]byte(raw), &stored); err != nil || stored.Question != question {
 		return aiDetectResult{}, false
 	}
+	storedLang := stored.Lang
+	if storedLang == "" {
+		storedLang = defaultAppLanguage
+	}
+	if normalizeContentLang(storedLang) != normalizeContentLang(lang) {
+		return aiDetectResult{}, false
+	}
 	return validateAIDetect(stored.aiDetectResult)
 }
 
-func (a *App) saveDetectSnapshot(ctx context.Context, readingID int64, question string, ai aiDetectResult) error {
-	payload, err := json.Marshal(storedDetectSnapshot{Question: question, aiDetectResult: ai})
+func (a *App) saveDetectSnapshot(ctx context.Context, readingID int64, question, lang string, ai aiDetectResult) error {
+	payload, err := json.Marshal(storedDetectSnapshot{Question: question, Lang: normalizeContentLang(lang), aiDetectResult: ai})
 	if err != nil {
 		return err
 	}

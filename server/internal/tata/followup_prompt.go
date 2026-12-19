@@ -115,6 +115,7 @@ func (a *App) followupPrompt(ctx context.Context, readingID, uid int64, text str
 			cardText = *cards
 		}
 		prompt = a.personaPrompt(ctx, tarotistID, uid) + "\n问题：" + question + "\n牌面：" + cardText + "\n追问：" + text + "\n不要改牌。把回答拆成不超过四个短气泡，气泡之间用空行分隔。"
+		prompt += a.cardGlossaryBlock(ctx, contentLangFromContext(ctx), cardText)
 		return readingflow.DefaultSystem("tarotist"), prompt, nil
 	}
 	prompt, err = a.buildFollowupPrompt(ctx, readingID, text)
@@ -183,6 +184,7 @@ func (a *App) buildFollowupPrompt(ctx context.Context, readingID int64, text str
 	}
 	fmt.Fprintf(&b, "本轮追问：%s\n", strings.TrimSpace(text))
 	writeFollowupFocus(&b)
+	b.WriteString(a.cardGlossaryBlock(ctx, contentLangFromContext(ctx), cardsRaw))
 	return b.String(), nil
 }
 

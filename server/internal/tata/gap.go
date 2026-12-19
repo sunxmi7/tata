@@ -823,6 +823,7 @@ func (a *App) answerFollowup(ctx context.Context, readingID, uid, turn int64, te
 	if cards == nil || *cards == "" {
 		return nil, biz("牌面尚未固定")
 	}
+	ctx = withContentLang(ctx, a.readingContentLang(ctx, readingID))
 	system, prompt, err := a.followupPrompt(ctx, readingID, uid, text)
 	if err != nil {
 		return nil, err
@@ -845,6 +846,7 @@ func (a *App) answerFollowupStreaming(ctx context.Context, readingID, uid, turn 
 	if cards == nil || *cards == "" {
 		return nil, biz("牌面尚未固定")
 	}
+	ctx = withContentLang(ctx, a.readingContentLang(ctx, readingID))
 	system, prompt, err := a.followupPrompt(ctx, readingID, uid, text)
 	if err != nil {
 		return nil, err
@@ -856,14 +858,15 @@ func (a *App) answerFollowupStreaming(ctx context.Context, readingID, uid, turn 
 	}
 	if onChunk != nil && output != "" {
 		emit, pending := consumeFollowupStream("", output)
+		lang := contentLangFromContext(ctx)
 		if emit != "" {
-			if err := onChunk(emit); err != nil {
+			if err := onChunk(finalizeGeneratedText(lang, emit)); err != nil {
 				return nil, err
 			}
 		}
 		if pending != "" {
 			if _, ok := parseRedrawMark(pending); !ok {
-				if err := onChunk(pending); err != nil {
+				if err := onChunk(finalizeGeneratedText(lang, pending)); err != nil {
 					return nil, err
 				}
 			}
@@ -902,10 +905,10 @@ func (a *App) storeFollowupAnswer(ctx context.Context, readingID, turn int64, us
 			}
 		}
 		if text := strings.TrimSpace(visible); text != "" {
-			bubbles = []string{text}
+			bubbles = []string{finalizeGeneratedText(contentLangFromContext(ctx), text)}
 		}
 	} else {
-		bubbles = splitFollowupBubbles(visible, 4)
+		bubbles = splitFollowupBubbles(finalizeGeneratedText(contentLangFromContext(ctx), visible), 4)
 	}
 	var existing int
 	_ = a.Store.QueryRow(ctx, `SELECT count(*) FROM reading_messages WHERE reading_id=$1 AND turn_id=$2 AND role='assistant' AND style<>'redraw'`, readingID, turn).Scan(&existing)
@@ -1041,6 +1044,7 @@ func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) err
 		if err := rows.Err(); err != nil {
 			return err
 		}
+		presets = presetsForLanguage(r.Context(), presets)
 		picked = refineBroadSuggestions(det, presets)
 	}
 	if len(picked) == 0 {

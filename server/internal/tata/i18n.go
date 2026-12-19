@@ -231,6 +231,8 @@ var formattedCopy = []struct {
 	{regexp.MustCompile(`^(.+)的人际运势怎么样？$`), "%s的人际运势怎么样？", false},
 	{regexp.MustCompile(`^(.+)的整体运势怎么样？$`), "%s的整体运势怎么样？", false},
 	{regexp.MustCompile(`^(.+)我在自我成长上最该关注什么？$`), "%s我在自我成长上最该关注什么？", false},
+	{regexp.MustCompile(`^本月你多次围绕(.+)进行探索。$`), "本月你多次围绕%s进行探索。", false},
+	{regexp.MustCompile(`^本月共(\d+)次相关探索$`), "本月共%d次相关探索", true},
 }
 
 func localizeFormatted(ctx context.Context, s string) string {

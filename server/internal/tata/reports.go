@@ -22,7 +22,7 @@ func (a *App) appMonthlyReports(w http.ResponseWriter, r *http.Request) error {
 		month = now.Format("2006-01")
 	}
 	if mode := reportsDemoMode(r); mode != "" {
-		writeOK(w, demoMonthlyReport(month, mode, now))
+		writeOK(w, localizeDemoMonthly(r.Context(), demoMonthlyReport(month, mode, now)))
 		return nil
 	}
 	year, mon, err := parseYearMonth(month)
@@ -229,12 +229,13 @@ func (a *App) buildMonthlyReport(ctx context.Context, uid int64, loc *time.Locat
 	emptyTitle := ""
 	if explorations == 0 {
 		status = "empty"
-		emptyTitle = "这个月还没有抽过牌"
+		emptyTitle = T(ctx, "这个月还没有抽过牌")
 	}
 	quote, quoteStatus := "", "pending"
 	if explorations > 0 {
 		quote, quoteStatus = a.monthlyQuote(ctx, uid, month, focus.Text, inMonth)
 	}
+	focus = localizeMonthlyFocus(ctx, focus)
 	return map[string]any{
 		"month":             month,
 		"status":            status,

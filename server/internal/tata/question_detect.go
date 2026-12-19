@@ -220,6 +220,23 @@ func localizedDetectText(ctx context.Context, det questionDetectResult) string {
 	return localizeServerText(ctx, det.DetectText)
 }
 
+// presetsForLanguage drops preset rewrites that have no catalog line for this App language.
+// A missing translation must not leak the Chinese preset into a non-Chinese screen.
+func presetsForLanguage(ctx context.Context, presets []presetRow) []presetRow {
+	lang := AppLanguageFromContext(ctx)
+	if lang == defaultAppLanguage || len(presets) == 0 {
+		return presets
+	}
+	out := make([]presetRow, 0, len(presets))
+	for _, item := range presets {
+		if catalogGet(lang, item.body) == "" {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
 func detectQuestion(raw string) questionDetectResult {
 	normalized := normalizeQuestion(raw)
 	res := questionDetectResult{Normalized: normalized, TimeScope: detectTimeScope(normalized), Scenes: detectScenes(normalized)}

@@ -30,6 +30,13 @@ type monthlyFocus struct {
 	CountText string
 }
 
+func localizeMonthlyFocus(ctx context.Context, focus monthlyFocus) monthlyFocus {
+	focus.Text = localizeServerText(ctx, focus.Text)
+	focus.Detail = localizeServerText(ctx, focus.Detail)
+	focus.CountText = localizeServerText(ctx, focus.CountText)
+	return focus
+}
+
 func (f monthlyFocus) asMap() map[string]any {
 	item := map[string]any{
 		"state":  f.State,
@@ -322,7 +329,8 @@ func (a *App) monthlyQuote(ctx context.Context, uid int64, month, focusText stri
 	}
 	fp := monthlyFingerprint(sources)
 	var cachedFP, cached string
-	err := a.Store.QueryRow(ctx, `SELECT fingerprint, quote FROM monthly_report_quotes WHERE user_id=$1 AND month=$2`, uid, month).Scan(&cachedFP, &cached)
+	lang := AppLanguageFromContext(ctx)
+	err := a.Store.QueryRow(ctx, `SELECT fingerprint, quote FROM monthly_report_quotes WHERE user_id=$1 AND month=$2 AND lang=$3`, uid, month, lang).Scan(&cachedFP, &cached)
 	if err == nil && cachedFP == fp && strings.TrimSpace(cached) != "" {
 		return cached, "ready"
 	}
@@ -330,21 +338,26 @@ func (a *App) monthlyQuote(ctx context.Context, uid int64, month, focusText stri
 		return "", "pending"
 	}
 	prompt := buildMonthlyQuotePrompt(focusText, sources)
+	for _, item := range sources {
+		prompt += a.cardGlossaryBlock(ctx, lang, item.cards)
+	}
+	ctx = withContentLang(ctx, lang)
 	_, _, output, err := a.runEinoVars(ctx, "interpret", map[string]any{
 		"question": prompt,
-		"system":   readingflow.MonthlyQuoteSystem(),
+		"system":   withOutputLanguage(readingflow.MonthlyQuoteSystem(), lang),
 	})
 	if err != nil {
 		return "", "pending"
 	}
-	quote, ok := acceptMonthlyQuote(output, focusText, grounded)
+	output = finalizeGeneratedText(lang, output)
+	quote, ok := acceptMonthlyQuote(output, focusText, grounded, lang)
 	if !ok {
 		return "", "pending"
 	}
-	_, _ = a.Store.Exec(ctx, `INSERT INTO monthly_report_quotes(user_id, month, fingerprint, quote, updated_at)
-		VALUES ($1,$2,$3,$4,now())
-		ON CONFLICT (user_id, month) DO UPDATE SET fingerprint=EXCLUDED.fingerprint, quote=EXCLUDED.quote, updated_at=now()`,
-		uid, month, fp, quote)
+	_, _ = a.Store.Exec(ctx, `INSERT INTO monthly_report_quotes(user_id, month, lang, fingerprint, quote, updated_at)
+		VALUES ($1,$2,$3,$4,$5,now())
+		ON CONFLICT (user_id, month, lang) DO UPDATE SET fingerprint=EXCLUDED.fingerprint, quote=EXCLUDED.quote, updated_at=now()`,
+		uid, month, lang, fp, quote)
 	return quote, "ready"
 }
 
@@ -396,15 +409,16 @@ func monthlyCardLine(cardsJSON string) string {
 	return strings.Join(parts, "、")
 }
 
-func acceptMonthlyQuote(text, focusText string, interpretations []string) (string, bool) {
+func acceptMonthlyQuote(text, focusText string, interpretations []string, lang string) (string, bool) {
 	text = strings.TrimSpace(text)
 	text = strings.Trim(text, "「」\"“”")
 	text = strings.TrimSpace(text)
-	if text == "" || strings.ContainsAny(text, "\r\n") || strings.Contains(text, "演示解读") || readingflow.InterpretationLeakReason(text) != "" {
+	if text == "" || strings.ContainsAny(text, "\r\n") || strings.Contains(text, "演示解读") || strings.Contains(text, "Demo reading") || readingflow.InterpretationLeakReason(text) != "" {
 		return "", false
 	}
 	n := utf8.RuneCountInString(text)
-	if n < 18 || n > 55 {
+	min, max := monthlyQuoteBounds(lang)
+	if n < min || n > max {
 		return "", false
 	}
 	if focus := strings.TrimSpace(focusText); focus != "" && strings.Contains(text, focus) {

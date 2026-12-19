@@ -107,7 +107,7 @@ func TestFollowupSystemIndependent(t *testing.T) {
 
 func TestMonthlyQuoteSystemIndependent(t *testing.T) {
 	text := MonthlyQuoteSystem()
-	for _, want := range []string{"月度寄语", "20 到 50 个汉字", MonthlyQuoteRulesVersion} {
+	for _, want := range []string{"月度寄语", "20 到 50 个汉字", "英、日、韩写一到两句", MonthlyQuoteRulesVersion} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("monthly quote system missing %q", want)
 		}

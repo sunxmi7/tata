@@ -13,8 +13,11 @@ import (
 // composeYearly writes one unit at a time. V1.10 does not set a length target.
 // Each unit sees the cards, the yearly thread, and the text already accepted.
 func (a *App) composeYearly(ctx context.Context, run *jobRun, uid int64, year int, houseJSON, seasonJSON string) (string, yearlyDetail, error) {
+	lang := contentLangFromContext(ctx)
 	cards := buildYearlyPrompt(year, houseJSON, seasonJSON)
-	system := readingflow.YearlySystem()
+	cards += a.cardGlossaryBlock(ctx, lang, houseJSON)
+	cards += a.cardGlossaryBlock(ctx, lang, seasonJSON)
+	system := withOutputLanguage(readingflow.YearlySystem(), lang)
 	houses, err := parseYearlyDrawn(houseJSON)
 	if err != nil {
 		return "", yearlyDetail{}, err
@@ -340,8 +343,9 @@ func (a *App) yearlyAsk(ctx context.Context, run *jobRun, uid int64, year int, s
 		partial := run.appendDelta(chunk)
 		if time.Since(lastWrite) >= 200*time.Millisecond {
 			lastWrite = time.Now()
-			a.persistJobPartial(ctx, run.jobID, partial)
-			_, _ = a.Store.Exec(ctx, `UPDATE yearly_reports SET report=$1, updated_at=now() WHERE user_id=$2 AND year=$3 AND report_status='generating'`, partial, uid, year)
+			shown := finalizeGeneratedText(contentLangFromContext(ctx), partial)
+			a.persistJobPartial(ctx, run.jobID, shown)
+			_, _ = a.Store.Exec(ctx, `UPDATE yearly_reports SET report=$1, updated_at=now() WHERE user_id=$2 AND year=$3 AND report_status='generating'`, shown, uid, year)
 		}
 		return nil
 	})
