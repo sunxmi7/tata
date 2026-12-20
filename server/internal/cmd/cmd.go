@@ -56,8 +56,9 @@ var Main = gcmd.Command{
 		}
 		tata.SetAssetPublicBase(g.Cfg().MustGet(ctx, "upload.publicBaseUrl").String())
 		app.Upload = tata.NewUploader(tata.UploadConfig{
-			Driver:   g.Cfg().MustGet(ctx, "upload.driver").String(),
-			LocalDir: g.Cfg().MustGet(ctx, "upload.localDir").String(),
+			Driver:      g.Cfg().MustGet(ctx, "upload.driver").String(),
+			LocalDir:    g.Cfg().MustGet(ctx, "upload.localDir").String(),
+			AccelPrefix: g.Cfg().MustGet(ctx, "upload.accelPrefix").String(),
 			OSS: tata.OSSConfig{
 				Endpoint:        g.Cfg().MustGet(ctx, "upload.oss.endpoint").String(),
 				Bucket:          g.Cfg().MustGet(ctx, "upload.oss.bucket").String(),

@@ -173,16 +173,37 @@ func (a *App) publicAndroidDownload(w http.ResponseWriter, r *http.Request) {
 		writeAndroidDownloadClosed(w)
 		return
 	}
-	body, err := a.uploader().Open(key)
+	up := a.uploader()
+	file, info, err := up.OpenDownload(key)
 	if err != nil {
 		writeAndroidDownloadClosed(w)
 		return
 	}
-	defer body.Close()
+	defer file.Close()
 	w.Header().Set("Content-Type", androidAPKType)
 	w.Header().Set("Content-Disposition", attachmentHeader(filename))
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = io.Copy(w, body)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Accel-Buffering", "no")
+	stored := filepath.ToSlash(strings.TrimSpace(key))
+	if prefix := up.AccelPrefix(); prefix != "" && stored != "" && !strings.Contains(stored, "..") {
+		// Nginx serves the file with sendfile and Range. The gate above still
+		// runs on every request, so closing the switch takes effect immediately.
+		w.Header().Set("X-Accel-Redirect", prefix+"/"+strings.TrimLeft(stored, "/"))
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	// ServeContent sets Content-Length and answers Range / HEAD, so a dropped
+	// mobile download can resume instead of starting the APK again.
+	http.ServeContent(w, r, downloadName(filename), info.ModTime(), file)
+}
+
+func downloadName(filename string) string {
+	filename = filepath.Base(strings.ReplaceAll(filename, `\`, `/`))
+	if filename == "" || filename == "." || !strings.HasSuffix(strings.ToLower(filename), ".apk") {
+		return "app.apk"
+	}
+	return filename
 }
 
 func (a *App) loadAndroidDownload(r *http.Request) (map[string]any, error) {

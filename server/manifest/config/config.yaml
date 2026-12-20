@@ -4,6 +4,10 @@ server:
   # 普通图片仍由业务限制在 10MB。头像不设业务上限，但过不了这里。
   # 安卓安装包业务上限 300MB，这里必须更高，否则上传会在 ParseMultipartForm 处直接 500。
   clientMaxBodySize: "384MB"
+  # 默认读超时 60 秒，大安装包上传会中途断开。下载写出保持不限时。
+  readTimeout: "10m"
+  writeTimeout: "0"
+  idleTimeout: "60s"
   dumpRouterMap: false
   openapiPath: ""
 
@@ -133,6 +137,9 @@ upload:
   driver: local
   localDir: "./uploads"
   publicBaseUrl: ""
+  # 空：Go 直接传 APK，并带 Content-Length / Range。
+  # Nginx 配好 internal 路径并 reload 后，改成 /_android_pkg，由 Nginx sendfile 出文件。
+  accelPrefix: ""
   oss:
     endpoint: ""
     bucket: ""

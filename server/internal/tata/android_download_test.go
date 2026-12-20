@@ -60,8 +60,22 @@ func TestAndroidDownloadLink(t *testing.T) {
 	if got.code != http.StatusOK || got.body != "apk-one" || !strings.Contains(got.header.Get("Content-Disposition"), "one.apk") {
 		t.Fatalf("download: %d %q disp=%s", got.code, got.body, got.header.Get("Content-Disposition"))
 	}
+	if got.header.Get("Content-Length") != "7" || got.header.Get("Accept-Ranges") != "bytes" {
+		t.Fatalf("download headers: len=%s ranges=%s", got.header.Get("Content-Length"), got.header.Get("Accept-Ranges"))
+	}
+	if got.header.Get("X-Accel-Buffering") != "no" {
+		t.Fatalf("buffering: %s", got.header.Get("X-Accel-Buffering"))
+	}
 	if got.header.Get("Location") != "" {
 		t.Fatalf("redirected: %s", got.header.Get("Location"))
+	}
+	head := httpDo(t, http.MethodHead, ts.URL+"/dl/android", nil)
+	if head.code != http.StatusOK || head.body != "" || head.header.Get("Content-Length") != "7" {
+		t.Fatalf("head: %d %q len=%s", head.code, head.body, head.header.Get("Content-Length"))
+	}
+	part := httpDo(t, http.MethodGet, ts.URL+"/dl/android", map[string]string{"Range": "bytes=4-6"})
+	if part.code != http.StatusPartialContent || part.body != "one" || part.header.Get("Content-Range") != "bytes 4-6/7" {
+		t.Fatalf("range: %d %q %s", part.code, part.body, part.header.Get("Content-Range"))
 	}
 	if hidden := httpGet(t, ts.URL+"/uploads/android/current.apk"); hidden.code == http.StatusOK {
 		t.Fatalf("stored object is public")
@@ -108,6 +122,42 @@ func TestAndroidDownloadLink(t *testing.T) {
 	}
 	if auditAfter < auditBefore+3 {
 		t.Fatalf("audit %d -> %d", auditBefore, auditAfter)
+	}
+}
+
+func TestAndroidDownloadAccelRedirect(t *testing.T) {
+	store, app, ts := newMergeApp(t)
+	resetAndroid := func() {
+		_, _ = store.Exec(context.Background(), `UPDATE android_download
+			SET enabled=FALSE, start_at=NULL, end_at=NULL, filename='', stored_key='' WHERE id=1`)
+	}
+	resetAndroid()
+	t.Cleanup(resetAndroid)
+	dir := t.TempDir()
+	app.Upload = NewUploader(UploadConfig{Driver: "local", LocalDir: dir, AccelPrefix: "/_android_pkg"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	if msg, _ := uploadAndroidAPK(t, ts, admin.access, "accel.apk", []byte("apk-accel")); msg != "" {
+		t.Fatalf("upload: %s", msg)
+	}
+	if opened := putDownload(t, ts, admin.access, true, "", ""); opened["downloadable"] != true {
+		t.Fatalf("open: %#v", opened)
+	}
+	var key string
+	if err := store.QueryRow(t.Context(), `SELECT stored_key FROM android_download WHERE id=1`).Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	got := httpGet(t, ts.URL+"/dl/android")
+	if got.code != http.StatusOK || got.body != "" {
+		t.Fatalf("accel body: %d %q", got.code, got.body)
+	}
+	if got.header.Get("X-Accel-Redirect") != "/_android_pkg/"+key {
+		t.Fatalf("redirect: %s key=%s", got.header.Get("X-Accel-Redirect"), key)
+	}
+	if got.header.Get("Location") != "" {
+		t.Fatalf("public redirect: %s", got.header.Get("Location"))
+	}
+	if !strings.Contains(got.header.Get("Content-Disposition"), "accel.apk") {
+		t.Fatalf("disposition: %s", got.header.Get("Content-Disposition"))
 	}
 }
 
@@ -298,7 +348,19 @@ type rawHTTP struct {
 
 func httpGet(t *testing.T, url string) rawHTTP {
 	t.Helper()
-	res, err := http.Get(url)
+	return httpDo(t, http.MethodGet, url, nil)
+}
+
+func httpDo(t *testing.T, method, url string, headers map[string]string) rawHTTP {
+	t.Helper()
+	req, err := http.NewRequest(method, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
