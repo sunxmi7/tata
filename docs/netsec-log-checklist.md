@@ -10,8 +10,8 @@
 
 - [x] 邮箱登录成功 / 失败，`detail` 为失败原因或 `email`
 - [x] 后台登录成功 / 失败
-- [x] 微信登录成功 / 失败，`detail` 为 `wechat`，不写 openid
-- [x] 苹果登录成功 / 失败，`detail` 为 `apple`，不写 apple sub
+- [x] 微信登录成功 `detail` 为 `wechat`；失败为 `wechat: 失败原因`。不写授权码、openid
+- [x] 苹果登录成功 `detail` 为 `apple`；失败为 `apple: 失败原因`。不写身份令牌、apple sub
 - [x] 后台退出，`detail` 为 `admin`
 
 ## 2. 按 trace 查整条链

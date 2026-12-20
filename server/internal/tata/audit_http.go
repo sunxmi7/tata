@@ -234,6 +234,32 @@ func (a *App) recordAuth(ctx context.Context, actorKind string, actorID int64, a
 	a.Store.auditAs(ctx, actorID, action, "auth", objectID, detail, actorKind)
 }
 
+// recordThirdPartyLoginFail 记下微信或苹果登录失败原因。detail 形如「wechat: 微信授权码无效」。
+// 不写授权码、身份令牌和 openid。
+func (a *App) recordThirdPartyLoginFail(ctx context.Context, method, account, reason string) {
+	reason = strings.TrimSpace(reason)
+	detail := method
+	if reason != "" {
+		detail = method + ": " + reason
+	}
+	a.recordAuth(ctx, "app_user", 0, "login_fail", account, detail)
+	log.Printf("login fail method=%s trace=%s ip=%s reason=%s", method, traceFrom(ctx), ipFrom(ctx), reason)
+}
+
+// issueAppAccess 签发 App 访问令牌。失败时写进程日志，调用方再记 login_fail。
+func (a *App) issueAppAccess(ctx context.Context, id int64, method string) (string, error) {
+	access, err := a.signAccess("app", id, "")
+	if err != nil {
+		log.Printf("login token issue failed method=%s trace=%s ip=%s user=%d: %v", method, traceFrom(ctx), ipFrom(ctx), id, err)
+		return "", err
+	}
+	if strings.TrimSpace(access) == "" {
+		log.Printf("login token empty method=%s trace=%s ip=%s user=%d", method, traceFrom(ctx), ipFrom(ctx), id)
+		return "", biz("内部错误")
+	}
+	return access, nil
+}
+
 const aiGenerationKey = "security.ai_generation"
 
 func (a *App) aiGenerationEnabled(ctx context.Context) bool {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -297,6 +298,7 @@ func (a *App) appLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	fail := func(account, msg string) {
 		a.recordAuth(r.Context(), "app_user", 0, "login_fail", account, msg)
+		log.Printf("login fail method=email trace=%s ip=%s reason=%s", traceFrom(r.Context()), ipFrom(r.Context()), msg)
 		writeErr(w, r, http.StatusOK, msg)
 	}
 	if err := decode(r, &req); err != nil {
@@ -359,7 +361,11 @@ func (a *App) appLogin(w http.ResponseWriter, r *http.Request) {
 	a.attachDeviceProfileDraft(r.Context(), id, req.DeviceID)
 	a.applyDeviceForfeit(r.Context(), id, req.DeviceID)
 	a.bindInvite(r.Context(), id, req.DeviceID, req.InviteCode, req.InviteSource)
-	access, _ := a.signAccess("app", id, "")
+	access, err := a.issueAppAccess(r.Context(), id, "email")
+	if err != nil {
+		fail(email, "内部错误")
+		return
+	}
 	settled := a.settleQuestionStart(r, id)
 	a.recordAuth(r.Context(), "app_user", id, "login", fmtID(id), "email")
 	writeOK(w, map[string]any{"accessToken": access, "id": id, "login": "email", "reward_consumed": settled, "needs_confirm": false})

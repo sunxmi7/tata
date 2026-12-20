@@ -233,7 +233,7 @@ func TestLoginAuditWechatAppleLogout(t *testing.T) {
 	}
 	authRow := func(trace string) (action, objectID, detail string, operatorID int64) {
 		t.Helper()
-		err := store.QueryRow(t.Context(), `SELECT action, object_id, detail, operator_id FROM audit_log WHERE trace_id=$1 AND object_type='auth'`, trace).
+		err := store.QueryRow(t.Context(), `SELECT action, object_id, detail, operator_id FROM audit_log WHERE trace_id=$1 AND object_type='auth' ORDER BY id DESC LIMIT 1`, trace).
 			Scan(&action, &objectID, &detail, &operatorID)
 		if err != nil {
 			t.Fatalf("audit %s: %v", trace, err)
@@ -243,7 +243,7 @@ func TestLoginAuditWechatAppleLogout(t *testing.T) {
 
 	post("/api/app/v1/auth/wechat", "trace-wx-fail", "", `{"code":""}`)
 	action, objectID, detail, operatorID := authRow("trace-wx-fail")
-	if action != "login_fail" || objectID != "" || detail != "wechat" || operatorID != 0 {
+	if action != "login_fail" || objectID != "" || detail != "wechat: 微信授权码不能为空" || operatorID != 0 {
 		t.Fatalf("wechat fail: %s %q %q %d", action, objectID, detail, operatorID)
 	}
 
@@ -254,7 +254,7 @@ func TestLoginAuditWechatAppleLogout(t *testing.T) {
 	}
 	post("/api/app/v1/auth/wechat", "trace-wx-cancelled-"+wxStamp, "", `{"code":"`+wxCancelled+`"}`)
 	action, objectID, detail, operatorID = authRow("trace-wx-cancelled-" + wxStamp)
-	if action != "login_fail" || objectID != wxCancelled || detail != "wechat" || operatorID != 0 {
+	if action != "login_fail" || objectID != wxCancelled || detail != "wechat: 账号已注销" || operatorID != 0 {
 		t.Fatalf("wechat cancelled: %s %q %q %d", action, objectID, detail, operatorID)
 	}
 
@@ -278,7 +278,7 @@ func TestLoginAuditWechatAppleLogout(t *testing.T) {
 
 	post("/api/app/v1/auth/apple", "trace-apple-fail", "", `{"identity_token":""}`)
 	action, objectID, detail, operatorID = authRow("trace-apple-fail")
-	if action != "login_fail" || objectID != "" || detail != "apple" || operatorID != 0 {
+	if action != "login_fail" || objectID != "" || detail != "apple: 苹果身份令牌不能为空" || operatorID != 0 {
 		t.Fatalf("apple fail: %s %q %q %d", action, objectID, detail, operatorID)
 	}
 
@@ -289,7 +289,7 @@ func TestLoginAuditWechatAppleLogout(t *testing.T) {
 	}
 	post("/api/app/v1/auth/apple", "trace-apple-cancelled-"+appleStamp, "", `{"identity_token":"`+appleCancelled+`"}`)
 	action, objectID, detail, operatorID = authRow("trace-apple-cancelled-" + appleStamp)
-	if action != "login_fail" || objectID != appleCancelled || detail != "apple" || operatorID != 0 {
+	if action != "login_fail" || objectID != appleCancelled || detail != "apple: 账号已注销" || operatorID != 0 {
 		t.Fatalf("apple cancelled: %s %q %q %d", action, objectID, detail, operatorID)
 	}
 
@@ -429,13 +429,13 @@ func TestCancelAndReadingDeleteAudit(t *testing.T) {
 	postFail("/api/app/v1/auth/wechat", wxRetry, `{"code":"`+wx+`"}`)
 	postFail("/api/app/v1/auth/apple", appleRetry, `{"identity_token":"`+apple+`"}`)
 	var wxObject, wxDetail, appleObject, appleDetail string
-	if err := store.QueryRow(t.Context(), `SELECT object_id, detail FROM audit_log WHERE trace_id=$1 AND action='login_fail'`, wxRetry).Scan(&wxObject, &wxDetail); err != nil {
+	if err := store.QueryRow(t.Context(), `SELECT object_id, detail FROM audit_log WHERE trace_id=$1 AND action='login_fail' ORDER BY id DESC LIMIT 1`, wxRetry).Scan(&wxObject, &wxDetail); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.QueryRow(t.Context(), `SELECT object_id, detail FROM audit_log WHERE trace_id=$1 AND action='login_fail'`, appleRetry).Scan(&appleObject, &appleDetail); err != nil {
+	if err := store.QueryRow(t.Context(), `SELECT object_id, detail FROM audit_log WHERE trace_id=$1 AND action='login_fail' ORDER BY id DESC LIMIT 1`, appleRetry).Scan(&appleObject, &appleDetail); err != nil {
 		t.Fatal(err)
 	}
-	if wxObject != wx || wxDetail != "wechat" || appleObject != apple || appleDetail != "apple" {
+	if wxObject != wx || wxDetail != "wechat: 该微信已注销，不能重复注册" || appleObject != apple || appleDetail != "apple: 该苹果账号已注销，不能重复注册" {
 		t.Fatalf("retry audit wx=%q %q apple=%q %q", wxObject, wxDetail, appleObject, appleDetail)
 	}
 }
@@ -480,7 +480,7 @@ func TestRateLimitWritesAudit(t *testing.T) {
 	audit := func(trace string) (action, objectType, objectID, detail, ip, actor string, operatorID int64) {
 		t.Helper()
 		err := store.QueryRow(t.Context(), `SELECT action, object_type, object_id, detail, client_ip, actor_kind, operator_id
-			FROM audit_log WHERE trace_id=$1`, trace).Scan(&action, &objectType, &objectID, &detail, &ip, &actor, &operatorID)
+			FROM audit_log WHERE trace_id=$1 ORDER BY id DESC LIMIT 1`, trace).Scan(&action, &objectType, &objectID, &detail, &ip, &actor, &operatorID)
 		if err != nil {
 			t.Fatalf("audit %s: %v", trace, err)
 		}

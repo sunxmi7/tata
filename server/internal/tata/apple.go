@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"math/big"
 	"net/http"
 	"strings"
@@ -89,11 +90,17 @@ func (v *AppleVerifier) VerifyIdentityToken(ctx context.Context, identityToken s
 		}
 		return v.keyForKid(ctx, kid)
 	}, jwt.WithValidMethods([]string{jwt.SigningMethodRS256.Alg()}), jwt.WithAudience(aud), jwt.WithIssuer(appleIssuer), jwt.WithLeeway(60*time.Second), jwt.WithExpirationRequired())
-	if err != nil || !tok.Valid {
+	if err != nil || tok == nil || !tok.Valid {
+		if err != nil {
+			log.Printf("apple identity verify: %v", err)
+		} else {
+			log.Printf("apple identity verify: token invalid")
+		}
 		return "", biz("苹果身份令牌无效")
 	}
 	sub := strings.TrimSpace(claims.Subject)
 	if sub == "" {
+		log.Printf("apple identity verify: empty subject")
 		return "", biz("苹果身份令牌无效")
 	}
 	return sub, nil
@@ -124,24 +131,29 @@ func (v *AppleVerifier) keyForKid(ctx context.Context, kid string) (*rsa.PublicK
 func (v *AppleVerifier) fetchJWKS(ctx context.Context) (map[string]*rsa.PublicKey, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.jwksURL, nil)
 	if err != nil {
+		log.Printf("apple jwks request: %v", err)
 		return nil, err
 	}
 	resp, err := v.http.Do(req)
 	if err != nil {
+		log.Printf("apple jwks request: %v", err)
 		return nil, biz("苹果身份校验失败")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		log.Printf("apple jwks status=%d", resp.StatusCode)
 		return nil, biz("苹果身份校验失败")
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
+		log.Printf("apple jwks read: %v", err)
 		return nil, biz("苹果身份校验失败")
 	}
 	var doc struct {
 		Keys []appleJWK `json:"keys"`
 	}
 	if err := json.Unmarshal(body, &doc); err != nil {
+		log.Printf("apple jwks json: %v", err)
 		return nil, biz("苹果身份校验失败")
 	}
 	out := map[string]*rsa.PublicKey{}
@@ -156,6 +168,7 @@ func (v *AppleVerifier) fetchJWKS(ctx context.Context) (map[string]*rsa.PublicKe
 		out[k.Kid] = pub
 	}
 	if len(out) == 0 {
+		log.Printf("apple jwks: no rsa keys")
 		return nil, biz("苹果身份校验失败")
 	}
 	return out, nil

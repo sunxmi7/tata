@@ -119,7 +119,7 @@ func (a *App) appWechat(w http.ResponseWriter, r *http.Request) {
 	var req wechatAuthBody
 	account := ""
 	fail := func(msg string) {
-		a.recordAuth(r.Context(), "app_user", 0, "login_fail", account, "wechat")
+		a.recordThirdPartyLoginFail(r.Context(), "wechat", account, msg)
 		writeErr(w, r, http.StatusOK, msg)
 	}
 	if err := decode(r, &req); err != nil {
@@ -174,7 +174,11 @@ func (a *App) appWechat(w http.ResponseWriter, r *http.Request) {
 	a.attachDeviceProfileDraft(r.Context(), id, req.DeviceID)
 	a.applyDeviceForfeit(r.Context(), id, req.DeviceID)
 	a.bindInvite(r.Context(), id, req.DeviceID, req.InviteCode, req.InviteSource)
-	access, _ := a.signAccess("app", id, "")
+	access, err := a.issueAppAccess(r.Context(), id, "wechat")
+	if err != nil {
+		fail("内部错误")
+		return
+	}
 	settled := a.settleQuestionStart(r, id)
 	a.recordAuth(r.Context(), "app_user", id, "login", fmtID(id), "wechat")
 	writeOK(w, map[string]any{"accessToken": access, "id": id, "reward_consumed": settled, "reward_note": T(r.Context(), wechatQuotaNote)})
@@ -190,7 +194,7 @@ func (a *App) appApple(w http.ResponseWriter, r *http.Request) {
 	}
 	account := ""
 	fail := func(msg string) {
-		a.recordAuth(r.Context(), "app_user", 0, "login_fail", account, "apple")
+		a.recordThirdPartyLoginFail(r.Context(), "apple", account, msg)
 		writeErr(w, r, http.StatusOK, msg)
 	}
 	if err := decode(r, &req); err != nil {
@@ -247,7 +251,11 @@ func (a *App) appApple(w http.ResponseWriter, r *http.Request) {
 	a.attachDeviceProfileDraft(r.Context(), id, req.DeviceID)
 	a.applyDeviceForfeit(r.Context(), id, req.DeviceID)
 	a.bindInvite(r.Context(), id, req.DeviceID, req.InviteCode, req.InviteSource)
-	access, _ := a.signAccess("app", id, "")
+	access, err := a.issueAppAccess(r.Context(), id, "apple")
+	if err != nil {
+		fail("内部错误")
+		return
+	}
 	a.recordAuth(r.Context(), "app_user", id, "login", fmtID(id), "apple")
 	writeOK(w, map[string]any{"accessToken": access, "id": id, "login": "apple"})
 }
