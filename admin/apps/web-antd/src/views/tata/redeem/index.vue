@@ -148,6 +148,16 @@ function kindText(kind: string) {
   return kindLabel[kind] || kind || '—';
 }
 
+function quotaText(row: RedeemCode) {
+  if (row.amount && row.amount > 0) return String(row.amount);
+  if (row.kind === 'month_subscription' || row.kind === 'year_subscription') {
+    const sku = skus.value.find((item) => item.code === row.sku_code);
+    const pool = sku?.actual_quota ?? sku?.quota_grant;
+    if (pool && pool > 0) return String(pool);
+  }
+  return '—';
+}
+
 async function load() {
   const data = await listRedeemCodes();
   rows.value = data.items || [];
@@ -306,7 +316,7 @@ onMounted(async () => {
         { title: '兑换码', dataIndex: 'code' },
         { title: '类型', dataIndex: 'kind', width: 140 },
         { title: 'SKU', dataIndex: 'sku_code', width: 140 },
-        { title: '数量', dataIndex: 'amount', width: 80 },
+        { title: '额度', dataIndex: 'amount', width: 80 },
         { title: '权益名', dataIndex: 'benefit_name' },
         { title: '已核销 / 上限', dataIndex: 'usage', width: 140 },
         { title: '过期', dataIndex: 'expires_at' },
@@ -322,6 +332,9 @@ onMounted(async () => {
       <template #bodyCell="{ column, record }">
         <template v-if="column.dataIndex === 'kind'">
           {{ kindText(String(record.kind || '')) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'amount'">
+          {{ quotaText(record as RedeemCode) }}
         </template>
         <template v-else-if="column.dataIndex === 'sku_code'">
           <span v-if="record.sku_code">
@@ -419,7 +432,7 @@ onMounted(async () => {
           <Form.Item v-if="form.addon_deck_code" label="要解锁的牌组">
             <Input :value="deckLabel(form.addon_deck_code)" disabled />
           </Form.Item>
-          <Form.Item v-if="!form.sku_code" label="数量">
+          <Form.Item v-if="!form.sku_code" label="额度">
             <InputNumber v-model:value="form.amount" disabled style="width: 100%" />
           </Form.Item>
         </template>
