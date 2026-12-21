@@ -156,6 +156,12 @@ func TestAppQuotaTotalExpiredBecomesNonMember(t *testing.T) {
 	if _, ok := data["quota_percent"]; ok {
 		t.Fatalf("non-member should hide quota_percent: %#v", data)
 	}
+	if _, ok := data["energy_level"]; ok {
+		t.Fatalf("non-member should hide energy_level: %#v", data)
+	}
+	if _, ok := data["pack_quota"]; ok {
+		t.Fatalf("non-member should hide pack_quota: %#v", data)
+	}
 	if _, ok := data["daily_free_remaining"]; !ok {
 		t.Fatalf("non-member missing daily_free_remaining: %#v", data)
 	}

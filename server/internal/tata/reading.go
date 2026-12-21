@@ -711,6 +711,13 @@ func (a *App) appQuota(w http.ResponseWriter, r *http.Request) error {
 		out["balance"] = quota
 		out["quota_total"] = total
 		out["quota_percent"] = quotaPercent(quota, total)
+		packQuota, perr := loadPeriodPackQuota(r.Context(), a.Store, uid)
+		if perr != nil {
+			return perr
+		}
+		// Energy card reads the level and this period's pack total.
+		// Numeric progress fields stay for older clients and other screens.
+		putEnergyCard(r.Context(), out, quota, total, packQuota)
 		out["priority"] = T(r.Context(), "会员统一额度")
 	} else {
 		var invited int

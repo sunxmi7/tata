@@ -1258,6 +1258,152 @@ func loadQuotaProgress(ctx context.Context, q rowQuery, uid int64) (remaining in
 	return remaining, sumTotal, nil
 }
 
+const (
+	energyAbundant   = "abundant"
+	energySufficient = "sufficient"
+	energyLow        = "low"
+	energyExhausted  = "exhausted"
+)
+
+// energyLevel maps the remaining ratio onto the four member energy states.
+// The card uses this enum only. Remaining at 0 is exhausted even when the
+// total cannot be reconstructed. A positive balance with no total stays
+// sufficient, because the ratio is unknown. Boundaries: above 60% abundant,
+// 25% through 60% sufficient, above 0 and below 25% low.
+func energyLevel(remaining int, total any) string {
+	if remaining <= 0 {
+		return energyExhausted
+	}
+	n, ok := total.(int)
+	if !ok || n <= 0 {
+		return energySufficient
+	}
+	if remaining > n {
+		remaining = n
+	}
+	if remaining*100 > n*60 {
+		return energyAbundant
+	}
+	if remaining*100 >= n*25 {
+		return energySufficient
+	}
+	return energyLow
+}
+
+func energyCopy(level string) (label, moon, tag string) {
+	switch level {
+	case energyAbundant:
+		return "能量充沛", "full", ""
+	case energySufficient:
+		return "能量充足", "waxing", ""
+	case energyLow:
+		return "能量偏低", "waning", "即将耗尽"
+	default:
+		return "本月已耗尽", "new", "额度不足"
+	}
+}
+
+// loadPeriodPackQuota sums quota-pack credits in the current membership
+// window: paid pack lots, plus redeemed quota_pack codes. Admin grants and
+// membership gifts are excluded. The window starts at the latest period
+// refresh, or at the live membership start when no refresh lot exists.
+func loadPeriodPackQuota(ctx context.Context, q rowQuery, uid int64) (int, error) {
+	var cycleID sql.NullInt64
+	var cycleAt sql.NullTime
+	err := q.QueryRow(ctx, `
+		SELECT id, granted_at FROM quota_lots
+		WHERE user_id=$1 AND reason IN ('iap_period_refresh','iap_restore_period_refresh')
+		ORDER BY id DESC LIMIT 1`, uid).Scan(&cycleID, &cycleAt)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	var start time.Time
+	hasStart := cycleAt.Valid
+	if hasStart {
+		start = cycleAt.Time
+	} else {
+		err = q.QueryRow(ctx, `
+			SELECT starts_at FROM subscriptions
+			WHERE user_id=$1 AND status='active' AND expires_at > now()
+			ORDER BY expires_at DESC LIMIT 1`, uid).Scan(&start)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+		hasStart = err == nil
+	}
+
+	var packLots int
+	switch {
+	case cycleID.Valid:
+		err = q.QueryRow(ctx, `
+			SELECT COALESCE(SUM(total),0)::int FROM quota_lots
+			WHERE user_id=$1
+			  AND reason IN ('iap_quota_pack','iap_pack_grant','iap_restore_pack_grant')
+			  AND (expires_at IS NULL OR expires_at > now())
+			  AND id >= $2`, uid, cycleID.Int64).Scan(&packLots)
+	case hasStart:
+		err = q.QueryRow(ctx, `
+			SELECT COALESCE(SUM(total),0)::int FROM quota_lots
+			WHERE user_id=$1
+			  AND reason IN ('iap_quota_pack','iap_pack_grant','iap_restore_pack_grant')
+			  AND (expires_at IS NULL OR expires_at > now())
+			  AND granted_at >= $2`, uid, start).Scan(&packLots)
+	default:
+		err = q.QueryRow(ctx, `
+			SELECT COALESCE(SUM(total),0)::int FROM quota_lots
+			WHERE user_id=$1
+			  AND reason IN ('iap_quota_pack','iap_pack_grant','iap_restore_pack_grant')
+			  AND (expires_at IS NULL OR expires_at > now())`, uid).Scan(&packLots)
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	var redeemPacks int
+	if hasStart {
+		err = q.QueryRow(ctx, `
+			SELECT COALESCE(SUM(COALESCE(l.delta, NULLIF(c.amount, 0), 0)),0)::int
+			FROM redeem_redemptions r
+			JOIN redeem_codes c ON c.id = r.code_id
+			LEFT JOIN quota_ledger l ON l.id = r.quota_ledger_id
+			WHERE r.user_id=$1
+			  AND c.kind='quota_pack'
+			  AND r.created_at >= $2`, uid, start).Scan(&redeemPacks)
+	} else {
+		err = q.QueryRow(ctx, `
+			SELECT COALESCE(SUM(COALESCE(l.delta, NULLIF(c.amount, 0), 0)),0)::int
+			FROM redeem_redemptions r
+			JOIN redeem_codes c ON c.id = r.code_id
+			LEFT JOIN quota_ledger l ON l.id = r.quota_ledger_id
+			WHERE r.user_id=$1
+			  AND c.kind='quota_pack'`, uid).Scan(&redeemPacks)
+	}
+	if err != nil {
+		return 0, err
+	}
+	if packLots < 0 {
+		packLots = 0
+	}
+	if redeemPacks < 0 {
+		redeemPacks = 0
+	}
+	return packLots + redeemPacks, nil
+}
+
+func putEnergyCard(ctx context.Context, out map[string]any, remaining int, total any, packQuota int) {
+	level := energyLevel(remaining, total)
+	label, moon, tag := energyCopy(level)
+	out["energy_level"] = level
+	out["energy_label"] = T(ctx, label)
+	out["energy_moon"] = moon
+	if tag == "" {
+		out["energy_tag"] = nil
+	} else {
+		out["energy_tag"] = T(ctx, tag)
+	}
+	out["pack_quota"] = packQuota
+}
+
 // quotaPercent is the progress bar as a string such as "67%".
 // 100/150 rounds to 67. A missing or zero total returns nil so the client
 // shows the balance without a bar.

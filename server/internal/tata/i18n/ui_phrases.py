@@ -212,6 +212,12 @@ PHRASES: dict[str, tuple[str, str, str]] = {
     "其他里的沟通": ("Communication in other topics", "その他の話題のなかのコミュニケーション", "기타 주제 안의 소통"),
     "其他里的想法": ("Thoughts in other topics", "その他の話題のなかの考え", "기타 주제 안의 생각"),
     "其他里的发展": ("How other topics are developing", "その他の話題の行方", "기타 주제의 흐름"),
+    "能量充沛": ("Energy abundant", "エネルギー十分", "에너지 충분"),
+    "能量充足": ("Energy steady", "エネルギー安定", "에너지 안정"),
+    "能量偏低": ("Energy low", "エネルギー低下", "에너지 부족"),
+    "本月已耗尽": ("Used up this month", "今月分を使い切りました", "이번 달 한도를 모두 사용했습니다"),
+    "即将耗尽": ("Almost used up", "まもなく使い切り", "곧 소진"),
+    "额度不足": ("Quota too low", "クォータ不足", "한도 부족"),
 }
 
 from explore_copy import EXPLORE

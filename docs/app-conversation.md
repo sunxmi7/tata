@@ -732,11 +732,35 @@ App 分区请用组级 `category` / `title`（固定两组）。**不要**再依
 
 `POST /numerology` 任意 numbers（含空数组、校验失败）都会在 data 里带上 `status` / `continue` / `stage` / `draw_mode` / `reading`，不要因缺这些字段把 200 当成失败。若反复 `GET`→空 body `interpret` 且无 cards，会「当前状态不能生成解读」——灵数也要像普通一样交牌，或走可选 `/numerology`。
 
-## 额度与会员进度条（GET /quota）
+## 额度与会员能量卡（GET /quota）
 
 权威字段与 examples 见 `docs/openapi-app.yaml` → `GET /api/app/v1/quota`。本段是 App 对接摘要。
 
 必须登录。展示用读接口，**不**改变账本扣减 / 结转 / 失效写路径。
+
+### 会员能量卡
+
+已上线客户端继续读 `quota_remaining`、`quota_total`、`quota_percent`、`balance`。新会员能量卡读下面这些字段。
+
+| 卡片 | 字段 |
+|---|---|
+| 标题 | `membership.type_label`（月度会员 / 年度会员 / 三天体验） |
+| 有效期 | `membership.expires_at`，客户端格式化 |
+| 补充包按钮 | `can_buy_pack=true` 时展示 |
+| 本月能量 | `energy_level` + `energy_label` + `energy_moon` |
+| 角标 | `energy_tag`：偏低为「即将耗尽」，耗尽为「额度不足」，其余不展示 |
+| 本月补充能量 | `pack_quota > 0` 时展示 `+pack_quota`，为 0 时不展示这一行 |
+
+`energy_level` 由服务端按剩余比例计算：
+
+- `abundant`：大于 60%，满月，能量充沛
+- `sufficient`：25%–60%，上弦月，能量充足
+- `low`：大于 0 且低于 25%，残月，能量偏低
+- `exhausted`：剩余 0，新月，本月已耗尽
+
+`pack_quota` 是本周期已到账补充包额度合计。买过 20 再买 50，返回 70。新周期刷新后回到 0。
+
+购买补充包仍走 `GET /iap/skus?kind=quota_pack` 与现有支付链路，到账后重新拉 `GET /quota`。
 
 ### 非会员（`is_member=false`）
 
