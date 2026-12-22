@@ -4,9 +4,11 @@
 
 这不是普通占卜。不要走 `POST /readings`，不要把信件放进历史或日历，也不要扣 `GET /quota` 里的每日免费或会员额度。
 
-机器可读契约见 [openapi-app.yaml](./openapi-app.yaml) 的「时光来信」。产品规则见 [design/prd-time-letter-2026-12-22.md](./design/prd-time-letter-2026-12-22.md)。
+文末另附 App 是否已经上线：`GET /api/app/v1/launch`。这条公开，不需要登录。
 
-服务地址默认 `http://127.0.0.1:8080`。下面路径都要登录，Header 带 `Authorization: Bearer <accessToken>`。未登录是 HTTP 401，「未登录或令牌无效」。
+机器可读契约见 [openapi-app.yaml](./openapi-app.yaml) 的「时光来信」和「关于塔塔」。产品规则见 [design/prd-time-letter-2026-12-22.md](./design/prd-time-letter-2026-12-22.md)。
+
+服务地址默认 `http://127.0.0.1:8080`。时光来信路径都要登录，Header 带 `Authorization: Bearer <accessToken>`。未登录是 HTTP 401，「未登录或令牌无效」。`GET /launch` 不用带 token。
 
 ---
 
@@ -286,3 +288,29 @@
 - 不要做提前拆信、删除已提交信件、灵数抽牌、问题检测改写心事。
 - 不要在到期后重新生成来信。
 - 不要在生成失败后让用户重抽。
+
+---
+
+## 11. App 是否已经上线
+
+`GET /api/app/v1/launch`
+
+公开，不需要登录，也不要带 App token。启动或进首页前读一次即可。
+
+```json
+{
+  "code": 0,
+  "message": "",
+  "data": {
+    "launched": false
+  }
+}
+```
+
+| 字段 | App 怎么用 |
+|---|---|
+| `launched` | `true` 表示已经上线。未配置、或管理端写成 false 时，这里是 `false` |
+
+开关由管理端写入。App 只读这一条，不要调管理端 `GET/PUT /api/admin/v1/app-launch`。管理端改完后，再 `GET /launch` 会立刻读到新值。
+
+`launched` 只表示运营上线开关，和时光来信次数、登录态无关。

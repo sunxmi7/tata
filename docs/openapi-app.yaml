@@ -1,10 +1,10 @@
 # 导入 Apifox（App 端）：项目 → 导入 → OpenAPI，选择本文件 docs/openapi-app.yaml。
 # 完整契约（含管理端）见 docs/openapi.yaml。
-# 系统路径（/health、/demo、/admin）未收入，是否给 App 导入待确认。
+# 系统路径（/health、/demo）未收入。管理端仅收入 GET/PUT /api/admin/v1/app-launch，方便 App 联调改上线开关。
 # 服务地址默认 http://127.0.0.1:8080。需要登录的接口在 Headers 加 Authorization: Bearer <accessToken>。
 # 分组口径（2026-11-06）：tag 已按 Pixso 定稿「手机界面」总览（节点 619:7）的 UI 模块划分，
 #   导入 Apifox 后文件夹=UI 模块。共用接口（如 /quota、/uploads）挂到多个模块下。
-#   月度报告/年度运势已补只读接口；语言仍无专用 path。关于塔塔的联系我们见 GET /contact，上线开关见 GET /launch。
+#   月度报告/年度运势已补只读接口；语言仍无专用 path。关于塔塔的联系我们见 GET /contact，上线开关见 GET /launch；管理端读写见 GET/PUT /api/admin/v1/app-launch。
 # 说明同时见 docs/README.md。
 openapi: 3.0.3
 info:
@@ -12,6 +12,7 @@ info:
   version: 1.0.0
   description: |
     由 `server/internal/tata/routes.go` 注册的 **App 端** HTTP 接口。未在该文件出现的路径不在此契约中。完整契约（含管理端）见 `docs/openapi.yaml`。
+    另收入管理端 `GET/PUT /api/admin/v1/app-launch`，给 App 联调改上线开关。这两条要用管理端 token，App 的 accessToken 调不通。
 
     **导入 Apifox：** 导入 → OpenAPI，选择 `docs/openapi-app.yaml`。服务器默认 `http://127.0.0.1:8080`（`server/manifest/config/config.yaml` 的 `server.address: ":8080"`）。
 
@@ -132,7 +133,7 @@ tags:
   - name: 语言
     description: 语言偏好不上云（Q-B2）。无 profile.locale，客户端本地保存，请求携带 Accept-Language / X-Language。
   - name: 关于塔塔
-    description: 联系我们返回客服微信二维码（GET /contact，公开）。App 是否已经上线见 GET /launch（公开）。版本、分享、检查更新仍由客户端与静态资源承载。用户协议与隐私政策见 GET /legal。
+    description: 联系我们返回客服微信二维码（GET /contact，公开）。App 是否已经上线见 GET /launch（公开）。管理端读写同一开关走 GET/PUT /api/admin/v1/app-launch，要用管理端 token。版本、分享、检查更新仍由客户端与静态资源承载。用户协议与隐私政策见 GET /legal。
   - name: 我的小组件
     description: 桌面/锁屏小组件。首版纯客户端渲染（Q-B14），内容复用今日一牌 POST /daily，不单开同步 path。
   - name: 时光来信
@@ -556,6 +557,7 @@ paths:
       description: |
         公开，不需要登录。返回管理端配置的上线开关。
         值存在 app_config 的 app.launched，由管理端 PUT /api/admin/v1/app-launch 写入。
+        管理端读取同一开关走 GET /api/admin/v1/app-launch。
         未配置或不是 true 时 data.launched 为 false。
       responses:
         '200':
@@ -571,6 +573,71 @@ paths:
                           data:
                             $ref: '#/components/schemas/AppLaunch'
                   - $ref: '#/components/schemas/ErrorEnvelope'
+  /api/admin/v1/app-launch:
+    get:
+      tags: [关于塔塔]
+      operationId: adminGetAppLaunch
+      summary: 管理端读取 App 是否已经上线
+      parameters:
+        - $ref: '#/components/parameters/AdminAuthorization'
+      description: |
+        管理端接口，给 App 联调改上线开关用。App 自己读开关仍走公开的 GET /api/app/v1/launch。
+        需要管理端 token：先 POST /api/admin/v1/auth/login，本地种子 `admin` / `admin123`。
+        App 登录拿到的 accessToken 不能调这条，会 HTTP 401。
+        内容模块可读。未配置时 launched 为 false。can_write 表示当前账号能否修改。
+      responses:
+        '200':
+          description: data 为 AppLaunch，含 launched 与 can_write。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessMeta'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AppLaunch'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    put:
+      tags: [关于塔塔]
+      operationId: adminPutAppLaunch
+      summary: 管理端设置 App 是否已经上线
+      parameters:
+        - $ref: '#/components/parameters/AdminAuthorization'
+      description: |
+        管理端接口，给 App 联调改上线开关用。内容模块可写才能改。
+        需要管理端 token：先 POST /api/admin/v1/auth/login，本地种子 `admin` / `admin123`。
+        只读账号 `readonly` / `readonly123` 会返回「只读账号不能修改」。
+        请求体必须带 launched。缺字段返回「请设置是否已上线」。
+        改完后 App GET /api/app/v1/launch 立即读到新值。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [launched]
+              properties:
+                launched:
+                  type: boolean
+      responses:
+        '200':
+          description: 成功 data 为最新 AppLaunch；缺字段为 ErrorEnvelope。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: '#/components/schemas/SuccessMeta'
+                      - type: object
+                        properties:
+                          data:
+                            $ref: '#/components/schemas/AppLaunch'
+                  - $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /api/app/v1/contact:
     get:
       tags: [关于塔塔]
@@ -4809,6 +4876,17 @@ components:
       schema:
         type: string
         example: Bearer eyJhbGciOiJIUzI1NiJ9
+    AdminAuthorization:
+      name: Authorization
+      in: header
+      required: true
+      description: |
+        填 `Bearer ` + 管理端登录返回的 accessToken。Bearer 后面有一个空格。
+        先 POST /api/admin/v1/auth/login。本地种子 admin / admin123。
+        App 的 accessToken 不能用在管理端接口上。
+      schema:
+        type: string
+        example: Bearer eyJhbGciOiJIUzI1NiJ9
     AuthorizationOptional:
       name: Authorization
       in: header
@@ -8998,6 +9076,9 @@ components:
         launched:
           type: boolean
           description: App 是否已经上线。未配置为 false。
+        can_write:
+          type: boolean
+          description: 仅管理端 GET/PUT /api/admin/v1/app-launch 返回。当前账号能否改这个开关。App GET /launch 不返回此字段。
     ContactInfo:
       type: object
       additionalProperties: false
