@@ -766,10 +766,41 @@ func (a *App) appCreateReading(w http.ResponseWriter, r *http.Request) error {
 	if uid == 0 {
 		boundDevice = device
 	}
+	if req.Type == "tarotist" {
+		if resumed, ok, err := a.resumeTarotistSession(r.Context(), uid); err != nil {
+			return err
+		} else if ok {
+			messages, merr := a.loadConversation(r, asID(resumed["id"]))
+			if merr != nil {
+				return merr
+			}
+			resumed["reading_id"] = resumed["id"]
+			resumed["messages"] = messages
+			resumed["has_more"] = false
+			resumed["resumed"] = true
+			body := map[string]any{"code": 0, "data": resumed, "message": ""}
+			raw, _ := json.Marshal(body)
+			if key := r.Header.Get("Idempotency-Key"); key != "" {
+				_, _ = a.Store.Exec(r.Context(), `UPDATE idempotency SET status='done', response=$1 WHERE scope=$2 AND key=$3`, string(raw), scope, key)
+			}
+			writeJSON(w, http.StatusOK, body)
+			return nil
+		}
+	}
 	view, err := a.createNormal(r.Context(), uid, req.Question, req.Type, req.TarotistID, req.SkipDetect || req.Source == "explore" || req.Source == "preset", boundDevice, drawMode, req.ThemeKey)
 	if err != nil {
 		_, _ = a.Store.Exec(r.Context(), `DELETE FROM idempotency WHERE scope=$1 AND key=$2`, scope, r.Header.Get("Idempotency-Key"))
 		return err
+	}
+	if req.Type == "tarotist" {
+		messages, merr := a.loadConversation(r, asID(view["id"]))
+		if merr != nil {
+			_, _ = a.Store.Exec(r.Context(), `DELETE FROM idempotency WHERE scope=$1 AND key=$2`, scope, r.Header.Get("Idempotency-Key"))
+			return merr
+		}
+		view["reading_id"] = view["id"]
+		view["messages"] = messages
+		view["has_more"] = false
 	}
 	body := map[string]any{"code": 0, "data": view, "message": ""}
 	raw, _ := json.Marshal(body)
@@ -940,6 +971,28 @@ func (a *App) createNormal(ctx context.Context, uid int64, question, kind string
 	if exhausted && decision.Message != "" {
 		item["quota_prompt"] = T(ctx, decision.Message)
 	}
+	if kind == "tarotist" && uid > 0 {
+		if err := a.startTarotistSession(ctx, uid, id, question); err != nil {
+			return nil, err
+		}
+		item, err = a.loadReading(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		item["quota_exhausted"] = exhausted
+		item["quota_consumed"] = consumed || item["quota_consumed"] == true
+		item["reward_consumed"] = rewardUsed || item["reward_consumed"] == true
+		item["needs_confirm"] = false
+		item["quota_outcome"] = decision.Status
+		item["entitlement"] = decision.Entitlement
+		item["paywall"] = decision.paywall()
+		item["quota_cost_unconfigured"] = decision.unconfigured()
+		item["kept"] = true
+		item["generated"] = false
+		if exhausted && decision.Message != "" {
+			item["quota_prompt"] = T(ctx, decision.Message)
+		}
+	}
 	return item, nil
 }
 
@@ -1105,6 +1158,9 @@ func (a *App) appSelectSpread(w http.ResponseWriter, r *http.Request) error {
 	if err := a.Store.QueryRow(r.Context(), `SELECT type, draw_mode FROM readings WHERE id=$1`, id).Scan(&kind, &storedMode); err != nil {
 		return err
 	}
+	if err := a.requireTarotistQuestion(r.Context(), id); err != nil {
+		return err
+	}
 	resolved := storedMode
 	if req.DrawMode != nil {
 		raw := strings.TrimSpace(*req.DrawMode)
@@ -1173,6 +1229,7 @@ func (a *App) appSelectSpread(w http.ResponseWriter, r *http.Request) error {
 	if tag.RowsAffected() == 0 {
 		return biz("当前状态不能选择牌阵")
 	}
+	a.maybeTarotistDrawPrompt(r.Context(), uid, id)
 	if resolved == "numerology" {
 		if err := storeNumerologyMap(r.Context(), a.Store, id); err != nil {
 			return err
@@ -1405,6 +1462,7 @@ func (a *App) appInterpret(w http.ResponseWriter, r *http.Request) error {
 	if _, err := a.generate(r.Context(), id, false); err != nil {
 		return err
 	}
+	a.maybeTarotistFollowupSuggestions(r.Context(), id, uid)
 	// Same shape as GET /readings/{id}: Reading fields + messages + has_more.
 	// Ordinary and numerology share this receive pattern after cards are fixed.
 	item, err := a.loadReadingAbs(r.Context(), r, id)
@@ -1566,6 +1624,9 @@ func (a *App) appGetReading(w http.ResponseWriter, r *http.Request) error {
 	}
 	if err := a.attachPendingRedraw(r.Context(), id, item); err != nil {
 		return err
+	}
+	if uid, uerr := a.appActor(r); uerr == nil && uid > 0 {
+		a.maybeTarotistFollowupSuggestions(r.Context(), id, uid)
 	}
 	messages, err := a.loadConversation(r, id)
 	if err != nil {

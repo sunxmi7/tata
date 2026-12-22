@@ -1661,6 +1661,7 @@ paths:
         预设请带 source=preset（skip_detect=true，continue=spread），不会复用检测草稿。
         登录用户的 normal / tarotist 在此按共享优先级扣 play；塔罗师首次可走 ai_trial。
         未登录不带令牌，请求体必须有 device_id，不预扣，quota_outcome=anonymous。塔罗师必须登录。
+        type=tarotist 时 question 可空。选定塔罗师即开局，塔罗师先开口，continue=talk。用户通过 POST /readings/{id}/talk 对话澄清，问题确认后 continue=spread。若已有未完成的塔罗师局，再次创建会回到同一局。
         explore 不在此扣费（quota_outcome=deferred）。
         额度不足时仍 code=0，记录保留，paywall 或 quota_cost_unconfigured 在 data 里，不编造单价。
       parameters:
@@ -1968,6 +1969,45 @@ paths:
                           data:
                             $ref: '#/components/schemas/DetectResult'
                   - $ref: '#/components/schemas/ErrorEnvelope'
+  /api/app/v1/readings/{id}/talk:
+    post:
+      tags: [抽牌]
+      operationId: appTarotistTalk
+      summary: 塔罗师对话
+      description: |
+        仅 type=tarotist 且 session_flow 的局可用。必须登录。
+        请求体 text 为用户这一句，最长 200 个码点。
+        问题含糊时塔罗师澄清，最多 2 轮；问题已清楚时确认问题并建议牌阵，continue=spread。
+        完全看不出在问什么时请用户再说一次，不进入选阵。
+        抽牌前可以改口。牌面固定后不能再改这一局要看的问题。
+        成功 data 为占卜记录，并带 messages。
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text:
+                  type: string
+      responses:
+        '200':
+          description: data 为 Reading，并带 messages。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessMeta'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Reading'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /api/app/v1/readings/{id}/spread-choices:
     get:
       tags: [牌阵界面, 抽牌]
@@ -1985,7 +2025,7 @@ paths:
         - 带 `draw_modes`（常规/灵数）。
 
         **探索：** 只返回对应 theme_key 的主题牌阵（创建未带则全部探索阵）；同样带 draw_modes；不做上述双区裁剪。
-        **塔罗师：** 普通牌阵列表，不带 draw_modes；提交 draw_mode 会「抽牌方式不正确」。
+        **塔罗师：** 普通牌阵列表，不带 draw_modes；提交 draw_mode 会「抽牌方式不正确」。问题还没确认时返回「请先把问题说清楚」。
 
         spreads[] 含 positions。登录用户 data 顶层可带 deck / deck_back_url。
         不再返回 more_spreads。未登录不带令牌，query 带 device_id。
@@ -2133,7 +2173,7 @@ paths:
         必须登录。未登录返回 HTTP 401。延续追问时额度不够则 QuotaBlockEnvelope，并把追问文本记在 resume_payload。
         每条解读追问次数受 quota_settings.followup_limit 限制（种子 5，null 不限制）；超限返回「本条解读追问已达上限」。
         延续原问题时，data 含 reading_id、has_more、messages，以及 quota_outcome、entitlement、charged、redraw。画面按 messages 画。
-        普通占卜、今日、明日、探索的追问沿用原牌面续写，回答最多八段。只有原牌面确实缺一块信息时，messages 里才会多一条 style=redraw 的补抽卡，并带 purpose。不是每次追问都有补抽。塔罗师追问仍最多四条，不套用这套补抽规则。年度运势没有追问补抽。
+        普通占卜、今日、明日、探索的追问沿用原牌面续写，回答最多八段。只有原牌面确实缺一块信息时，messages 里才会多一条 style=redraw 的补抽卡，并带 purpose。不是每次追问都有补抽。塔罗师追问只回 1 条，不套用这套补抽规则。年度运势没有追问补抽。
         continuation 为 false 时返回 new_reading、charged_here、reading，不写进当前对话。
       parameters:
         - $ref: '#/components/parameters/Authorization'
@@ -4700,7 +4740,7 @@ components:
           type: string
           description: |
             建议下一步动作名，随 skip_detect / draw_mode 变化：
-            detect（手输检测草稿，尚未 POST /readings 确认）、spread（直接提问确认后，以及 preset/explore，待选阵）、
+            detect（手输检测草稿，尚未 POST /readings 确认）、talk（塔罗师局问题还没确认，待对话）、spread（直接提问确认后，以及 preset/explore，待选阵）、
             shuffle / cut / draw（常规抽牌）、numerology（灵数抽牌）、interpret；完成时为空字符串。
         skip_detect:
           type: boolean
@@ -6608,7 +6648,7 @@ components:
           type: integer
           format: int64
           nullable: true
-          description: type=tarotist 时与 tarotist_slug 至少填一个，且塔罗师必须启用。两个都填时必须指向同一人。type=tarotist 会跳过问题检测，下一步选牌阵。
+          description: type=tarotist 时与 tarotist_slug 至少填一个，且塔罗师必须启用。两个都填时必须指向同一人。type=tarotist 会跳过问题检测。question 可空；选定后塔罗师先开口，continue=talk。
         tarotist_slug:
           type: string
           description: 四位读者的技能短名：zhiwan、mingxu、yinchuan、zhaoye。与 tarotist_id 二选一。未知短名返回「请选择塔罗师」。

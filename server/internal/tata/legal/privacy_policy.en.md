@@ -40,7 +40,7 @@ We collect a device ID to identify a device, determine eligibility for the new-u
 
 To provide tarot readings, AI tarot-reader conversations, fortune analysis and history services, we process the questions you submit, the spreads you select, card-draw results, AI-generated content and conversation records.
 
-To generate AI readings, we transmit relevant information to DeepSeek for processing. When you follow up with the AI Tarot Reader, the system also uses all tarot-reading and conversation records saved under your account as context for generating the response.
+To generate AI readings, we transmit relevant information to DeepSeek for processing. When you talk with or follow up with the AI Tarot Reader, the system uses only this session's question and conversation as context for generating the response.
 
 **2.5 Transaction Information**
 
@@ -86,7 +86,7 @@ We process personal information only to the extent necessary to provide the rele
 
 5.4 The device ID is used to determine eligibility for new-user benefits and prevent repeated claims. Once the purpose has been achieved or your account is closed, we will delete the relevant device ID unless otherwise required by law.
 
-5.5 TATA does not separately create or retain long-term AI memory, conversation summaries or user profiles. To maintain continuity in AI Tarot Reader conversations, the system retrieves the tarot history and conversation records saved under your account as context when generating a response.
+5.5 TATA does not separately create or retain long-term AI memory, conversation summaries or user profiles. To maintain continuity in AI Tarot Reader conversations, the system uses this session's question and conversation as context when generating a response.
 
 5.6 Data that must be retained by law will be deleted or anonymized after the statutory retention period expires. Backup data is retained under the applicable backup-management mechanism and will be deleted or anonymized when its retention period is reached.
 

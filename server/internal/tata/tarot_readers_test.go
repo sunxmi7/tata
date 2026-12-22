@@ -45,7 +45,7 @@ func TestTarotReaderEntryChoiceAndFlow(t *testing.T) {
 		t.Fatalf("chosen reader: %#v", created)
 	}
 	if created["skip_detect"] != true || created["continue"] != "spread" || created["stage"] != "pending_spread" {
-		t.Fatalf("tarotist should go to spread: %#v", created)
+		t.Fatalf("tarotist should go to spread after a specific question: %#v", created)
 	}
 	choices := listOne(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/spread-choices", asID(created["id"])))
 	messages, _ := choices["messages"].([]any)

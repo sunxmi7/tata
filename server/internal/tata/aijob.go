@@ -494,13 +494,11 @@ func (a *App) executeInterpret(id int64) {
 	mode := interpretPromptMode(kind, deref(question))
 	system := readingflow.InterpretSystem(mode)
 	if kind == "tarotist" {
-		var tid *int64
-		_ = a.Store.QueryRow(bg, `SELECT tarotist_id FROM readings WHERE id=$1`, id).Scan(&tid)
 		uid := int64(0)
 		if userID != nil {
 			uid = *userID
 		}
-		block := a.personaPrompt(bg, tid, uid, deref(question))
+		block := a.personaForReading(bg, id, uid, deref(question))
 		system = readingflow.TarotistSystem(block)
 		if cue := tarotreaders.VisibleCue(block); cue != "" {
 			prompt = cue + "\n" + prompt
@@ -847,6 +845,9 @@ func (a *App) streamInterpretJob(w http.ResponseWriter, r *http.Request, id int6
 		}
 		if wrap != nil {
 			item = wrap(item)
+		}
+		if uid, uerr := a.appActor(r); uerr == nil {
+			a.maybeTarotistFollowupSuggestions(r.Context(), id, uid)
 		}
 		messages, err := a.loadConversation(r, id)
 		if err != nil {

@@ -8,7 +8,6 @@ import (
 	"unicode/utf8"
 
 	"tata/server/internal/readingflow"
-	"tata/server/internal/tarotreaders"
 )
 
 const (
@@ -101,22 +100,15 @@ func redrawMarkPending(s string) bool {
 
 func (a *App) followupPrompt(ctx context.Context, readingID, uid int64, text string) (system, prompt string, err error) {
 	var kind string
-	var tarotistID *int64
-	if err := a.Store.QueryRow(ctx, `SELECT type, tarotist_id FROM readings WHERE id=$1`, readingID).Scan(&kind, &tarotistID); err != nil {
+	if err := a.Store.QueryRow(ctx, `SELECT type FROM readings WHERE id=$1`, readingID).Scan(&kind); err != nil {
 		return "", "", err
 	}
 	if kind == "tarotist" {
-		var cards *string
-		var question string
-		if err := a.Store.QueryRow(ctx, `SELECT question, cards FROM readings WHERE id=$1`, readingID).Scan(&question, &cards); err != nil {
+		prompt, err = a.buildTarotistFollowupPrompt(ctx, readingID, uid, nil, text)
+		if err != nil {
 			return "", "", err
 		}
-		cardText := ""
-		if cards != nil {
-			cardText = *cards
-		}
-		block := a.personaPrompt(ctx, tarotistID, uid, question+"\n"+text)
-		prompt = tarotreaders.VisibleCue(block) + "\n问题：" + question + "\n牌面：" + cardText + "\n追问：" + text + "\n不要改牌。把回答拆成不超过四个短气泡，气泡之间用空行分隔。"
+		block := a.personaForReading(ctx, readingID, uid, text)
 		return readingflow.TarotistSystem(block), prompt, nil
 	}
 	prompt, err = a.buildFollowupPrompt(ctx, readingID, text)

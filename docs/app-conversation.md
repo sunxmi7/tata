@@ -47,6 +47,22 @@
 
 不要用 suggestions 的 `reading_id` 跳过步骤 3 直接选阵当「已确认」；确认语义在 `POST /readings`。没有 `PUT /readings/{id}/question`。
 
+## AI 塔罗师怎么走
+
+普通占卜的提问检测、选阵仪式不套到塔罗师。
+
+1. `POST /api/app/v1/readings`  
+   `{"type":"tarotist","tarotist_slug":"zhiwan"}`  
+   `question` 可空。选定即开局。塔罗师先开口。问题还没确认时 `continue=talk`、`stage=pending_talk`。
+2. 用户说话：`POST /api/app/v1/readings/{id}/talk`，`{"text":"..."}`。含糊就澄清，最多 2 轮。清楚了就确认问题并建议牌阵，`continue=spread`。
+3. `GET .../spread-choices` → `POST .../spread`。塔罗师请用户抽牌。客户端洗/抽 → `POST .../interpret`。
+4. 会员正式局解读完成后，`messages` 末尾可出现类型四推荐追问，标题「继续解读」。点一条等于用这句话追问。
+5. 每一轮追问：用户类型十八，塔罗师 1 条类型三。然后再给一组新的推荐追问。
+
+若已有未完成的塔罗师局，再次创建会回到同一局。旧记录 `session_flow=false` 仍按原来的普通占卜式顺序回看。
+
+开场、澄清、建议牌阵、请抽牌：本期先用类型三。用户说话用类型十八。选阵类型十六。牌面类型一。推荐追问类型四。
+
 ## 历史对话类型
 
 历史列表 `GET /api/app/v1/readings` 与详情 `GET /api/app/v1/readings/{id}` 都带三类对话字段。续做 UI 按 `conversation_type` + `stage` 选屏；底层仍保留 `status` / `progress` / `continue`。
@@ -339,7 +355,7 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
 
 - 普通占卜：上表 + `draw_modes`（常规/灵数）。其余牌阵入口是「更多牌阵」→ `GET /spreads`。
 - 探索：只返回该次 `theme_key` 的主题牌阵（创建未带则全部探索阵），同样带 `draw_modes`；不做双区裁剪。
-- 塔罗师：普通牌阵列表，不带 `draw_modes`。
+- 塔罗师：普通牌阵列表，不带 `draw_modes`。问题还没确认时，先走对话，不能选阵。
 
 `MATCHED` 示例（注意只有两套，且只有一条推荐角标）：
 
@@ -587,7 +603,7 @@ App 分区请用组级 `category` / `title`（固定两组）。**不要**再依
 ]
 ```
 
-追问回答最多四条类型三。上面只示意两条。
+普通占卜、今日、明日、探索的追问回答最多八段。塔罗师追问只回 1 条类型三。上面只示意两条。
 
 这一步的 `data` 里还会带额度字段：`quota_outcome`、`entitlement`、`charged`，以及一份和最后那条类型十七相同的 `redraw`。画面仍按 `messages` 画。
 

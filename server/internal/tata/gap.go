@@ -627,6 +627,7 @@ func (a *App) appFollowup(w http.ResponseWriter, r *http.Request) error {
 			a.clearPendingIdem(r, scope, idemKey)
 			return err
 		}
+		a.maybeTarotistFollowupSuggestions(r.Context(), id, uid)
 	}
 	if err := a.attachConversation(r, id, body); err != nil {
 		a.clearPendingIdem(r, scope, idemKey)
@@ -763,7 +764,7 @@ func (a *App) answerFollowup(ctx context.Context, readingID, uid, turn int64, te
 }
 
 // answerFollowupStreaming 与 answerFollowup 相同的生成与落库，但流式回调 onChunk 下发原始增量。
-// 全部收完后落库。普通占卜、今日、明日、探索的追问整段写成一个气泡；塔罗师仍按空行分成不超过四个气泡。
+// 全部收完后落库。普通占卜、今日、明日、探索的追问整段写成一个气泡；塔罗师也只写一条。
 func (a *App) answerFollowupStreaming(ctx context.Context, readingID, uid, turn int64, text string, onChunk func(string) error) (map[string]any, error) {
 	var cards *string
 	if err := a.Store.QueryRow(ctx, `SELECT cards FROM readings WHERE id=$1`, readingID).Scan(&cards); err != nil {
@@ -831,6 +832,10 @@ func (a *App) storeFollowupAnswer(ctx context.Context, readingID, turn int64, us
 		if text := strings.TrimSpace(visible); text != "" {
 			bubbles = []string{text}
 		}
+	} else if kind == "tarotist" {
+		if text := strings.TrimSpace(visible); text != "" {
+			bubbles = []string{text}
+		}
 	} else {
 		bubbles = splitFollowupBubbles(visible, 4)
 	}
@@ -844,6 +849,11 @@ func (a *App) storeFollowupAnswer(ctx context.Context, readingID, turn int64, us
 		}
 	}
 	_, _ = a.Store.Exec(ctx, `UPDATE readings SET updated_at=now() WHERE id=$1`, readingID)
+	if kind == "tarotist" {
+		var uid int64
+		_ = a.Store.QueryRow(ctx, `SELECT COALESCE(user_id,0) FROM readings WHERE id=$1`, readingID).Scan(&uid)
+		a.maybeTarotistFollowupSuggestions(ctx, readingID, uid)
+	}
 	body := map[string]any{"turn_id": turn, "bubbles": bubbles, "cards_unchanged": true}
 	return body, nil
 }
@@ -872,6 +882,22 @@ func (a *App) personaPrompt(ctx context.Context, tarotistID *int64, uid int64, s
 	if tarotistID != nil && *tarotistID > 0 {
 		_ = a.Store.QueryRow(ctx, `SELECT name, persona, voice, banned, ask_style FROM tarotists WHERE id=$1`, *tarotistID).Scan(&name, &persona, &voice, &banned, &ask)
 	}
+	return a.composePersona(ctx, uid, scene, name, persona, voice, banned, ask)
+}
+
+func (a *App) personaForReading(ctx context.Context, readingID, uid int64, scene string) string {
+	var tarotistID *int64
+	var snap string
+	if err := a.Store.QueryRow(ctx, `SELECT tarotist_id, COALESCE(persona_snapshot,'') FROM readings WHERE id=$1`, readingID).Scan(&tarotistID, &snap); err != nil {
+		return ""
+	}
+	if fields, ok := parsePersonaSnapshot(snap); ok {
+		return a.composePersona(ctx, uid, scene, fields.Name, fields.Persona, fields.Voice, fields.Banned, fields.Ask)
+	}
+	return a.personaPrompt(ctx, tarotistID, uid, scene)
+}
+
+func (a *App) composePersona(ctx context.Context, uid int64, scene, name, persona, voice, banned, ask string) string {
 	if name == "" {
 		return ""
 	}
@@ -880,6 +906,42 @@ func (a *App) personaPrompt(ctx context.Context, tarotistID *int64, uid int64, s
 		_ = a.Store.QueryRow(ctx, `SELECT tease_off FROM app_users WHERE id=$1`, uid).Scan(&tease)
 	}
 	return tarotreaders.Compose(name, persona, voice, banned, ask, scene, tease)
+}
+
+type personaSnapshot struct {
+	Name    string `json:"name"`
+	Persona string `json:"persona"`
+	Voice   string `json:"voice"`
+	Banned  string `json:"banned"`
+	Ask     string `json:"ask"`
+}
+
+func parsePersonaSnapshot(raw string) (personaSnapshot, bool) {
+	var fields personaSnapshot
+	if strings.TrimSpace(raw) == "" {
+		return fields, false
+	}
+	if err := json.Unmarshal([]byte(raw), &fields); err != nil || strings.TrimSpace(fields.Name) == "" {
+		return personaSnapshot{}, false
+	}
+	return fields, true
+}
+
+func (a *App) savePersonaSnapshot(ctx context.Context, readingID int64, tarotistID *int64) error {
+	if tarotistID == nil || *tarotistID <= 0 {
+		return nil
+	}
+	var fields personaSnapshot
+	if err := a.Store.QueryRow(ctx, `SELECT name, persona, voice, banned, ask_style FROM tarotists WHERE id=$1`, *tarotistID).
+		Scan(&fields.Name, &fields.Persona, &fields.Voice, &fields.Banned, &fields.Ask); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	_, err = a.Store.Exec(ctx, `UPDATE readings SET persona_snapshot=$1 WHERE id=$2`, string(raw), readingID)
+	return err
 }
 
 func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) error {
@@ -1053,6 +1115,9 @@ func (a *App) appSpreadChoices(w http.ResponseWriter, r *http.Request) error {
 	var question, kind, themeKey string
 	if err := a.Store.QueryRow(r.Context(), `SELECT spread_id, COALESCE(question,''), type, COALESCE(theme_key,'') FROM readings WHERE id=$1`, id).
 		Scan(&selected, &question, &kind, &themeKey); err != nil {
+		return err
+	}
+	if err := a.requireTarotistQuestion(r.Context(), id); err != nil {
 		return err
 	}
 	q := `SELECT id, name, description, short_sentence, card_count, recommended, thumbnail, positions FROM spreads WHERE enabled=true`
@@ -1421,12 +1486,79 @@ func pageMessages(all []map[string]any, limit, offset int) ([]map[string]any, bo
 	return rest[:limit], true
 }
 
+func (a *App) loadTarotistSessionConversation(r *http.Request, id int64, cardsRaw, interpretation string) ([]map[string]any, error) {
+	rows, err := a.Store.Query(r.Context(), `SELECT turn_id, seq, role, kind, style, content FROM reading_messages WHERE reading_id=$1 ORDER BY turn_id, seq`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type storedMessage struct {
+		turn           int64
+		seq            int
+		role, kind     string
+		style, content string
+	}
+	var stored []storedMessage
+	var lastUserFollowup int64
+	for rows.Next() {
+		var item storedMessage
+		if err := rows.Scan(&item.turn, &item.seq, &item.role, &item.kind, &item.style, &item.content); err != nil {
+			return nil, err
+		}
+		if item.role == "user" && item.style != tarotistSessionStyle {
+			lastUserFollowup = item.turn
+		}
+		stored = append(stored, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	messages := []map[string]any{}
+	for _, item := range stored {
+		if item.style != tarotistSessionStyle {
+			continue
+		}
+		if msg := a.storedConversationMessage(r, item.turn, item.seq, item.role, item.kind, item.style, item.content); msg != nil {
+			messages = append(messages, msg)
+		}
+	}
+	cards := a.conversationCards(r, cardsRaw)
+	if len(cards) > 0 {
+		messages = append(messages, spreadCards(r.Context(), cards))
+	}
+	if text := strings.TrimSpace(interpretation); text != "" {
+		messages = append(messages, interpretationBody(text))
+	}
+	var latestFollowup map[string]any
+	for _, item := range stored {
+		if item.style == tarotistSessionStyle {
+			continue
+		}
+		if item.style == "followup" {
+			if item.turn >= lastUserFollowup {
+				if msg := a.storedConversationMessage(r, item.turn, item.seq, item.role, item.kind, item.style, item.content); msg != nil {
+					latestFollowup = msg
+				}
+			}
+			continue
+		}
+		if msg := a.storedConversationMessage(r, item.turn, item.seq, item.role, item.kind, item.style, item.content); msg != nil {
+			messages = append(messages, msg)
+		}
+	}
+	if latestFollowup != nil {
+		messages = append(messages, latestFollowup)
+	}
+	return messages, nil
+}
+
 func (a *App) loadConversation(r *http.Request, id int64) ([]map[string]any, error) {
 	var question, cardsRaw, interpretation, readingType string
 	var spreadCount int
+	var sessionFlow bool
 	if err := a.Store.QueryRow(r.Context(), `SELECT type, question, COALESCE(cards,''), COALESCE(interpretation,''),
-		COALESCE((SELECT card_count FROM spreads WHERE id=readings.spread_id), 0)
-		FROM readings WHERE id=$1`, id).Scan(&readingType, &question, &cardsRaw, &interpretation, &spreadCount); err != nil {
+		COALESCE((SELECT card_count FROM spreads WHERE id=readings.spread_id), 0), session_flow
+		FROM readings WHERE id=$1`, id).Scan(&readingType, &question, &cardsRaw, &interpretation, &spreadCount, &sessionFlow); err != nil {
 		return nil, err
 	}
 	rows, err := a.Store.Query(r.Context(), `SELECT turn_id, seq, role, kind, style, content FROM reading_messages WHERE reading_id=$1 ORDER BY turn_id, seq`, id)
@@ -1456,6 +1588,9 @@ func (a *App) loadConversation(r *http.Request, id int64) ([]map[string]any, err
 		return nil, err
 	}
 	messages := []map[string]any{}
+	if sessionFlow && readingType == "tarotist" {
+		return a.loadTarotistSessionConversation(r, id, cardsRaw, interpretation)
+	}
 	// Daily stores system slot names as question; do not surface them as「你的问题」above interpretation.
 	if text := strings.TrimSpace(question); text != "" && readingType != "daily" {
 		messages = append(messages, labeledQuestion(r.Context(), text))
@@ -1580,6 +1715,15 @@ func (a *App) storedConversationMessage(r *http.Request, turn int64, seq int, ro
 		return singleCard(r.Context(), turn, a.conversationCardItems(r, []drawnCard{card}))
 	case "chip", "option", "followup", "recommend", "detect", "guide", "error", "pick", "choose":
 		return structuredConversationMessage(r.Context(), turn, style, content)
+	case "session":
+		text := strings.TrimSpace(content)
+		if text == "" {
+			return nil
+		}
+		if role == "user" {
+			return userBubble(turn, text)
+		}
+		return followupBody(turn, seq, text)
 	case "bubble":
 		text := strings.TrimSpace(content)
 		if text == "" || role != "user" {

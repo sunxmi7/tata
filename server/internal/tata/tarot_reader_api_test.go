@@ -126,6 +126,10 @@ func TestTarotReaderAPIs(t *testing.T) {
 	if opened["skip_detect"] != true || opened["continue"] != "spread" || opened["stage"] != "pending_spread" || opened["conversation_type"] != "moment" || opened["conversation_label"] != "占卜师" {
 		t.Fatalf("flow: %#v", opened)
 	}
+	openedMessages, _ := opened["messages"].([]any)
+	if len(openedMessages) == 0 {
+		t.Fatalf("opening missing: %#v", opened)
+	}
 	readingID := asID(opened["id"])
 	other, _ := registerUser(t, ts, store, "tarot-other")
 	if msg, _ := call(t, ts, other, http.MethodGet, fmt.Sprintf("/api/app/v1/readings/%d", readingID), nil); !strings.Contains(msg, "不属于") {

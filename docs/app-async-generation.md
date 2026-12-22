@@ -220,7 +220,7 @@ GET /api/app/v1/readings/123
 | 看到什么 | App |
 |---|---|
 | `style=body` 且 `pending=true` | 继续轮询。`text` 是片段 |
-| `style=body`，有 `turn_id`，没有 `pending` | 停止。这是正式回答，最多四条 |
+| `style=body`，有 `turn_id`，没有 `pending` | 停止。普通占卜这是正式回答；塔罗师追问只有 1 条 |
 | `style=error`，`pending=false`，`text` 为「生成失败，可重试，未重新扣额度」 | 停止。展示这句。再点仍走 `POST .../followups`，不新扣费 |
 
 补抽入口 `redraw` 要等正式回答落库后才出现。受理响应里没有补抽按钮是正常的。

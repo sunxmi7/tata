@@ -150,6 +150,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/app/v1/quota", a.h(a.appQuota))
 	mux.HandleFunc("POST /api/app/v1/question-suggestions", a.h(a.appQuestionSuggestions))
 	mux.HandleFunc("POST /api/app/v1/readings", a.h(a.appCreateReading))
+	mux.HandleFunc("POST /api/app/v1/readings/{id}/talk", a.h(a.appTarotistTalk))
 	mux.HandleFunc("POST /api/app/v1/readings/{id}/recommend", a.h(a.appRecommend))
 	mux.HandleFunc("GET /api/app/v1/readings/{id}/spread-choices", a.h(a.appSpreadChoices))
 	mux.HandleFunc("POST /api/app/v1/readings/{id}/spread", a.h(a.appSelectSpread))

@@ -1498,7 +1498,7 @@ func enforceFollowupLimit(ctx context.Context, ex execer, readingID, turn int64)
 		return nil
 	}
 	var used int
-	if err := ex.QueryRow(ctx, `SELECT count(DISTINCT turn_id) FROM reading_messages WHERE reading_id=$1 AND role='user'`, readingID).Scan(&used); err != nil {
+	if err := ex.QueryRow(ctx, `SELECT count(DISTINCT turn_id) FROM reading_messages WHERE reading_id=$1 AND role='user' AND COALESCE(style,'')<>'session'`, readingID).Scan(&used); err != nil {
 		return err
 	}
 	if used >= limit {

@@ -188,7 +188,7 @@
 
 - [ ] 状态 QUESTION_CREATED，记下 READING_ID
 - [ ] 问题超过 200 字应被拒绝
-- [ ] 塔罗师局：type=tarotist 且带 tarotist_id
+- [ ] 塔罗师局：type=tarotist 且带 tarotist_id。question 可空。选定后 continue=talk，塔罗师先开口。问题确认后 continue=spread。中途离开再创建回到同一局。
 
 ### 4.2 改问题（抽牌前）
 

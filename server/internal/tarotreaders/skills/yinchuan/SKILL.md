@@ -47,8 +47,8 @@ ask_style: 只追问一个必要缺口
 仓库没有既有的 agent skills 目录，这位读者的技能放在 `skills/tarot/yinchuan/SKILL.md`。服务端按名字「隐川」或 slug `yinchuan` 加载本文件里「应用如何调用」之前的段落，不把调用说明送给模型。
 
 1. 入口：`GET /api/app/v1/tarotists`。公开。用返回的 `slug`（`yinchuan`）或 `id` 选定隐川。列表不返回人设正文。
-2. 开局：登录后 `POST /api/app/v1/readings`，`type` 为 `tarotist`，带 `tarotist_slug=yinchuan` 或对应的 `tarotist_id`。未登录会被拒绝。这一步跳过问题检测，下一步是选牌阵。
-3. 选阵：`GET /api/app/v1/readings/{id}/spread-choices` 返回普通牌阵，不带抽牌方式。`POST /api/app/v1/readings/{id}/spread` 不要带 `draw_mode`。
+2. 开局：登录后 `POST /api/app/v1/readings`，`type` 为 `tarotist`，带 `tarotist_slug=yinchuan` 或对应的 `tarotist_id`。`question` 可空。未登录会被拒绝。选定即开局，隐川先开口，`continue=talk`。用户通过 `POST /api/app/v1/readings/{id}/talk` 对话。问题含糊时澄清，最多 2 轮。
+3. 选阵：问题确认后 `GET /api/app/v1/readings/{id}/spread-choices` 返回普通牌阵，不带抽牌方式。`POST /api/app/v1/readings/{id}/spread` 不要带 `draw_mode`。确认后请用户自己抽牌。
 4. 解读：牌面固定后 `POST /api/app/v1/readings/{id}/interpret`。系统提示先用共用解牌底线，再拼本技能。先按牌面、牌位、正逆位解释，再按隐川说话。不得改牌。
-5. 追问：`POST /api/app/v1/readings/{id}/followups`，`continuation` 为 true。仍用本技能，只补一个必要缺口。回答拆成不超过四个短气泡，气泡之间用空行分隔。
+5. 追问：`POST /api/app/v1/readings/{id}/followups`，`continuation` 为 true。仍用本技能，只补一个必要缺口。一轮只回 1 条。会员正式局在解读后、每轮追问后可给出推荐追问。
 6. 管理端如果改了隐川的人设、语音、禁止或追问，技能仍是底稿，改过且与底稿不同的句子作为补充附在后面。不要据此新造第五位读者。

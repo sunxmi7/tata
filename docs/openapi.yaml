@@ -6528,6 +6528,7 @@ paths:
         复用检测草稿 id，把 skip_detect 置为 true；响应 continue=spread、stage=pending_spread。
         预设 source=preset 同样 skip_detect=true、continue=spread。
         登录用户的 normal / tarotist 在此按共享优先级扣 play；塔罗师首次可走 ai_trial。
+        type=tarotist 时 question 可空。选定塔罗师即开局，塔罗师先开口，continue=talk。用户通过 POST /readings/{id}/talk 对话澄清，问题确认后 continue=spread。若已有未完成的塔罗师局，再次创建会回到同一局。
         explore 不在此扣费（quota_outcome=deferred）。未登录不预扣（quota_outcome=anonymous）。
         额度不足时仍 code=0，记录保留，paywall 或 quota_cost_unconfigured 在 data 里，不编造单价。
       parameters:
@@ -6613,6 +6614,32 @@ paths:
                     code: 0
                     message: ""
                     data: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/app/v1/readings/{id}/talk:
+    post:
+      tags: [占卜解读]
+      operationId: appTarotistTalk
+      summary: 塔罗师对话
+      description: |
+        仅 type=tarotist 且 session_flow 的局可用。必须登录。
+        请求体 text 为用户这一句。问题确认后 continue=spread。抽牌前可以改口。
+      parameters:
+        - $ref: "#/components/parameters/Authorization"
+        - $ref: "#/components/parameters/PathId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text:
+                  type: string
+      responses:
+        "200":
+          description: data 为 Reading，并带 messages。
         "401":
           $ref: "#/components/responses/Unauthorized"
   /api/app/v1/readings/{id}/spread:
@@ -6709,7 +6736,7 @@ paths:
         未登录在延续追问时被拒绝。登录后按 followup:{turn} 扣费，不够则 QuotaBlockEnvelope，并把追问文本记在 resume_payload。
         每条解读追问次数受 quota_settings.followup_limit 限制（种子 5，null 不限制）；超限返回「本条解读追问已达上限」。
         含「别这样说」或「不舒服」会关掉照野调侃。模型失败不重复扣费。
-        普通占卜、今日、明日、探索的追问沿用原牌面续写，回答最多八段。只有原牌面确实缺一块信息时才出现补抽卡，并带 purpose。塔罗师追问仍最多四条，不套用这套补抽规则。年度运势没有追问补抽。
+        普通占卜、今日、明日、探索的追问沿用原牌面续写，回答最多八段。只有原牌面确实缺一块信息时才出现补抽卡，并带 purpose。塔罗师追问只回 1 条，不套用这套补抽规则。年度运势没有追问补抽。
       parameters:
         - $ref: "#/components/parameters/Authorization"
         - $ref: "#/components/parameters/PathId"

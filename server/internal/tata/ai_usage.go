@@ -244,6 +244,10 @@ func usageKindLabel(kind, task string) string {
 		return "牌阵推荐"
 	case "followup":
 		return "追问"
+	case "tarotist_session":
+		return "塔罗师对话"
+	case "tarotist_suggest":
+		return "塔罗师推荐追问"
 	case "yearly":
 		return "年运"
 	case "probe":

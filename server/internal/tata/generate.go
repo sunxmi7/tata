@@ -311,8 +311,10 @@ func scanReading(sc interface{ Scan(...any) error }) (map[string]any, error) {
 	var created, updated time.Time
 	var deleted *time.Time
 	var drawMode, themeKey, businessDate, targetDate string
-	var skipDetect bool
-	err := sc.Scan(&id, &userID, &typ, &question, &spreadID, &tarotistID, &status, &cards, &interpretation, &vendor, &model, &fail, &quota, &first, &created, &updated, &deleted, &drawMode, &themeKey, &businessDate, &targetDate, &skipDetect)
+	var skipDetect, sessionFlow bool
+	var clarifyRounds int
+	var suggestedSpreadID *int64
+	err := sc.Scan(&id, &userID, &typ, &question, &spreadID, &tarotistID, &status, &cards, &interpretation, &vendor, &model, &fail, &quota, &first, &created, &updated, &deleted, &drawMode, &themeKey, &businessDate, &targetDate, &skipDetect, &sessionFlow, &clarifyRounds, &suggestedSpreadID)
 	if err != nil {
 		return nil, err
 	}
@@ -328,6 +330,7 @@ func scanReading(sc interface{ Scan(...any) error }) (map[string]any, error) {
 		"quota_consumed": quota, "first_experience": first, "created_at": created, "updated_at": updated, "deleted_at": deleted,
 		"draw_mode": drawMode, "theme_key": themeKey, "business_date": businessDate, "target_date": targetDate,
 		"skip_detect": skipDetect, "progress": label, "continue": next,
+		"session_flow": sessionFlow, "clarify_rounds": clarifyRounds, "suggested_spread_id": suggestedSpreadID,
 	}
 	attachReadingPreview(item)
 	attachConversationMeta(item, "")
