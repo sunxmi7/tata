@@ -181,6 +181,7 @@ func (a *App) adminMenu(w http.ResponseWriter, r *http.Request) error {
 		{item{"Copy", "/copy", map[string]any{"title": "配置文案", "order": 7}}, adminModuleContent, false},
 		{item{"Campaign", "/campaign", map[string]any{"title": "活动", "order": 7}}, adminModuleContent, false},
 		{item{"Banner", "/banner", map[string]any{"title": "弹窗", "order": 8}}, adminModuleContent, false},
+		{item{"AppLaunch", "/app-launch", map[string]any{"title": "App 上线", "order": 8}}, adminModuleContent, false},
 		{item{"Reading", "/reading", map[string]any{"title": "占卜记录", "order": 9}}, adminModuleRecords, false},
 		{item{"Ledger", "/ledger", map[string]any{"title": "额度流水", "order": 10}}, adminModuleRecords, false},
 		{item{"Operator", "/operator", map[string]any{"title": "操作员", "order": 11}}, "", true},

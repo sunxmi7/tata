@@ -48,7 +48,7 @@ func adminModuleOf(path string) string {
 	}
 	head, _, _ := strings.Cut(p, "/")
 	switch head {
-	case "spreads", "cards", "card-settings", "tarotists", "copy", "banners", "push", "deck-products", "deck-unlocks", "android-download":
+	case "spreads", "cards", "card-settings", "tarotists", "copy", "banners", "push", "deck-products", "deck-unlocks", "android-download", "app-launch":
 		return adminModuleContent
 	case "vendors", "bindings", "quota-params", "workflow":
 		return adminModuleAI

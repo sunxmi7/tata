@@ -545,6 +545,19 @@ export interface AndroidDownload {
   can_write?: boolean;
 }
 
+export interface AppLaunch {
+  launched: boolean;
+  can_write?: boolean;
+}
+
+export function getAppLaunch() {
+  return requestClient.get<AppLaunch>('/app-launch');
+}
+
+export function updateAppLaunch(data: { launched: boolean }) {
+  return requestClient.put<AppLaunch>('/app-launch', data);
+}
+
 export function getAndroidDownload() {
   return requestClient.get<AndroidDownload>('/android-download');
 }

@@ -621,6 +621,7 @@ ERRORS = {
     "请指定用户": ("Specify a user", "ユーザーを指定してください", "사용자를 지정하세요"),
     "请标明是否延续原问题": ("Say whether this continues the original question", "元の質問の継続かどうかを指定してください", "원래 질문을 이어가는지 표시하세요"),
     "请求字段不正确": ("Request fields are invalid", "リクエスト項目が正しくありません", "요청 필드가 올바르지 않습니다"),
+    "请设置是否已上线": ("Set whether the app is launched", "アプリが公開済みかどうかを設定してください", "앱 출시 여부를 설정하세요"),
     "请选择图片": ("Choose an image", "画像を選んでください", "이미지를 선택하세요"),
     "请选择塔罗师": ("Choose a tarotist", "タロティストを選んでください", "타로티스트를 선택하세요"),
     "读取图片失败": ("Failed to read the image", "画像の読み取りに失敗しました", "이미지를 읽지 못했습니다"),

@@ -22,7 +22,7 @@ info:
     经 `decode` 的 JSON 会拒绝未知字段，失败文案为「请求字段不正确」。
 
     ## 鉴权
-    公开目录不需要 token：`GET /preset-questions`、`/spreads`、`/banners`、`/tarotists`、`/explore/topics`、`/campaigns`、`/campaigns/{id}`、`/help/*`、`/iap/skus`、`/iap/config`。创建占卜、额度、档案、今日一牌等仍要登录。其余需要登录（）的接口：在 **Headers** 加参数 `Authorization`，值写成 `Bearer <accessToken>`（Bearer 后面有一个空格）。不要放进请求体。
+    公开目录不需要 token：`GET /preset-questions`、`/spreads`、`/banners`、`/tarotists`、`/explore/topics`、`/campaigns`、`/campaigns/{id}`、`/help/*`、`/iap/skus`、`/iap/config`、`/launch`。创建占卜、额度、档案、今日一牌等仍要登录。其余需要登录（）的接口：在 **Headers** 加参数 `Authorization`，值写成 `Bearer <accessToken>`（Bearer 后面有一个空格）。不要放进请求体。
     Access token 为 HS256 JWT，`typ=access`；App 约 7 天过期，管理端约 2 小时过期。
     - App：`aud=app`。登录用户 `sub` 为 `app_users.id`。`role` 为空。
     - 管理端：`aud=admin`。`sub` 为 `operators.id`，`role` 为 `admin` 或 `readonly`。
@@ -96,7 +96,7 @@ tags:
   - name: 管理端登录
     description: 管理端登录、刷新、菜单与权限码。
   - name: 管理端内容
-    description: 牌阵、塔罗师、提示窗、图片上传、占卜记录、消息、功能心愿单、反馈意见、日历、工作流模拟。
+    description: 牌阵、塔罗师、提示窗、图片上传、占卜记录、消息、功能心愿单、反馈意见、日历、工作流模拟、App 上线开关。
   - name: 供应商
     description: 模型供应商与任务绑定。
   - name: 额度补发
@@ -5615,6 +5615,16 @@ components:
         code:
           type: string
           description: 邀请人 6 位 public_id。纯数字账号 id 无效。自己的码、不存在、或已经绑定过会失败。
+    AppLaunch:
+      type: object
+      additionalProperties: false
+      properties:
+        launched:
+          type: boolean
+          description: App 是否已经上线。未配置为 false。
+        can_write:
+          type: boolean
+          description: 仅管理端返回。当前账号能否改这个开关。
     ContactInfo:
       type: object
       additionalProperties: false
@@ -6401,6 +6411,29 @@ paths:
                         properties:
                           data:
                             $ref: "#/components/schemas/LegalDocs"
+                  - $ref: "#/components/schemas/ErrorEnvelope"
+  /api/app/v1/launch:
+    get:
+      tags: [登录绑定]
+      operationId: appLaunch
+      summary: App 是否已经上线
+      description: |
+        公开，不需要登录。返回管理端配置的上线开关。
+        值存在 app_config 的 app.launched，由管理端 PUT /api/admin/v1/app-launch 写入。
+        未配置或不是 true 时 data.launched 为 false。
+      responses:
+        "200":
+          description: data 为 AppLaunch。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/SuccessMeta"
+                      - type: object
+                        properties:
+                          data:
+                            $ref: "#/components/schemas/AppLaunch"
                   - $ref: "#/components/schemas/ErrorEnvelope"
   /api/app/v1/contact:
     get:
@@ -10240,6 +10273,62 @@ paths:
                         properties:
                           data:
                             type: object
+                  - $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/admin/v1/app-launch:
+    get:
+      tags: [管理端内容]
+      operationId: adminGetAppLaunch
+      summary: 读取 App 是否已经上线
+      parameters:
+        - $ref: "#/components/parameters/Authorization"
+      description: 内容模块可读。未配置时 launched 为 false。can_write 表示当前账号能否修改。
+      responses:
+        "200":
+          description: data 为 AppLaunch。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessMeta"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/AppLaunch"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    put:
+      tags: [管理端内容]
+      operationId: adminPutAppLaunch
+      summary: 设置 App 是否已经上线
+      parameters:
+        - $ref: "#/components/parameters/Authorization"
+      description: 内容模块可写才能改。请求体必须带 launched。改完后 App GET /api/app/v1/launch 立即读到新值。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [launched]
+              properties:
+                launched:
+                  type: boolean
+      responses:
+        "200":
+          description: 成功 data 为最新 AppLaunch；缺字段为 ErrorEnvelope。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/SuccessMeta"
+                      - type: object
+                        properties:
+                          data:
+                            $ref: "#/components/schemas/AppLaunch"
                   - $ref: "#/components/schemas/ErrorEnvelope"
         "401":
           $ref: "#/components/responses/Unauthorized"

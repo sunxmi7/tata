@@ -520,6 +520,7 @@ JSON 示例（1×1 png）：
 
 版本、分享、检查更新走客户端和静态资源。协议走 `GET /legal`。联系我们走公开接口，不用登录。
 
+- [ ] `GET /api/app/v1/launch` 返回 `data.launched`；未配置时为 false
 - [ ] `GET /api/app/v1/contact` 返回 `data.wechat_qr_url`；未配置时为 null
 - [ ] 契约里没有 /about、/version、/share
 

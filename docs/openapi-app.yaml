@@ -4,7 +4,7 @@
 # 服务地址默认 http://127.0.0.1:8080。需要登录的接口在 Headers 加 Authorization: Bearer <accessToken>。
 # 分组口径（2026-11-06）：tag 已按 Pixso 定稿「手机界面」总览（节点 619:7）的 UI 模块划分，
 #   导入 Apifox 后文件夹=UI 模块。共用接口（如 /quota、/uploads）挂到多个模块下。
-#   月度报告/年度运势已补只读接口；语言仍无专用 path。关于塔塔的联系我们见 GET /contact。
+#   月度报告/年度运势已补只读接口；语言仍无专用 path。关于塔塔的联系我们见 GET /contact，上线开关见 GET /launch。
 # 说明同时见 docs/README.md。
 openapi: 3.0.3
 info:
@@ -26,7 +26,7 @@ info:
 
     ## 鉴权
     没有匿名登录。
-    公开、不需要登录：`GET /preset-questions`、`/spreads`、`/explore/topics`、`/banners`、`/tarotists`、`/campaigns`、`/campaigns/{id}`、`/help/*`，以及 `GET/PUT /onboarding`、`POST /invites/open`。
+    公开、不需要登录：`GET /preset-questions`、`/spreads`、`/explore/topics`、`/banners`、`/tarotists`、`/campaigns`、`/campaigns/{id}`、`/help/*`、`GET /launch`，以及 `GET/PUT /onboarding`、`POST /invites/open`。
     未登录占卜不带 `Authorization`，用 `device_id`。创建、列表、详情、选阵、推荐、灵数、灵数补抽和对话记录可以这样调。请求里带了 `Authorization` 但令牌无效，返回 HTTP 401。
     解读、追问、删除、额度、档案、今日一牌必须登录。在 **Headers** 加 `Authorization: Bearer <accessToken>`（Bearer 后面有一个空格）。
     token 只来自邮箱验证码、微信或苹果登录的 `data.accessToken`。首次登录创建账号。不要放进请求体或 Query。
@@ -132,7 +132,7 @@ tags:
   - name: 语言
     description: 语言偏好不上云（Q-B2）。无 profile.locale，客户端本地保存，请求携带 Accept-Language / X-Language。
   - name: 关于塔塔
-    description: 联系我们返回客服微信二维码（GET /contact，公开）。版本、分享、检查更新仍由客户端与静态资源承载。用户协议与隐私政策见 GET /legal。
+    description: 联系我们返回客服微信二维码（GET /contact，公开）。App 是否已经上线见 GET /launch（公开）。版本、分享、检查更新仍由客户端与静态资源承载。用户协议与隐私政策见 GET /legal。
   - name: 我的小组件
     description: 桌面/锁屏小组件。首版纯客户端渲染（Q-B14），内容复用今日一牌 POST /daily，不单开同步 path。
 paths:
@@ -544,6 +544,29 @@ paths:
                         properties:
                           data:
                             $ref: '#/components/schemas/LegalDocs'
+                  - $ref: '#/components/schemas/ErrorEnvelope'
+  /api/app/v1/launch:
+    get:
+      tags: [关于塔塔]
+      operationId: appLaunch
+      summary: App 是否已经上线
+      description: |
+        公开，不需要登录。返回管理端配置的上线开关。
+        值存在 app_config 的 app.launched，由管理端 PUT /api/admin/v1/app-launch 写入。
+        未配置或不是 true 时 data.launched 为 false。
+      responses:
+        '200':
+          description: data 为 AppLaunch。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: '#/components/schemas/SuccessMeta'
+                      - type: object
+                        properties:
+                          data:
+                            $ref: '#/components/schemas/AppLaunch'
                   - $ref: '#/components/schemas/ErrorEnvelope'
   /api/app/v1/contact:
     get:
@@ -8719,6 +8742,13 @@ components:
         code:
           type: string
           description: 邀请人 6 位 public_id。纯数字账号 id 无效。
+    AppLaunch:
+      type: object
+      additionalProperties: false
+      properties:
+        launched:
+          type: boolean
+          description: App 是否已经上线。未配置为 false。
     ContactInfo:
       type: object
       additionalProperties: false

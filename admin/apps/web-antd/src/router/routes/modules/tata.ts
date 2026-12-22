@@ -93,6 +93,12 @@ const routes: RouteRecordRaw[] = [
         component: () => import('#/views/tata/android-download/index.vue'),
         meta: { icon: 'lucide:download', title: '安卓下载', authority: can('content') },
       },
+      {
+        name: 'TataAppLaunch',
+        path: '/tata/app-launch',
+        component: () => import('#/views/tata/app-launch/index.vue'),
+        meta: { icon: 'lucide:rocket', title: 'App 上线', authority: can('content') },
+      },
     ],
   },
   {
