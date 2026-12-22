@@ -3,7 +3,10 @@
 --
 -- 牌面不删：cards、deck_faces、decks，以及 uploads/cards、uploads/decks。
 -- 也不动：后台账号、牌阵、塔罗师、价位、额度参数、兑换码定义、帮助中心、活动、
---         预设问题、运营文案、供应商、广播站内信、操作审计、默认头像 /uploads/avatar-default.png。
+--         预设问题、运营文案、供应商、广播站内信、操作审计 audit_log、
+--         访问日志 access_logs、模型调用原文 ai_call_logs、默认头像 /uploads/avatar-default.png。
+-- access_logs / ai_call_logs 禁止 DELETE，触发器拦的是改和删行，不管业务表。
+-- 这两张是网安审计，不清。ai_call_logs 里仍有历史提问和回复，App 历史列表不读它。
 --
 -- 用户头像可以删。清库前先把本地头像路径收进临时表，脚本最后查出这些路径。
 -- 只删查询结果里的文件。远程 http(s) 地址删不了本地文件，默认头像不要删。
@@ -44,6 +47,8 @@ TRUNCATE
   ai_jobs,
   readings,
   device_experiences,
+  subscription_queue,
+  monthly_report_quotes,
   invite_grants,
   invite_rewards,
   invite_attributions,
@@ -63,6 +68,7 @@ TRUNCATE
   app_message_reads,
   monthly_report_saves,
   yearly_reports,
+  time_letters,
   user_deck_unlocks,
   user_devices,
   registration_gifts,

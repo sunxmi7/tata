@@ -146,6 +146,7 @@ SELECT id FROM readings WHERE user_id IN (SELECT id FROM _purge_users)`); err !=
 		`DELETE FROM monthly_report_saves WHERE user_id IN (SELECT id FROM _purge_users)`,
 		`DELETE FROM monthly_report_quotes WHERE user_id IN (SELECT id FROM _purge_users)`,
 		`DELETE FROM yearly_reports WHERE user_id IN (SELECT id FROM _purge_users)`,
+		`DELETE FROM time_letters WHERE user_id IN (SELECT id FROM _purge_users)`,
 		`DELETE FROM user_deck_unlocks WHERE user_id IN (SELECT id FROM _purge_users)`,
 		`DELETE FROM user_devices WHERE user_id IN (SELECT id FROM _purge_users)`,
 		`DELETE FROM registration_gifts WHERE user_id IN (SELECT id FROM _purge_users)`,

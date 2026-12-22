@@ -97,6 +97,9 @@ func (a *App) demoOpenAI(w http.ResponseWriter, r *http.Request) {
 	if quote, ok := demoMonthlyQuote(joined, lang); ok {
 		reply = quote
 	}
+	if letter, ok := demoTimeLetterReply(joined); ok {
+		reply = letter
+	}
 	usage := demoUsage(promptRunes, utf8.RuneCountInString(reply))
 	if req.Stream {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -147,6 +150,13 @@ func demoInterpretReply(lang, content string) string {
 	default:
 		return "【演示解读】牌面由业务固定，这里只解读，不改牌。\n" + content
 	}
+}
+
+func demoTimeLetterReply(prompt string) (string, bool) {
+	if !strings.Contains(prompt, "任务：时光来信") {
+		return "", false
+	}
+	return `{"title":"写给未来的你","paragraphs":["这是封存时写下的演示来信。","牌面保持固定，到期后再拆开阅读。"]}`, true
 }
 
 func demoMonthlyQuote(prompt, lang string) (string, bool) {

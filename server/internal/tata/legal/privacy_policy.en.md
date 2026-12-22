@@ -40,7 +40,9 @@ We collect a device ID to identify a device, determine eligibility for the new-u
 
 To provide tarot readings, AI tarot-reader conversations, fortune analysis and history services, we process the questions you submit, the spreads you select, card-draw results, AI-generated content and conversation records.
 
-To generate AI readings, we transmit relevant information to Qwen for processing. When you follow up with the AI Tarot Reader, the system also uses all tarot-reading and conversation records saved under your account as context for generating the response.
+When you use Time Letter, we store the note you write, the spread you select, the card-draw results and the generated letter. Before the open date, the note, cards and letter are not shown to you.
+
+To generate AI readings, we transmit relevant information to Qwen for processing. When you follow up with the AI Tarot Reader, the system also uses all tarot-reading and conversation records saved under your account as context for generating the response. To generate a Time Letter, we send only this letter’s note, seal date, open date, spread, positions, cards and orientations to Qwen, and we do not use other letters or other readings as context.
 
 **2.5 Transaction Information**
 
@@ -52,13 +54,13 @@ Except where you consent to Umeng mobile analytics as described in Section 4, TA
 
 **3. AI Models and Third-Party Processing**
 
-3.1 TATA uses Qwen models to provide AI-generated content for standard readings, exploration spreads, the AI Tarot Reader, annual forecasts and daily/tomorrow forecasts. The related AI data processing takes place in Mainland China.
+3.1 TATA uses Qwen models to provide AI-generated content for standard readings, exploration spreads, the AI Tarot Reader, annual forecasts, daily/tomorrow forecasts and Time Letter. The related AI data processing takes place in Mainland China.
 
 3.2 To generate AI results, we send the necessary questions, spreads, card-draw results, conversation content or historical context described in Section 2 to Qwen through an interface. Information you enter may contain personal information. Please do not submit identity-document numbers, financial-account details, detailed home addresses or sensitive information unrelated to the service.
 
 3.3 Under TATA’s current service arrangements, Qwen does not retain user inputs or generated responses sent by TATA and does not use such content for model training, evaluation or service improvement. If the service arrangements or data-processing practices change, we will update this Policy and seek renewed consent where required.
 
-3.4 TATA staff cannot view your tarot questions, AI conversations or generated content. We restrict access to relevant data through access-control measures.
+3.4 TATA staff cannot view your tarot questions, AI conversations, generated content, or the notes and letter text of Time Letter. We restrict access to relevant data through access-control measures.
 
 3.5 TATA uses Alibaba Cloud for backend cloud services, and the database is deployed independently by TATA. The official WeChat SDK is used for WeChat login, Sign in with Apple for Apple login, and Apple App Store in-app purchases and Alipay for payments. After you consent, the Umeng Mobile Analytics SDK (Android and iOS) is used to measure how TATA is used, as described in Section 4. Each provider processes necessary information within the scope of its services.
 

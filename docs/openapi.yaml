@@ -73,6 +73,8 @@ tags:
     description: 登录用户档案。改头像先 POST /uploads（folder=misc）再 PUT /profile 的 avatar_url。昵称与姓名同一列，PUT 可传 name 或 nickname。必须登录。
   - name: 占卜解读
     description: 占卜记录与仪式流程（检测、牌阵、洗牌、切牌、抽牌、解读、追问、工作流）。
+  - name: 时光来信
+    description: 首页时光来信。登录后可用，每人 3 次免费。服务端不存草稿，抽完牌提交即扣次。到期前锁定心事、牌面和来信正文。
   - name: 额度钻石
     description: 免费次数、邀请次数与会员统一额度。免费用户不展示额度余额；会员看 quota_remaining。
   - name: 购买
@@ -212,6 +214,67 @@ components:
         data:
           nullable: true
           description: 普通 writeErr 为 null。配额拦截、绑定冲突、今日一牌复用不用这个 schema。
+    TimeLetterSummary:
+      type: object
+      properties:
+        remaining: { type: integer, description: 剩余次数，0 到 3。 }
+        total: { type: integer, description: 固定 3。 }
+        can_create: { type: boolean }
+        openable_count: { type: integer }
+        business_date: { type: string }
+        min_open_date: { type: string, description: 明天的业务日。 }
+    TimeLetter:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        status: { type: string, enum: [CARDS_FIXED, GENERATING, FAILED_RETRYABLE, SEALED, OPENED] }
+        bucket: { type: string, enum: [waiting, openable, opened] }
+        status_label: { type: string }
+        open_date: { type: string }
+        sealed_date: { type: string, nullable: true }
+        business_date: { type: string }
+        locked: { type: boolean }
+        can_review: { type: boolean }
+        can_open: { type: boolean }
+        can_seal: { type: boolean }
+        can_abandon: { type: boolean, description: 固定 false。没有放弃接口。 }
+        heart: { type: string, nullable: true }
+        heart_max_runes: { type: integer }
+        spread_id: { type: integer, format: int64, nullable: true }
+        spread_name: { type: string, nullable: true }
+        positions: { nullable: true }
+        cards: { nullable: true }
+        letter:
+          type: object
+          nullable: true
+          properties:
+            title: { type: string }
+            paragraphs: { type: array, items: { type: string } }
+            sign: { type: string }
+        fail_reason: { type: string, nullable: true }
+        remaining: { type: integer }
+        deck_code: { type: string, nullable: true }
+        deck_back_url: { type: string, nullable: true }
+    TimeLetterPage:
+      type: object
+      properties:
+        items: { type: array, items: { type: object, additionalProperties: true } }
+        has_more: { type: boolean }
+        next_cursor: { type: integer, format: int64 }
+        limit: { type: integer }
+    TimeLetterCreateBody:
+      type: object
+      additionalProperties: false
+      required: [open_date, heart, spread_id, cards]
+      properties:
+        open_date: { type: string, description: YYYY-MM-DD，必须是未来业务日。 }
+        heart: { type: string, description: 去空白后 1 到 200 字。 }
+        spread_id: { type: integer, format: int64 }
+        cards:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
     BoolOK:
       allOf:
         - $ref: "#/components/schemas/SuccessMeta"
@@ -11443,3 +11506,188 @@ paths:
                           $ref: "#/components/schemas/CalendarItem"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/app/v1/time-letters/summary:
+    get:
+      tags: [首页, 时光来信]
+      operationId: appTimeLetterSummary
+      summary: 时光来信首页摘要
+      description: 必须登录。返回剩余次数、可否新建、可拆开封数和业务日。不并进 GET /quota。没有草稿字段。
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      responses:
+        '200':
+          description: data 为 TimeLetterSummary。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: '#/components/schemas/SuccessMeta'
+                      - type: object
+                        properties:
+                          data:
+                            $ref: '#/components/schemas/TimeLetterSummary'
+                  - $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/app/v1/time-letters/spread-choices:
+    get:
+      tags: [时光来信]
+      operationId: appTimeLetterSpreadChoices
+      summary: 按心事推荐牌阵
+      description: 必须登录。查询参数 heart 去空白后 1 到 200 字。本地匹配，不调模型。不返回 draw_modes。提交前日期、心事、牌阵、牌面都留在客户端。
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - name: heart
+          in: query
+          required: true
+          schema: { type: string }
+          description: 心事原文。
+      responses:
+        '200':
+          description: data.spreads 为推荐牌阵。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/SuccessMeta'
+                  - $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/app/v1/time-letters:
+    get:
+      tags: [时光来信]
+      operationId: appListTimeLetters
+      summary: 时光来信列表
+      description: 必须登录。游标分页，limit 默认 20、上限 100，before_id 为上一页最后一条 id。bucket 可选 waiting / openable / opened。只返回已提交信件。等待中列表不返回心事和牌名。
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - name: limit
+          in: query
+          schema: { type: integer }
+        - name: before_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: bucket
+          in: query
+          schema: { type: string, enum: [waiting, openable, opened] }
+      responses:
+        '200':
+          description: data 为 TimeLetterPage。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: '#/components/schemas/SuccessMeta'
+                      - type: object
+                        properties:
+                          data:
+                            $ref: '#/components/schemas/TimeLetterPage'
+                  - $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [时光来信]
+      operationId: appCreateTimeLetter
+      summary: 提交时光来信
+      description: 必须登录。一次提交 open_date、heart、spread_id、cards。open_date 必须是未来业务日。提交成功立刻扣 1 次并开始生成来信。App 轮询 GET /time-letters/{id}，直到 SEALED 或 FAILED_RETRYABLE。生成失败仍算这一次。服务端不存草稿。
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TimeLetterCreateBody'
+      responses:
+        '200':
+          description: data 为 TimeLetter。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: '#/components/schemas/SuccessMeta'
+                      - type: object
+                        properties:
+                          data:
+                            $ref: '#/components/schemas/TimeLetter'
+                  - $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/app/v1/time-letters/{id}:
+    get:
+      tags: [时光来信]
+      operationId: appGetTimeLetter
+      summary: 时光来信详情
+      description: 必须登录。等待中不返回心事、牌面、牌阵和来信。到期后未拆返回心事和牌面，不返回来信。已拆才返回 letter。生成中请轮询本接口。
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: data 为 TimeLetter。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: '#/components/schemas/SuccessMeta'
+                      - type: object
+                        properties:
+                          data:
+                            $ref: '#/components/schemas/TimeLetter'
+                  - $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/app/v1/time-letters/{id}/seal:
+    post:
+      tags: [时光来信]
+      operationId: appSealTimeLetter
+      summary: 重试生成来信
+      description: 提交后若生成失败或尚未开始，用本接口重试。立刻返回生成中详情。App 轮询 GET /time-letters/{id}。不再扣次，不能重抽。已封存再提交返回当前详情。请求体可空或 {}。
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: data 为 TimeLetter。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: '#/components/schemas/SuccessMeta'
+                      - type: object
+                        properties:
+                          data:
+                            $ref: '#/components/schemas/TimeLetter'
+                  - $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/app/v1/time-letters/{id}/open:
+    post:
+      tags: [时光来信]
+      operationId: appOpenTimeLetter
+      summary: 到期拆信
+      description: 已到期的 SEALED 写入 OPENED 并返回来信。已拆再提交返回原文，不重写。未到期失败，错误响应不带来信、心事、牌面。请求体可空或 {}。
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: data 为 TimeLetter。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: '#/components/schemas/SuccessMeta'
+                      - type: object
+                        properties:
+                          data:
+                            $ref: '#/components/schemas/TimeLetter'
+                  - $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'

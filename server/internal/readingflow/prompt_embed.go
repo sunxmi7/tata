@@ -25,3 +25,6 @@ var promptFollowup string
 
 //go:embed prompts/monthly_quote.md
 var promptMonthlyQuote string
+
+//go:embed prompts/time_letter.md
+var promptTimeLetter string

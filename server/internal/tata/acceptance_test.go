@@ -463,6 +463,14 @@ func asyncPollTarget(path string, data map[string]any) (kind, poll string) {
 		return "followup", strings.TrimSuffix(path, "/followups")
 	case strings.Contains(path, "/yearly-reports/") && strings.HasSuffix(path, "/generate"):
 		return "yearly", strings.TrimSuffix(path, "/generate")
+	case path == "/api/app/v1/time-letters":
+		id := asID(data["id"])
+		if id == 0 {
+			return "", ""
+		}
+		return "time_letter", fmt.Sprintf("/api/app/v1/time-letters/%d", id)
+	case strings.Contains(path, "/time-letters/") && strings.HasSuffix(path, "/seal"):
+		return "time_letter", strings.TrimSuffix(path, "/seal")
 	case strings.Contains(path, "/api/admin/v1/readings/") && strings.HasSuffix(path, "/retry"):
 		return "reading", strings.TrimSuffix(path, "/retry")
 	default:
@@ -478,6 +486,9 @@ func generationSettled(kind string, data map[string]any) bool {
 	case "yearly":
 		status, _ := data["report_status"].(string)
 		return status == "ready" || status == "failed"
+	case "time_letter":
+		status, _ := data["status"].(string)
+		return status == "SEALED" || status == "FAILED_RETRYABLE" || status == "OPENED"
 	case "followup":
 		msgs, _ := data["messages"].([]any)
 		for _, raw := range msgs {
@@ -500,6 +511,9 @@ func overlayGeneration(dst, src map[string]any) {
 		"theme_title", "theme_subtitle", "overview_title", "theme_body", "keywords", "advice", "letter",
 		"share_summary", "share_blessing", "energy",
 		"rhythm_cards", "house_cards", "domain_cards", "season_cards",
+		"bucket", "status_label", "locked", "can_review", "can_open", "can_seal", "can_abandon",
+		"heart", "cards", "remaining", "sealed_date", "spread_id", "spread_name", "positions",
+		"fail_reason", "open_date", "business_date",
 	} {
 		if v, ok := src[key]; ok {
 			dst[key] = v

@@ -4,9 +4,12 @@
 - **Apifox（App 端）**：[openapi-app.yaml](./openapi-app.yaml)
 - **完整契约（App + 管理端）**：[openapi.yaml](./openapi.yaml)
 - **App 会话话术**：[app-conversation.md](./app-conversation.md)
+- **时光来信（给 App）**：[app-time-letter.md](./app-time-letter.md)
 
 路径、方法、请求体和响应形状来自 `server/internal/tata/routes.go` 及对应 handler，只收录已注册的接口。  
 `design/` 下带日期的对照/PRD 清单是历史快照；若与上列契约冲突，以上列为准（见各文件文首补注）。
+
+2026-12-22：时光来信已注册 7 条 App 接口。App 接入说明见 [app-time-letter.md](./app-time-letter.md)。产品规则见 [design/prd-time-letter-2026-12-22.md](./design/prd-time-letter-2026-12-22.md)，字段与状态机见 [design/time-letter-contract-2026-12-22.md](./design/time-letter-contract-2026-12-22.md)。路径：`GET /time-letters/summary`、`GET /time-letters/spread-choices`、`GET/POST /time-letters`、`GET /time-letters/{id}`、`POST /time-letters/{id}/seal|open`。全部须登录。每人 3 次免费。服务端不存草稿，抽完牌提交即扣次。到期前锁定心事、牌面和来信。信件不进入 `GET /readings`、日历和 `GET /quota`。
 
 2026-10-28 起 App P0 壳层路径包括：`GET/PUT /api/app/v1/profile`（name/bio/avatar_url、account_display）、`GET /api/app/v1/explore/topics`（11 个探索主题、22 套牌阵）、`POST /api/app/v1/redeem`、`GET /api/app/v1/wallet/ledger`、`POST /api/app/v1/uploads`、`POST /api/app/v1/wishlist`、`POST /api/app/v1/feedback`、`GET/PUT /api/app/v1/notification-preferences`。额度账本的 UI 展示名为「额度」（`display_label`）。
 
@@ -20,7 +23,7 @@
 - **占卜列表分页**：`GET /api/app/v1/readings` 改为游标分页，支持 `limit`（默认 20、上限 100）、`before_id`（游标）、`type` 过滤，按 id 降序，返回 `ReadingPage`（`items/has_more/next_cursor/limit`）。
 - **错误码（有界）**：错误包络 `error_code` 供客户端按码分支，不随语言变化。`message` 按 `Accept-Language` / `X-Language` 读 `server/internal/tata/i18n/*.json`，缺省简体中文。已归类 `unauthorized`、`invalid_request_body`、`invalid_path_id`、`reading_not_found`、`reading_deleted`、`reading_forbidden`、`internal`；其余业务错误暂为空字符串，后续增量归类。
 
-App 路由现为 **76** 条（含公开 `GET /uploads/{name}`）、完整契约 **154** 条，与 `routes.go` 仍 1:1。管理端可查 `GET /api/admin/v1/wishlists`（功能心愿单）、`GET /api/admin/v1/feedback`（反馈意见）。
+`routes.go` 现注册 **198** 条，其中 App（含公开 `GET /uploads/{name}`）**96** 条。时光来信 7 条已写入 `openapi-app.yaml` 与 `openapi.yaml`。管理端可查 `GET /api/admin/v1/wishlists`（功能心愿单）、`GET /api/admin/v1/feedback`（反馈意见）。
 
 管理端兑换码：`GET/POST /api/admin/v1/redeem-codes`、`PUT /redeem-codes/{id}`。优先 `sku_code` 绑定 `iap_skus`（会员/额度包/年运/牌组，核销履约同 IAP）；亦可 `kind=quota`+`amount` 生成运营裸额度码。付费模块可写才能生成或停用。空码自动生成 `XXXX-XXXX`，App 仍走 `POST /api/app/v1/redeem` 核销。
 
@@ -83,7 +86,7 @@ PRD 1.0.4 对照（2026-11-21）：权益差最大，年运 12+4 已对齐。接
 
 在 Apifox 中选择 **导入 → OpenAPI**，选择本仓库的 `docs/openapi-app.yaml`（仅 App 端分组与路径）。完整契约（含管理端）见 `docs/openapi.yaml`，给后台对接使用，不要作为 App 导入源。
 
-**分组口径（2026-11-06）：** `openapi-app.yaml` 的 tag 按 Pixso 定稿「手机界面」`619:7` 的 UI 模块划分。导入 Apifox 后文件夹即 UI 模块：登录注册、首页、探索、我的中心、抽牌、牌阵界面、历史记录、日历记录、购买、会员中心、兑换码、参与活动、月度报告、年度运势、功能心愿单、帮助中心、反馈意见、通知设置、账号、语言、关于塔塔、我的小组件。共用接口（如 `GET /quota`、`POST /uploads`）会挂到多个模块下；`月度报告`、`年度运势` 已有专用 path。`语言` 仍为空分组（客户端本地保存）。`关于塔塔` 的联系我们走 `GET /contact`，返回客服微信二维码。App 是否已经上线走公开 `GET /launch`，由管理端「App 上线」开关写入。审核登录见配置 `review`。路径、方法、请求/响应形状与 `routes.go` 1:1。
+**分组口径（2026-11-06）：** `openapi-app.yaml` 的 tag 按 Pixso 定稿「手机界面」`619:7` 的 UI 模块划分。导入 Apifox 后文件夹即 UI 模块：登录注册、首页、探索、我的中心、抽牌、牌阵界面、历史记录、日历记录、购买、会员中心、兑换码、参与活动、月度报告、年度运势、功能心愿单、帮助中心、反馈意见、通知设置、账号、语言、关于塔塔、我的小组件、时光来信。共用接口（如 `GET /quota`、`POST /uploads`）会挂到多个模块下；`月度报告`、`年度运势` 已有专用 path。`语言` 仍为空分组（客户端本地保存）。`关于塔塔` 的联系我们走 `GET /contact`，返回客服微信二维码。App 是否已经上线走公开 `GET /launch`，由管理端「App 上线」开关写入。审核登录见配置 `review`。路径、方法、请求/响应形状与 `routes.go` 1:1。
 
 导入后把环境的服务地址设为 `http://127.0.0.1:8080`（`server/manifest/config/config.yaml` 里 `server.address` 的默认值）。公开目录（预设问题、牌阵、塔罗师、提示窗、活动、帮助）不用带 token。其余需要登录（）的接口在 **Headers** 加 `Authorization`，值 `Bearer <accessToken>`（登录返回的 token）。不要把 token 放进请求体。
 

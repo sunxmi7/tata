@@ -539,6 +539,13 @@ func (a *App) writeModelLog(ctx context.Context, task, user, prompt, reply, audi
 		errMsg = errMsg[:4000]
 	}
 	bill, _ := ctx.Value(aiBillKey{}).(aiBill)
+	if bill.Kind == "time_letter" {
+		user = "时光来信"
+		prompt = "时光来信"
+		if reply != "" {
+			reply = "时光来信"
+		}
+	}
 	traceID := traceFrom(ctx)
 	ip := ipFrom(ctx)
 	dbCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

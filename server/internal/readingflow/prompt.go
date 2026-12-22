@@ -24,6 +24,9 @@ const FollowupRulesVersion = "followup-rules-1.0.7"
 // MonthlyQuoteRulesVersion pins the one-sentence monthly note. Stats and focus stay deterministic.
 const MonthlyQuoteRulesVersion = "monthly-quote-1.0.2"
 
+// TimeLetterRulesVersion pins the sealed-letter rules. They are not part of the short-reading pack.
+const TimeLetterRulesVersion = "time-letter-1.0.0"
+
 const (
 	ModeNormal        = "normal"
 	ModeDailyToday    = "daily_today"
@@ -48,7 +51,7 @@ const recommendSystem = "你是塔塔的牌阵推荐。根据问题给出牌阵�
 var (
 	promptOnce sync.Once
 	promptPack struct {
-		common, normal, dailyToday, dailyTomorrow, explore, yearly, followup, monthlyQuote string
+		common, normal, dailyToday, dailyTomorrow, explore, yearly, followup, monthlyQuote, timeLetter string
 	}
 )
 
@@ -62,6 +65,7 @@ func loadPromptPack() {
 		promptPack.yearly = strings.TrimSpace(promptYearly)
 		promptPack.followup = strings.TrimSpace(promptFollowup)
 		promptPack.monthlyQuote = strings.TrimSpace(promptMonthlyQuote)
+		promptPack.timeLetter = strings.TrimSpace(promptTimeLetter)
 	})
 }
 
@@ -134,6 +138,16 @@ func YearlySystem() string {
 	b.WriteString(promptPack.yearly)
 	b.WriteString("\n\n规则版本：")
 	b.WriteString(YearlyRulesVersion)
+	return b.String()
+}
+
+// TimeLetterSystem is the sealed-letter rules. It does not include the short-reading pack.
+func TimeLetterSystem() string {
+	loadPromptPack()
+	var b strings.Builder
+	b.WriteString(promptPack.timeLetter)
+	b.WriteString("\n\n规则版本：")
+	b.WriteString(TimeLetterRulesVersion)
 	return b.String()
 }
 

@@ -737,12 +737,11 @@ ALTER TABLE yearly_reports DROP CONSTRAINT IF EXISTS yearly_reports_report_statu
 ALTER TABLE yearly_reports ADD CONSTRAINT yearly_reports_report_status_chk
   CHECK (report_status IN ('pending','generating','ready','failed'));
 -- 一期订单骨架：uuid / channel / pending 建单 / 环境 / 验单权威源。兑换码与补发不写本表。
--- reading_grant/credited_readings 仅作升级兼容；unifyPaymentCatalog 会迁入 quota 后删除。
-ALTER TABLE iap_skus ADD COLUMN IF NOT EXISTS reading_grant INT;
+-- 旧库若还留着 reading_grant/credited_readings，unifyPaymentCatalog 会迁入 quota 后删除。
+-- 不要在这里再 ADD 这两列，否则每次启动都会加列再删列，把 dropped column 堆到 1600 上限。
 ALTER TABLE iap_skus ADD COLUMN IF NOT EXISTS actual_quota INT;
 ALTER TABLE iap_skus DROP CONSTRAINT IF EXISTS iap_skus_actual_quota_chk;
 ALTER TABLE iap_skus ADD CONSTRAINT iap_skus_actual_quota_chk CHECK (actual_quota IS NULL OR actual_quota > 0);
-ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS credited_readings INT;
 ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS uuid TEXT NOT NULL DEFAULT '';
 ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT '';
 ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT '';
@@ -930,6 +929,32 @@ CREATE TABLE IF NOT EXISTS ai_jobs (
 );
 CREATE INDEX IF NOT EXISTS ai_jobs_reading_kind_idx ON ai_jobs (reading_id, kind, id DESC);
 CREATE INDEX IF NOT EXISTS ai_jobs_yearly_idx ON ai_jobs (user_id, yearly_year, kind, id DESC);
+ALTER TABLE ai_jobs ADD COLUMN IF NOT EXISTS time_letter_id BIGINT;
+CREATE INDEX IF NOT EXISTS ai_jobs_time_letter_idx ON ai_jobs (time_letter_id, kind, id DESC);
+CREATE TABLE IF NOT EXISTS time_letters (
+  id BIGSERIAL PRIMARY KEY,
+  user_id BIGINT NOT NULL,
+  status TEXT NOT NULL,
+  open_date TEXT NOT NULL,
+  sealed_date TEXT NOT NULL DEFAULT '',
+  heart TEXT NOT NULL DEFAULT '',
+  spread_id BIGINT,
+  spread_name TEXT NOT NULL DEFAULT '',
+  cards TEXT,
+  deck_code TEXT NOT NULL DEFAULT '',
+  letter_title TEXT NOT NULL DEFAULT '',
+  letter_paragraphs TEXT NOT NULL DEFAULT '',
+  letter_sign TEXT NOT NULL DEFAULT '',
+  letter_lang TEXT NOT NULL DEFAULT '',
+  fail_reason TEXT,
+  quota_consumed BOOLEAN NOT NULL DEFAULT FALSE,
+  opened_at TIMESTAMPTZ,
+  abandoned_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS time_letters_user_idx ON time_letters (user_id, id DESC);
+DROP INDEX IF EXISTS time_letters_one_draft_idx;
 CREATE TABLE IF NOT EXISTS ai_usages (
   id BIGSERIAL PRIMARY KEY,
   user_id BIGINT,
