@@ -375,6 +375,11 @@ func (a *App) yearlyUnlockPrice(ctx context.Context) (any, any, error) {
 }
 
 func (a *App) hasYearSubscription(ctx context.Context, uid int64) (bool, error) {
+	if review, err := isReviewUser(ctx, a.Store, uid); err != nil {
+		return false, err
+	} else if review {
+		return true, nil
+	}
 	var n int
 	err := a.Store.QueryRow(ctx, `SELECT count(*) FROM subscriptions
 		WHERE user_id=$1 AND sku_kind='year' AND status='active' AND expires_at > now()

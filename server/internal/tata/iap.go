@@ -266,12 +266,17 @@ func (a *App) appIAPSKUs(w http.ResponseWriter, r *http.Request) error {
 	uid, _ := a.appActor(r)
 	member := false
 	yearSub := false
+	review := false
 	if uid > 0 {
 		member, err = hasActiveMembership(r.Context(), a.Store, uid)
 		if err != nil {
 			return err
 		}
 		yearSub, err = a.hasYearSubscription(r.Context(), uid)
+		if err != nil {
+			return err
+		}
+		review, err = isReviewUser(r.Context(), a.Store, uid)
 		if err != nil {
 			return err
 		}
@@ -286,7 +291,7 @@ func (a *App) appIAPSKUs(w http.ResponseWriter, r *http.Request) error {
 			continue
 		}
 		// 年卡免费解锁年运，目录里不卖 yearly_unlock。月卡和非会员都能看到并购买。
-		if k == iapKindYearlyUnlock && yearSub {
+		if k == iapKindYearlyUnlock && yearSub && !review {
 			continue
 		}
 		item["unit"] = "quota"
@@ -1809,6 +1814,11 @@ func quotaView(ctx context.Context, q rowQuery, uid int64) (map[string]any, erro
 	pendingKind, pendingExp, err := loadPendingUpgrade(ctx, q, uid)
 	if err != nil {
 		return nil, err
+	}
+	if review, rerr := isReviewUser(ctx, q, uid); rerr != nil {
+		return nil, rerr
+	} else if review {
+		quota = reviewQuotaDisplay
 	}
 	if member {
 		label := membershipTypeLabel(kind)

@@ -83,6 +83,9 @@ func (a *App) canCallDetectModel(ctx context.Context) bool {
 	if bill.UserID == 0 {
 		return true
 	}
+	if review, err := isReviewUser(ctx, a.Store, bill.UserID); err == nil && review {
+		return true
+	}
 	on, err := tokenBillingOn(ctx, a.Store)
 	if err != nil || !on {
 		return true

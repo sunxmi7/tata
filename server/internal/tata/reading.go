@@ -314,6 +314,10 @@ func (a *App) appLogin(w http.ResponseWriter, r *http.Request) {
 		fail(email, "邮箱不正确")
 		return
 	}
+	if err := a.releaseReviewIdentity(r.Context(), email); err != nil {
+		fail(email, "邮箱登录失败")
+		return
+	}
 	if err := a.matchEmailCode(r.Context(), "login", email, req.Code); err != nil {
 		fail(email, err.Error())
 		return
@@ -676,6 +680,17 @@ func (a *App) appQuota(w http.ResponseWriter, r *http.Request) error {
 	if followupReady {
 		followup = followupLimit
 	}
+	review := false
+	if uid > 0 {
+		review, err = isReviewUser(r.Context(), a.Store, uid)
+		if err != nil {
+			return err
+		}
+		if review {
+			subPrompt = false
+			followup = nil
+		}
+	}
 	out := map[string]any{
 		"cycle":                        cycle,
 		"is_member":                    member,
@@ -700,6 +715,9 @@ func (a *App) appQuota(w http.ResponseWriter, r *http.Request) error {
 		quota, total, qerr := loadQuotaProgress(r.Context(), a.Store, uid)
 		if qerr != nil {
 			return qerr
+		}
+		if review {
+			quota, total = reviewQuotaSnapshot()
 		}
 		out["membership"] = map[string]any{
 			"sku_kind": memberKind, "status": "active", "expires_at": memberExp,

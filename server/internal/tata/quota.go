@@ -120,6 +120,16 @@ func settleSharedQuota(ctx context.Context, tx Tx, opts chargeOpts) (quotaDecisi
 	if opts.UserID == 0 {
 		return quotaDecision{Status: quotaAnon, Message: paywallNeedLogin}, nil
 	}
+	if review, err := isReviewUser(ctx, tx, opts.UserID); err != nil {
+		return quotaDecision{}, err
+	} else if review {
+		if opts.ChargeKey == chargeKeyPlay {
+			if _, err := tx.Exec(ctx, `UPDATE readings SET quota_settled=true, updated_at=now() WHERE id=$1`, opts.ReadingID); err != nil {
+				return quotaDecision{}, err
+			}
+		}
+		return quotaDecision{Status: quotaCharged, Continue: true}, nil
+	}
 	// Interpret / spread settle must grant pending registration gifts itself.
 	// App GET /quota is display-only and must not be required before charging.
 	if err := ensureRegistrationGift(ctx, tx, opts.UserID); err != nil {
@@ -238,6 +248,11 @@ func chargeComplimentary(ctx context.Context, tx Tx, opts chargeOpts, blocked st
 }
 
 func chargeMemberQuota(ctx context.Context, tx Tx, opts chargeOpts) (quotaDecision, error) {
+	if review, err := isReviewUser(ctx, tx, opts.UserID); err != nil {
+		return quotaDecision{}, err
+	} else if review {
+		return quotaDecision{Status: quotaCharged, Continue: true}, nil
+	}
 	if on, err := tokenBillingOn(ctx, tx); err != nil {
 		return quotaDecision{}, err
 	} else if on && tokenAuthorizedKey(opts.ChargeKey) {
@@ -390,6 +405,11 @@ func hasActiveYearMembership(ctx context.Context, q rowQuery, uid int64) (bool, 
 }
 
 func loadActiveMembership(ctx context.Context, q rowQuery, uid int64) (kind string, exp time.Time, auto sql.NullBool, ok bool, err error) {
+	if review, rerr := isReviewUser(ctx, q, uid); rerr != nil {
+		return "", time.Time{}, sql.NullBool{}, false, rerr
+	} else if review {
+		return "year", time.Now().Add(reviewMembershipTTL), sql.NullBool{Bool: false, Valid: true}, true, nil
+	}
 	err = q.QueryRow(ctx, `SELECT sku_kind, expires_at, auto_renew FROM subscriptions
 		WHERE user_id=$1 AND status='active' AND expires_at > now() AND merge_state NOT IN ('superseded','expired')
 		ORDER BY CASE sku_kind WHEN 'year' THEN 0 ELSE 1 END, expires_at DESC LIMIT 1`, uid).Scan(&kind, &exp, &auto)
@@ -1492,6 +1512,11 @@ func tokenBillingOn(ctx context.Context, ex execer) (bool, error) {
 // settleFollowupQuota keeps follow-up free until token billing is on.
 // Members then need a positive pool to start; the model usage charges afterwards.
 func settleFollowupQuota(ctx context.Context, tx Tx, opts chargeOpts) (quotaDecision, error) {
+	if review, err := isReviewUser(ctx, tx, opts.UserID); err != nil {
+		return quotaDecision{}, err
+	} else if review {
+		return quotaDecision{Continue: true}, nil
+	}
 	on, err := tokenBillingOn(ctx, tx)
 	if err != nil || !on {
 		return quotaDecision{Continue: true}, err
@@ -1550,6 +1575,12 @@ func authorizeMemberTokens(ctx context.Context, tx Tx, opts chargeOpts) (quotaDe
 // membership and is not settled here.
 func (a *App) settleTokenUsage(ctx context.Context, bill aiBill, prompt, completion, total int) {
 	if bill.UserID == 0 || bill.ChargeKey == "" || !tokenBilledKind(bill.Kind) {
+		return
+	}
+	if review, err := isReviewUser(ctx, a.Store, bill.UserID); err != nil {
+		log.Printf("token quota: %v", err)
+		return
+	} else if review {
 		return
 	}
 	per, on, err := loadTokensPerQuota(ctx, a.Store)
@@ -1880,6 +1911,15 @@ func loadFollowupLimit(ctx context.Context, ex execer) (int, bool, error) {
 // enforceFollowupLimit caps new follow-up turns on a reading.
 // reading_messages only stores follow-ups; the original question is readings.question.
 func enforceFollowupLimit(ctx context.Context, ex execer, readingID, turn int64) error {
+	var uid int64
+	if err := ex.QueryRow(ctx, `SELECT COALESCE(user_id,0) FROM readings WHERE id=$1`, readingID).Scan(&uid); err != nil {
+		return err
+	}
+	if review, err := isReviewUser(ctx, ex, uid); err != nil {
+		return err
+	} else if review {
+		return nil
+	}
 	limit, ok, err := loadFollowupLimit(ctx, ex)
 	if err != nil || !ok {
 		return err
@@ -1960,6 +2000,11 @@ func playCover(ctx context.Context, tx Tx, opts chargeOpts) (string, error) {
 	}
 	if already {
 		return "done", nil
+	}
+	if review, err := isReviewUser(ctx, tx, opts.UserID); err != nil {
+		return "", err
+	} else if review {
+		return "now", nil
 	}
 	if err := ensureRegistrationGift(ctx, tx, opts.UserID); err != nil {
 		return "", err

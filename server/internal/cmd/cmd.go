@@ -92,6 +92,19 @@ var Main = gcmd.Command{
 		} else {
 			g.Log().Info(ctx, "mail smtp disabled (unconfigured); email codes will not send")
 		}
+		tata.SetReviewAccount(tata.ReviewAccount{
+			Enabled: g.Cfg().MustGet(ctx, "review.enabled").Bool(),
+			Email:   g.Cfg().MustGet(ctx, "review.email").String(),
+			Code:    g.Cfg().MustGet(ctx, "review.code").String(),
+		})
+		if err = store.EnsureReviewUser(ctx); err != nil {
+			return err
+		}
+		if g.Cfg().MustGet(ctx, "review.enabled").Bool() {
+			g.Log().Infof(ctx, "review account enabled email=%s", strings.ToLower(strings.TrimSpace(g.Cfg().MustGet(ctx, "review.email").String())))
+		} else {
+			g.Log().Info(ctx, "review account disabled")
+		}
 		app.WeChat = tata.NewWeChatClient(tata.WeChatConfig{
 			Enabled:   g.Cfg().MustGet(ctx, "wechat.enabled").Bool(),
 			AppID:     g.Cfg().MustGet(ctx, "wechat.appId").String(),

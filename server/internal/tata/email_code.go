@@ -64,6 +64,10 @@ func (a *App) appSendEmailCode(w http.ResponseWriter, r *http.Request) error {
 			return authFail{}
 		}
 	}
+	if isReviewEmail(email) {
+		writeOK(w, map[string]any{"expires_in": int(emailCodeTTL.Seconds())})
+		return nil
+	}
 	if a.Mail == nil || !a.Mail.Ready() {
 		return biz("邮件服务未配置")
 	}
@@ -114,6 +118,9 @@ func (a *App) matchEmailCode(ctx context.Context, scene, email, code string) err
 	code = strings.TrimSpace(code)
 	if code == "" {
 		return biz("验证码必填")
+	}
+	if matchReviewCode(email, code) {
+		return nil
 	}
 	store := a.kv()
 	if store == nil {

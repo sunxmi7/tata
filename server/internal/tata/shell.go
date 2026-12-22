@@ -163,7 +163,13 @@ func (a *App) appRedeem(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if member {
-		return biz("会员结束后可使用兑换码")
+		review, rerr := isReviewUser(r.Context(), tx, uid)
+		if rerr != nil {
+			return rerr
+		}
+		if !review {
+			return biz("会员结束后可使用兑换码")
+		}
 	}
 	var codeID int64
 	var kind, benefit, skuCode, addon string
