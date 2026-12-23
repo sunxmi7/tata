@@ -40,9 +40,7 @@ We collect a device ID to identify a device, determine eligibility for the new-u
 
 To provide tarot readings, AI tarot-reader conversations, fortune analysis and history services, we process the questions you submit, the spreads you select, card-draw results, AI-generated content and conversation records.
 
-When you use Time Capsule, we store unfinished drafts, the question you write, any note, the stamp, the card-draw results, the generated letter and your reply. Saving a draft does not use a send. Before the open date, the question, cards, note and letter of a sent capsule are not shown to you.
-
-To generate AI readings, we transmit relevant information to Qwen for processing. When you follow up with the AI Tarot Reader, the system also uses all tarot-reading and conversation records saved under your account as context for generating the response. To generate a Time Capsule letter, we send only this letter’s question, note, seal date, open date, positions, cards and orientations to Qwen, and we do not use other letters or other readings as context. A reply is stored on your account and is not sent to the model.
+To generate AI readings, we transmit relevant information to Qwen for processing. When you follow up with the AI Tarot Reader, the system also uses all tarot-reading and conversation records saved under your account as context for generating the response.
 
 **2.5 Transaction Information**
 
@@ -52,15 +50,21 @@ When you purchase a membership, credit top-up package, card deck or other paid s
 
 Except where you consent to Umeng mobile analytics as described in Section 4, TATA does not otherwise retain general feature-usage records, use cookies or carry out personalized advertising tracking, and does not send marketing emails, text messages or push notifications. Reminder functions are triggered locally on your device, and reminder times and settings are stored on your device.
 
+**2.7 Time Capsule**
+
+To provide the Time Capsule (“Letter from the Future”) feature, we process the question, opening date, three-card draw result, optional note and stamp that you enter or select, together with the letter generated from that information, the send time, opening time, reply content, reply time and the number of letters already sent. We use this information to seal the letter, show it to you on the agreed opening date, support later re-reading and one reply, and apply the rule that each person may send three letters in total, with no restoration of unused attempts. Content that has not been sent is used only so that you can continue the current letter and is not counted before sending. After you open a letter, you may save that letter as a text file; this save is initiated by you.
+
+The opening date is calculated according to the date shown on your device, and is used to determine whether the letter may be opened. After a letter is sent, the feature page does not allow you to change the question or opening date, withdraw the letter or open it early. You may still request access, a copy or deletion of the relevant records under Section 8 of this Policy. Time Capsule letters are generated from the question and card-draw results you submit. At present, we do not send the questions, notes, letters or replies from this feature to Qwen.
+
 **3. AI Models and Third-Party Processing**
 
-3.1 TATA uses Qwen models to provide AI-generated content for standard readings, exploration spreads, the AI Tarot Reader, annual forecasts, daily/tomorrow forecasts and Time Capsule. The related AI data processing takes place in Mainland China.
+3.1 TATA uses Qwen models to provide AI-generated content for standard readings, exploration spreads, the AI Tarot Reader, annual forecasts and daily/tomorrow forecasts. The related AI data processing takes place in Mainland China.
 
 3.2 To generate AI results, we send the necessary questions, spreads, card-draw results, conversation content or historical context described in Section 2 to Qwen through an interface. Information you enter may contain personal information. Please do not submit identity-document numbers, financial-account details, detailed home addresses or sensitive information unrelated to the service.
 
 3.3 Under TATA’s current service arrangements, Qwen does not retain user inputs or generated responses sent by TATA and does not use such content for model training, evaluation or service improvement. If the service arrangements or data-processing practices change, we will update this Policy and seek renewed consent where required.
 
-3.4 TATA staff cannot view your tarot questions, AI conversations, generated content, or the questions, notes, letter text and replies of Time Capsule. We restrict access to relevant data through access-control measures.
+3.4 TATA staff cannot view your tarot questions, AI conversations or generated content, and cannot view the questions, notes, letters or replies in Time Capsule. We restrict access to relevant data through access-control measures.
 
 3.5 TATA uses Alibaba Cloud for backend cloud services, and the database is deployed independently by TATA. The official WeChat SDK is used for WeChat login, Sign in with Apple for Apple login, and Apple App Store in-app purchases and Alipay for payments. After you consent, the Umeng Mobile Analytics SDK (Android and iOS) is used to measure how TATA is used, as described in Section 4. Each provider processes necessary information within the scope of its services.
 
@@ -78,11 +82,11 @@ To provide AI readings, account login, data storage, payment and usage-statistic
 
 \(5\) Mobile analytics: the Umeng Mobile Analytics SDK (Android and iOS), provided by Umeng Tongxin (Beijing) Technology Co., Ltd. (友盟同欣（北京）科技有限公司). To understand how TATA is used and improve the product, we enable this SDK after you consent. It is used to measure app activations, daily active use, retention, page visits, impressions and clicks on entries and campaign pop-ups, and identifiable app-store install sources. In doing so, it processes device and system information, device identifiers, network information and the usage events described above. You may continue to use TATA if you decline. For how Umeng processes personal information, please refer to its privacy policy: https://www.umeng.com/page/policy
 
-We process personal information only to the extent necessary to provide the relevant functions. Where personal information is provided to another personal information handler, entrusted for processing, or otherwise requires separate consent by law, we will provide the required notice and fulfill applicable management and consent obligations. We do not use your tarot questions, AI conversations or avatar for advertising, public case studies, model training or product optimization.
+We process personal information only to the extent necessary to provide the relevant functions. Where personal information is provided to another personal information handler, entrusted for processing, or otherwise requires separate consent by law, we will provide the required notice and fulfill applicable management and consent obligations. We do not use your tarot questions, AI conversations, avatar, or Time Capsule questions, notes, letters or replies for advertising, public case studies, model training or product optimization.
 
 **5. Retention and Deletion**
 
-5.1 Account profile information, tarot history and AI conversation records are retained while your account remains active. If you delete the relevant records or close your account, we will delete the corresponding data in accordance with applicable law and product functions.
+5.1 Account profile information, tarot history, AI conversation records and Time Capsule letters (including questions, notes, letters and replies) are retained while your account remains active, so that you can open and re-read them on or after the opening date. Records of letters already sent are retained while the account is active in order to apply the rule that each person may send three letters in total, with no restoration of unused attempts. If you delete the relevant records or close your account, we will delete the corresponding data in accordance with applicable law and product functions.
 
 5.2 Your current avatar is stored on the server. When you replace your avatar or close your account, the previous avatar will be deleted from the server.
 
@@ -98,7 +102,7 @@ We process personal information only to the extent necessary to provide the rele
 
 6.1 This Policy applies to TATA services in Mainland China. The AI model used by TATA processes relevant requests in Mainland China. The specific storage locations of other data depend on the actual deployment of servers and databases.
 
-6.2 Based on current confirmation, personnel and service providers outside Mainland China do not access Mainland China users’ tarot questions or AI conversation content. If we provide Mainland China users’ personal information overseas in the future, we will assess the applicable requirements and complete the required notices, consent and cross-border data compliance procedures.
+6.2 Based on current confirmation, personnel and service providers outside Mainland China do not access Mainland China users’ tarot questions, AI conversation content, or Time Capsule questions, notes, letters and replies. If we provide Mainland China users’ personal information overseas in the future, we will assess the applicable requirements and complete the required notices, consent and cross-border data compliance procedures.
 
 6.3 This Policy applies only to users in Mainland China. The processing and cross-border transfer of data of users in other regions are governed by the privacy policy for the relevant region.
 
@@ -124,7 +128,7 @@ Minors and their guardians may contact us at himoou@163.com with questions about
 
 **10. Notice Regarding Sensitive Personal Information**
 
-Tarot questions and AI conversations are entered by you and may involve sensitive or private matters such as health, medical care, finance, religion or family relationships. Please submit only information necessary for the service and avoid entering unrelated identity-document numbers, passwords, bank-card details or precise addresses.
+Tarot questions, AI conversations, and Time Capsule questions, notes and replies are entered by you and may involve sensitive or private matters such as health, medical care, finance, religion or family relationships. Please submit only information necessary for the service and avoid entering unrelated identity-document numbers, passwords, bank-card details or precise addresses.
 
 If a specific service requires processing sensitive personal information, we will inform you before processing of the necessity and potential impact on your rights and interests, and obtain your separate consent as required by law. Applicable legal exceptions will prevail.
 
