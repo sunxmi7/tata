@@ -4708,7 +4708,7 @@ paths:
       tags: [时光胶囊]
       operationId: appListTimeLetters
       summary: 时光胶囊信箱
-      description: 必须登录。固定返回 3 个位置。空位 mailbox_status=empty。草稿位置 mailbox_status=draft，返回尚未寄出的问题、日期和牌面。已寄出位置在拆信前不返回问题、留言、邮票、牌面和来信。已拆位置带回看内容，供再次阅读和回信。items 只含已寄出信件。没有详情轮询接口。
+      description: 必须登录。固定返回 3 个位置。空位 mailbox_status=empty。草稿位置 mailbox_status=draft，返回尚未寄出的问题、日期和牌面。已寄出位置在拆信前不返回问题、留言、邮票、牌面和来信。已拆位置带回看内容，供再次阅读和回信。items 只含已寄出信件。
       parameters:
         - $ref: '#/components/parameters/Authorization'
       responses:
@@ -4731,7 +4731,7 @@ paths:
       tags: [时光胶囊]
       operationId: appCreateTimeLetter
       summary: 寄出时光胶囊
-      description: 必须登录。一次提交 slot、open_date、question、cards，可选 note、stamp。open_date 必须是明天或之后的日历日。cards 必须正好 3 张。该位置若已有草稿，提交会把草稿寄出。提交成功立刻扣 1 次，信件进入封存中。来信由服务端后台写完。App 不要轮询，也不要处理失败重试。不要传 spread_id。
+      description: 必须登录。一次提交 slot、open_date、question、cards，可选 note、stamp。open_date 必须是明天或之后的日历日。cards 必须正好 3 张。该位置若已有草稿，提交会把草稿寄出。提交成功立刻扣 1 次，信件进入封存中。来信由服务端后台写完。
       parameters:
         - $ref: '#/components/parameters/Authorization'
       requestBody:
@@ -4971,10 +4971,13 @@ components:
         note: { type: string, nullable: true }
         stamp: { type: integer, nullable: true }
         stamp_name: { type: string, nullable: true }
+        spread_name: { type: string, nullable: true, description: 仅已拆信有值。 }
+        positions: { nullable: true, description: 仅已拆信有值。 }
         cards: { nullable: true }
         letter: { nullable: true }
         reply: { type: string, nullable: true }
         replied_at: { type: string, nullable: true }
+        can_review: { type: boolean, description: 仅已拆信为 true。 }
     TimeLetter:
       type: object
       properties:
@@ -4992,11 +4995,8 @@ components:
         can_review: { type: boolean, description: 仅已拆信为 true。 }
         can_open: { type: boolean }
         can_reply: { type: boolean }
-        can_abandon: { type: boolean, description: 固定 false。没有放弃接口。 }
         question: { type: string, nullable: true }
-        heart: { type: string, nullable: true, description: 与 question 相同，兼容旧字段名。 }
         question_max_runes: { type: integer }
-        heart_max_runes: { type: integer }
         note: { type: string, nullable: true }
         note_max_runes: { type: integer }
         reply_max_runes: { type: integer }

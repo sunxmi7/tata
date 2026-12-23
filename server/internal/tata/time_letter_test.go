@@ -136,6 +136,15 @@ func TestTimeLetterContract(t *testing.T) {
 	if sealed["days_left"] != float64(1) {
 		t.Fatalf("days left after submit: %#v", sealed)
 	}
+	if _, ok := sealed["heart"]; ok {
+		t.Fatalf("submit still returns heart: %#v", sealed)
+	}
+	if _, ok := sealed["can_abandon"]; ok {
+		t.Fatalf("submit still returns can_abandon: %#v", sealed)
+	}
+	if _, ok := sealed["heart_max_runes"]; ok {
+		t.Fatalf("submit still returns heart_max_runes: %#v", sealed)
+	}
 	if _, raw := doCall(t, ts, token, http.MethodGet, fmt.Sprintf("/api/app/v1/time-letters/%d", id), nil); !strings.Contains(string(raw), "404") {
 		t.Fatalf("detail still exposed: %s", raw)
 	}
@@ -231,6 +240,12 @@ func TestTimeLetterContract(t *testing.T) {
 	}
 	if opened["can_reply"] != true {
 		t.Fatalf("can_reply: %#v", opened)
+	}
+	if _, ok := opened["heart"]; ok {
+		t.Fatalf("open still returns heart: %#v", opened)
+	}
+	if _, ok := opened["can_abandon"]; ok {
+		t.Fatalf("open still returns can_abandon: %#v", opened)
 	}
 	review := listOne(t, ts, token, "/api/app/v1/time-letters")["slots"].([]any)[0].(map[string]any)
 	if review["letter"] == nil || review["question"] == nil || review["mailbox_status"] != "read" {

@@ -604,7 +604,7 @@ func (a *App) timeLetterSlots(r *http.Request, uid int64) ([]map[string]any, err
 			if err != nil {
 				return nil, err
 			}
-			for _, key := range []string{"question", "heart", "note", "stamp", "stamp_name", "spread_name", "positions", "cards", "letter", "reply", "replied_at", "can_review"} {
+			for _, key := range []string{"question", "note", "stamp", "stamp_name", "spread_name", "positions", "cards", "letter", "reply", "replied_at", "can_review"} {
 				view[key] = detail[key]
 			}
 		}
@@ -679,7 +679,6 @@ func (a *App) timeLetterDraftView(r *http.Request, row *timeLetterRow) map[strin
 		"continue_action": timeLetterContinueAction(step),
 		"draft_step":      step,
 		"question":        emptyAsNil(row.Heart),
-		"heart":           emptyAsNil(row.Heart),
 		"note":            emptyAsNil(row.Note),
 		"stamp":           row.Stamp,
 		"stamp_name":      nil,
@@ -727,11 +726,8 @@ func (a *App) timeLetterDetail(r *http.Request, uid int64, row *timeLetterRow) (
 		"can_open":           !opened && due,
 		"can_reply":          opened && strings.TrimSpace(row.Reply) == "",
 		"can_review":         opened,
-		"can_abandon":        false,
 		"question":           nil,
-		"heart":              nil,
 		"question_max_runes": timeLetterHeartMax,
-		"heart_max_runes":    timeLetterHeartMax,
 		"note":               nil,
 		"note_max_runes":     timeLetterNoteMax,
 		"reply_max_runes":    timeLetterReplyMax,
@@ -757,7 +753,6 @@ func (a *App) timeLetterDetail(r *http.Request, uid int64, row *timeLetterRow) (
 		return out, nil
 	}
 	out["question"] = emptyAsNil(row.Heart)
-	out["heart"] = emptyAsNil(row.Heart)
 	out["note"] = emptyAsNil(row.Note)
 	out["stamp"] = row.Stamp
 	if row.Stamp >= 0 && row.Stamp < len(timeLetterStamps) {
