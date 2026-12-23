@@ -117,7 +117,7 @@ func (a *App) executeTimeLetter(ctx context.Context, uid, id int64) {
 		lang = contentLangFromContext(bg)
 	}
 	bg = withContentLang(bg, lang)
-	prompt := buildTimeLetterPrompt(row, a.userCycleDate(bg, uid))
+	prompt := buildTimeLetterPrompt(row, calendarDateFor(time.Now(), userTimezone(bg, a.Store, uid)))
 	spec, specErr := a.modelSpec(bg, "interpret")
 	wait := 120 * time.Second
 	if specErr == nil && spec.Timeout > 0 {
@@ -145,15 +145,14 @@ func (a *App) executeTimeLetter(ctx context.Context, uid, id int64) {
 		fail(biz("来信生成失败，可重试"))
 		return
 	}
-	cycle := a.userCycleDate(bg, uid)
 	tx, err := a.Store.Begin(bg)
 	if err != nil {
 		fail(err)
 		return
 	}
 	defer tx.Rollback(bg)
-	tag, err := tx.Exec(bg, `UPDATE time_letters SET status='SEALED', sealed_date=$1, letter_title=$2, letter_paragraphs=$3, letter_sign=$4, letter_lang=$5, quota_consumed=true, fail_reason=NULL, updated_at=now()
-		WHERE id=$6 AND user_id=$7 AND status='GENERATING'`, cycle, title, mustJSON(paragraphs), "塔塔", lang, id, uid)
+	tag, err := tx.Exec(bg, `UPDATE time_letters SET status='SEALED', letter_title=$1, letter_paragraphs=$2, letter_sign=$3, letter_lang=$4, quota_consumed=true, fail_reason=NULL, updated_at=now()
+		WHERE id=$5 AND user_id=$6 AND status='GENERATING'`, title, mustJSON(paragraphs), "未来的我", lang, id, uid)
 	if err != nil {
 		fail(err)
 		return
@@ -177,32 +176,31 @@ func (a *App) insertTimeLetterJob(ctx context.Context, letterID, userID int64) i
 	return id
 }
 
-func (a *App) userCycleDate(ctx context.Context, uid int64) string {
-	return cycleFor(time.Now(), userTimezone(ctx, a.Store, uid))
-}
-
 func buildTimeLetterPrompt(row *timeLetterRow, sealedDate string) string {
 	var b strings.Builder
-	b.WriteString("任务：时光来信。只根据下列材料写一封到期再拆的信。不得改牌。不要输出思考过程。\n")
-	b.WriteString("心事：")
+	b.WriteString("任务：时光胶囊。只根据下列材料写一封到期再拆的来信。不得改牌。不要输出思考过程。\n")
+	b.WriteString("问题：")
 	b.WriteString(strings.TrimSpace(row.Heart))
+	if note := strings.TrimSpace(row.Note); note != "" {
+		b.WriteString("\n留言：")
+		b.WriteString(note)
+	}
 	b.WriteString("\n封存日：")
 	b.WriteString(sealedDate)
-	b.WriteString("\n到期日：")
+	b.WriteString("\n开启日：")
 	b.WriteString(row.OpenDate)
-	b.WriteString("\n牌阵：")
-	b.WriteString(row.SpreadName)
-	b.WriteString("\n牌面：")
+	b.WriteString("\n牌位：此刻的你、尚未发现的力量、未来想对你说的话\n")
+	b.WriteString("牌面：")
 	if row.Cards.Valid {
 		b.WriteString(row.Cards.String)
 	}
-	b.WriteString("\n请输出 JSON：{\"title\":\"写给未来的你\",\"paragraphs\":[\"...\"]}")
+	b.WriteString("\n请输出 JSON：{\"title\":\"亲爱的我\",\"paragraphs\":[\"...\"]}")
 	return b.String()
 }
 
 func parseTimeLetterOutput(text string) (string, []string) {
 	text = strings.TrimSpace(text)
-	title := "写给未来的你"
+	title := "亲爱的我"
 	if text == "" {
 		return title, nil
 	}

@@ -955,6 +955,23 @@ CREATE TABLE IF NOT EXISTS time_letters (
 );
 CREATE INDEX IF NOT EXISTS time_letters_user_idx ON time_letters (user_id, id DESC);
 DROP INDEX IF EXISTS time_letters_one_draft_idx;
+ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS slot INT NOT NULL DEFAULT 0;
+ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '';
+ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS stamp INT NOT NULL DEFAULT 0;
+ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS reply TEXT NOT NULL DEFAULT '';
+ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS replied_at TIMESTAMPTZ;
+ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS draft_step TEXT NOT NULL DEFAULT '';
+UPDATE time_letters SET slot = sub.rn
+FROM (
+  SELECT id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY id) AS rn
+  FROM time_letters
+  WHERE quota_consumed=true AND slot=0
+) sub
+WHERE time_letters.id=sub.id AND sub.rn BETWEEN 1 AND 3;
+DROP INDEX IF EXISTS time_letters_user_slot_idx;
+CREATE UNIQUE INDEX IF NOT EXISTS time_letters_user_slot_idx
+  ON time_letters (user_id, slot)
+  WHERE abandoned_at IS NULL AND slot BETWEEN 1 AND 3;
 CREATE TABLE IF NOT EXISTS ai_usages (
   id BIGSERIAL PRIMARY KEY,
   user_id BIGINT,

@@ -15,7 +15,7 @@
 ## 建议顺序
 
 - [ ] 1 登录注册（无依赖，最先测）
-- [ ] 2 首页（目录公开；额度/今日一牌/时光来信要令牌）
+- [ ] 2 首页（目录公开；额度/今日一牌/时光胶囊要令牌）
 - [ ] 3 探索（目录公开；开局要令牌）
 - [ ] 4 抽牌（令牌；选阵要用牌阵 id）
 - [ ] 5 牌阵界面（跟抽牌同一条记录）
@@ -36,7 +36,7 @@
 - [ ] 20 我的小组件（同日历，复用今日一牌）
 - [ ] 21 语言（无独立接口）
 - [ ] 22 关于塔塔（无独立接口）
-- [ ] 23 时光来信（登录；次数独立于额度）
+- [ ] 23 时光胶囊（登录；次数独立于额度）
 
 ## 不是 bug 的预期
 
@@ -144,8 +144,8 @@
 - [ ] `POST /api/app/v1/daily` 不带令牌：应「登录后才能抽今日一牌」或 HTTP 401
 - [ ] `POST /api/app/v1/daily` 用登录令牌，body `{"target":"today"}`：首次成功或额度拦截；同一天再抽应 code=1 且 data.reused=true
 - [ ] `GET /api/app/v1/time-letters/summary` 不带令牌：HTTP 401
-- [ ] `GET /api/app/v1/time-letters/summary` 用登录令牌：`remaining` 0 到 3，`total=3`，`min_open_date` 为明天业务日
-- [ ] `GET /api/app/v1/quota` 不含时光来信次数
+- [ ] `GET /api/app/v1/time-letters/summary` 用登录令牌：`remaining` 0 到 3，`total=3`，`slots` 固定 3 格，`min_open_date` 为明天日历日
+- [ ] `GET /api/app/v1/quota` 不含时光胶囊次数
 
 ---
 
@@ -533,25 +533,26 @@ JSON 示例（1×1 png）：
 
 ---
 
-## 23. 时光来信
+## 23. 时光胶囊
 
-必须登录。次数按账号终身 3 次，会员也不加次、不扣额度。业务日与今日一牌同一口径。
+必须登录。次数按账号终身 3 次，对应 3 个信箱位置。会员也不加次、不扣额度。开启日按用户时区日历日，零点换日。
 
-- [ ] 只选日期、写心事、抽牌，不调用 `POST /time-letters`：列表仍空，`remaining` 不变
-- [ ] `GET /api/app/v1/time-letters/spread-choices` 不带 `heart`：应「请先写下心事」
-- [ ] 带心事后拉 spread-choices：有推荐牌阵，没有 `draw_modes`
-- [ ] `POST /api/app/v1/time-letters` 日期为今天或过去：应「请选择未来的日期」
-- [ ] `POST /api/app/v1/time-letters` 心事超过 200 字：失败
-- [ ] 抽完牌后 `POST /api/app/v1/time-letters`，body 含 `open_date`、`heart`、`spread_id`、`cards`：立刻扣 1 次。轮询详情到 `SEALED`。此时 `heart`、`cards`、`letter` 均为 null
-- [ ] 提交 body 带 `draw_mode`：应「请求字段不正确」
-- [ ] 列表 `bucket=waiting`：没有 `heart_preview`
-- [ ] 未到期 `POST .../open`：应「还不能拆开这封信」，响应无心事和来信
-- [ ] 把该信 `open_date` 改到当天业务日后，`GET` 详情有心事和牌面、无 `letter`；`POST .../open` 后有 `letter`
+- [ ] 写下问题后 `PUT /api/app/v1/time-letters/draft`：该位置 `mailbox_status=draft`，`status_label=草稿`，返回问题，`remaining` 不变。`continue_action=question`
+- [ ] 草稿再带上三张牌和 `draft_step=seal`：`continue_action=seal`，返回牌面，仍不扣次
+- [ ] 只选日期、不写问题、不存草稿：三个位置仍是未寄出，`remaining` 不变
+- [ ] `POST /api/app/v1/time-letters` 日期为今天或过去：应「请选择明天或之后的日期」
+- [ ] `POST /api/app/v1/time-letters` 问题超过 200 字：失败
+- [ ] 抽完三张牌后 `POST /api/app/v1/time-letters`，body 含 `slot`、`open_date`、`question`、`cards`，可带 `note`、`stamp`：立刻扣 1 次，返回封存中。此时 `question`、`cards`、`letter` 均为 null。`sealed_date` 为当天寄出日期。`days_left` 为距离开启日的天数。没有 `GET /time-letters/{id}`
+- [ ] 提交 body 带 `spread_id`：应「请求字段不正确」
+- [ ] `GET /time-letters` 固定返回 3 个 `slots`。已寄出位置 `locked=true`，没有问题和牌面
+- [ ] 未到期 `POST .../open`：应「还不能拆开这封信」，响应无问题和来信
+- [ ] 把该信 `open_date` 改到当天日历日后，信箱 `can_open=true` 且仍无内容；`GET /time-letters/summary` 的 `openable_date` 为该开启日，`openable_slot` 为该位置；`POST .../open` 后有问题、三张牌、留言、邮票和 `letter`
 - [ ] 再 `POST .../open`：仍返回原文，不重写
-- [ ] 生成失败（可临时解绑 interpret）：`FAILED_RETRYABLE`，`remaining` 已减 1，可再 `POST .../seal`，不重扣、不能重抽
+- [ ] `POST .../reply` 一次成功。再回一次应「这封信已经回过了」。回信不改变 `remaining`
+- [ ] 生成失败（可临时解绑 interpret）：提交仍成功，信箱保持封存中，`remaining` 已减 1。没有详情轮询，也没有 `POST .../seal`。重新绑定后回信箱，服务端继续写完，不重扣、不能重抽
 - [ ] 连续提交 3 封后，第 4 次 `POST /time-letters` 失败。已提交信件到期仍可拆
 - [ ] `GET /readings` 与 `GET /calendar` 不含这些信件
-- [ ] `GET /legal` 隐私政策写明时光来信的保存和送模范围
+- [ ] `GET /legal` 隐私政策写明时光胶囊的保存和送模范围
 
 ---
 

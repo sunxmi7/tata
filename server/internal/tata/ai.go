@@ -153,10 +153,10 @@ func demoInterpretReply(lang, content string) string {
 }
 
 func demoTimeLetterReply(prompt string) (string, bool) {
-	if !strings.Contains(prompt, "任务：时光来信") {
+	if !strings.Contains(prompt, "任务：时光胶囊") && !strings.Contains(prompt, "任务：时光来信") {
 		return "", false
 	}
-	return `{"title":"写给未来的你","paragraphs":["这是封存时写下的演示来信。","牌面保持固定，到期后再拆开阅读。"]}`, true
+	return `{"title":"亲爱的我","paragraphs":["这是封存时写下的演示来信。","牌面保持固定，到期后再拆开阅读。"]}`, true
 }
 
 func demoMonthlyQuote(prompt, lang string) (string, bool) {

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -19,10 +18,9 @@ func TestTimeLetterContract(t *testing.T) {
 		{http.MethodGet, "/api/app/v1/time-letters/summary"},
 		{http.MethodGet, "/api/app/v1/time-letters"},
 		{http.MethodPost, "/api/app/v1/time-letters"},
-		{http.MethodGet, "/api/app/v1/time-letters/spread-choices?heart=心事"},
-		{http.MethodGet, "/api/app/v1/time-letters/1"},
-		{http.MethodPost, "/api/app/v1/time-letters/1/seal"},
+		{http.MethodPut, "/api/app/v1/time-letters/draft"},
 		{http.MethodPost, "/api/app/v1/time-letters/1/open"},
+		{http.MethodPost, "/api/app/v1/time-letters/1/reply"},
 	}
 	for _, item := range unauth {
 		if msg, _ := doCall(t, ts, "", item.method, item.path, map[string]any{}); msg != "401" {
@@ -31,80 +29,139 @@ func TestTimeLetterContract(t *testing.T) {
 	}
 
 	token, uid := registerUser(t, ts, store, "letter")
-	cycle := cycleFor(time.Now(), "Asia/Shanghai")
-	tomorrow, err := nextBusinessDate(cycle)
+	day := calendarDateFor(time.Now(), "Asia/Shanghai")
+	tomorrow, err := nextBusinessDate(day)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	if msg, _ := doCall(t, ts, token, http.MethodGet, "/api/app/v1/time-letters/spread-choices", nil); !strings.Contains(msg, "心事") {
-		t.Fatalf("choices without heart: %s", msg)
-	}
-	choices := listOne(t, ts, token, "/api/app/v1/time-letters/spread-choices?heart="+url.QueryEscape("想把此刻的不安留给以后的自己"))
-	spreads, _ := choices["spreads"].([]any)
-	if len(spreads) == 0 {
-		t.Fatalf("no spreads: %#v", choices)
-	}
-	if _, ok := choices["draw_modes"]; ok {
-		t.Fatalf("draw_modes leaked: %#v", choices)
-	}
-	spread := spreads[0].(map[string]any)
-	spreadID := asID(spread["id"])
-	count := int(spread["card_count"].(float64))
-	hand := timeLetterHand(t, count)
+	hand := timeLetterHand(t, 3)
 
 	if msg, _ := call(t, ts, token, http.MethodPost, "/api/app/v1/time-letters", map[string]any{
-		"open_date": cycle, "heart": "想把此刻的不安留给以后的自己", "spread_id": spreadID, "cards": hand,
-	}); !strings.Contains(msg, "未来") {
+		"slot": 1, "open_date": day, "question": "明天就要去新公司了，我该怎么面对那份不安？", "cards": hand,
+	}); !strings.Contains(msg, "明天") {
 		t.Fatalf("today accepted: %s", msg)
 	}
-	yesterday, err := prevBusinessDate(cycle)
+	yesterday, err := prevBusinessDate(day)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if msg, _ := call(t, ts, token, http.MethodPost, "/api/app/v1/time-letters", map[string]any{
-		"open_date": yesterday, "heart": "想把此刻的不安留给以后的自己", "spread_id": spreadID, "cards": hand,
-	}); !strings.Contains(msg, "未来") {
+		"slot": 1, "open_date": yesterday, "question": "明天就要去新公司了，我该怎么面对那份不安？", "cards": hand,
+	}); !strings.Contains(msg, "明天") {
 		t.Fatalf("past accepted: %s", msg)
 	}
 	if msg, _ := call(t, ts, token, http.MethodPost, "/api/app/v1/time-letters", map[string]any{
-		"open_date": tomorrow, "heart": strings.Repeat("心", 201), "spread_id": spreadID, "cards": hand,
+		"slot": 1, "open_date": tomorrow, "question": strings.Repeat("问", 201), "cards": hand,
 	}); !strings.Contains(msg, "200") {
-		t.Fatalf("long heart: %s", msg)
+		t.Fatalf("long question: %s", msg)
+	}
+	if msg, _ := call(t, ts, token, http.MethodPost, "/api/app/v1/time-letters", map[string]any{
+		"slot": 1, "open_date": tomorrow, "question": "明天就要去新公司了，我该怎么面对那份不安？", "spread_id": 1, "cards": hand,
+	}); !strings.Contains(msg, "字段") {
+		t.Fatalf("spread_id accepted: %s", msg)
 	}
 
 	before := listOne(t, ts, token, "/api/app/v1/time-letters/summary")
 	if before["remaining"] != float64(3) || before["can_create"] != true {
 		t.Fatalf("summary before: %#v", before)
 	}
+	if before["calendar_date"] != day || before["min_open_date"] != tomorrow {
+		t.Fatalf("calendar: %#v", before)
+	}
+	if before["openable_date"] != nil || before["openable_slot"] != nil {
+		t.Fatalf("openable before: %#v", before)
+	}
+	slots, _ := before["slots"].([]any)
+	if len(slots) != 3 {
+		t.Fatalf("slots: %#v", before)
+	}
 	if _, ok := before["draft_id"]; ok {
 		t.Fatalf("draft leaked: %#v", before)
 	}
 
+	if msg, _ := call(t, ts, token, http.MethodPut, "/api/app/v1/time-letters/draft", map[string]any{
+		"slot": 2, "open_date": tomorrow, "question": "",
+	}); !strings.Contains(msg, "问题") {
+		t.Fatalf("empty draft question: %s", msg)
+	}
+	draft := putTimeLetter(t, ts, token, "/api/app/v1/time-letters/draft", map[string]any{
+		"slot": 2, "open_date": tomorrow, "question": "先把问题暂存起来",
+	})
+	if draft["mailbox_status"] != "draft" || draft["status_label"] != "草稿" || draft["continue_action"] != "question" {
+		t.Fatalf("save draft: %#v", draft)
+	}
+	if draft["question"] != "先把问题暂存起来" || draft["remaining"] != nil {
+		t.Fatalf("draft content: %#v", draft)
+	}
+	draftSummary := listOne(t, ts, token, "/api/app/v1/time-letters/summary")
+	if draftSummary["remaining"] != float64(3) {
+		t.Fatalf("draft consumed quota: %#v", draftSummary)
+	}
+	draftSlot := draftSummary["slots"].([]any)[1].(map[string]any)
+	if draftSlot["mailbox_status"] != "draft" || draftSlot["status_label"] != "草稿" || draftSlot["question"] != "先把问题暂存起来" {
+		t.Fatalf("mailbox draft: %#v", draftSlot)
+	}
+	if draftSlot["continue_action"] != "question" {
+		t.Fatalf("continue question: %#v", draftSlot)
+	}
+	listedDraft := listOne(t, ts, token, "/api/app/v1/time-letters")
+	if len(listedDraft["items"].([]any)) != 0 {
+		t.Fatalf("draft leaked into items: %#v", listedDraft)
+	}
+	sealedDraft := putTimeLetter(t, ts, token, "/api/app/v1/time-letters/draft", map[string]any{
+		"slot": 2, "open_date": tomorrow, "question": "先把问题暂存起来", "cards": hand, "draft_step": "seal", "stamp": 1,
+	})
+	if sealedDraft["continue_action"] != "seal" || sealedDraft["cards"] == nil {
+		t.Fatalf("seal draft: %#v", sealedDraft)
+	}
+	if msg, raw := doCall(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/time-letters/%d/open", asID(draft["id"])), map[string]any{}); !strings.Contains(msg, "不存在") {
+		t.Fatalf("open draft: %s %s", msg, raw)
+	}
+
 	quotaBefore := listOne(t, ts, token, "/api/app/v1/quota")
 	sealed := create(t, ts, token, "/api/app/v1/time-letters", map[string]any{
-		"open_date": tomorrow, "heart": "想把此刻的不安留给以后的自己", "spread_id": spreadID, "cards": hand,
+		"slot": 1, "open_date": tomorrow, "question": "明天就要去新公司了，我该怎么面对那份不安？",
+		"note": "希望拆信的时候，我已经有了一家喜欢的午餐店。", "stamp": 2, "cards": hand,
 	})
 	id := asID(sealed["id"])
-	if id == 0 || sealed["status"] != "SEALED" {
+	if id == 0 || sealed["mailbox_status"] != "locked" || sealed["status_label"] != "封存中" {
 		t.Fatalf("submit: %#v", sealed)
 	}
-	sealed = listOne(t, ts, token, fmt.Sprintf("/api/app/v1/time-letters/%d", id))
-	if sealed["heart"] != nil || sealed["cards"] != nil || sealed["letter"] != nil {
-		t.Fatalf("sealed leaked: %#v", sealed)
+	if sealed["question"] != nil || sealed["cards"] != nil || sealed["letter"] != nil || sealed["note"] != nil {
+		t.Fatalf("submit leaked: %#v", sealed)
 	}
-	if sealed["locked"] != true {
-		t.Fatalf("not locked: %#v", sealed)
+	if sealed["sealed_date"] != day {
+		t.Fatalf("sent date missing after submit: %#v", sealed)
+	}
+	if sealed["days_left"] != float64(1) {
+		t.Fatalf("days left after submit: %#v", sealed)
+	}
+	if _, raw := doCall(t, ts, token, http.MethodGet, fmt.Sprintf("/api/app/v1/time-letters/%d", id), nil); !strings.Contains(string(raw), "404") {
+		t.Fatalf("detail still exposed: %s", raw)
 	}
 	summary := listOne(t, ts, token, "/api/app/v1/time-letters/summary")
 	if summary["remaining"] != float64(2) {
 		t.Fatalf("remaining after submit: %#v", summary)
+	}
+	keptDraft := summary["slots"].([]any)[1].(map[string]any)
+	if keptDraft["mailbox_status"] != "draft" || keptDraft["question"] != "先把问题暂存起来" {
+		t.Fatalf("other slot draft lost: %#v", keptDraft)
+	}
+	sentFromDraft := create(t, ts, token, "/api/app/v1/time-letters", map[string]any{
+		"slot": 2, "open_date": tomorrow, "question": "先把问题暂存起来", "stamp": 1, "cards": hand,
+	})
+	if sentFromDraft["mailbox_status"] != "locked" || sentFromDraft["question"] != nil {
+		t.Fatalf("submit draft: %#v", sentFromDraft)
+	}
+	if listOne(t, ts, token, "/api/app/v1/time-letters/summary")["remaining"] != float64(1) {
+		t.Fatal("submit draft did not consume")
 	}
 	quotaAfter := listOne(t, ts, token, "/api/app/v1/quota")
 	if fmt.Sprint(quotaBefore["daily_free_remaining"]) != fmt.Sprint(quotaAfter["daily_free_remaining"]) || fmt.Sprint(quotaBefore["quota_remaining"]) != fmt.Sprint(quotaAfter["quota_remaining"]) {
 		t.Fatalf("quota changed: before=%#v after=%#v", quotaBefore, quotaAfter)
 	}
 
+	waitTimeLetterSealed(t, store, id)
 	var jobKind string
 	var jobReading any
 	if err := store.QueryRow(t.Context(), `SELECT kind, reading_id FROM ai_jobs WHERE time_letter_id=$1 ORDER BY id DESC LIMIT 1`, id).Scan(&jobKind, &jobReading); err != nil {
@@ -121,32 +178,76 @@ func TestTimeLetterContract(t *testing.T) {
 		t.Fatalf("call log leaked letter content: %d", leaked)
 	}
 
-	waiting := listOne(t, ts, token, "/api/app/v1/time-letters?bucket=waiting")
-	items, _ := waiting["items"].([]any)
-	if len(items) != 1 {
-		t.Fatalf("waiting list: %#v", waiting)
+	listed := listOne(t, ts, token, "/api/app/v1/time-letters")
+	listSlots, _ := listed["slots"].([]any)
+	if len(listSlots) != 3 {
+		t.Fatalf("list slots: %#v", listed)
 	}
-	item := items[0].(map[string]any)
-	if item["heart_preview"] != nil || item["locked"] != true {
-		t.Fatalf("waiting item leaked: %#v", item)
+	first := listSlots[0].(map[string]any)
+	if first["empty"] != false || first["locked"] != true || first["mailbox_status"] != "locked" {
+		t.Fatalf("waiting slot leaked: %#v", first)
+	}
+	if first["sealed_date"] != day {
+		t.Fatalf("waiting slot sent date: %#v", first)
+	}
+	if first["days_left"] != float64(1) {
+		t.Fatalf("waiting slot days left: %#v", first)
+	}
+	if first["question"] != nil || first["letter"] != nil {
+		t.Fatalf("waiting list leaked content: %#v", first)
 	}
 
 	if msg, raw := doCall(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/time-letters/%d/open", id), map[string]any{}); !strings.Contains(msg, "拆开") {
 		t.Fatalf("early open: %s", msg)
-	} else if strings.Contains(string(raw), "想把此刻") {
-		t.Fatalf("early open leaked heart: %s", raw)
+	} else if strings.Contains(string(raw), "新公司") {
+		t.Fatalf("early open leaked question: %s", raw)
 	}
 
-	if _, err := store.Exec(t.Context(), `UPDATE time_letters SET open_date=$1 WHERE id=$2`, cycle, id); err != nil {
+	if _, err := store.Exec(t.Context(), `UPDATE time_letters SET open_date=$1 WHERE id=$2`, day, id); err != nil {
 		t.Fatal(err)
 	}
-	review := listOne(t, ts, token, fmt.Sprintf("/api/app/v1/time-letters/%d", id))
-	if review["heart"] == nil || review["cards"] == nil || review["letter"] != nil || review["can_open"] != true {
-		t.Fatalf("review: %#v", review)
+	readyList := listOne(t, ts, token, "/api/app/v1/time-letters")
+	ready := readyList["slots"].([]any)[0].(map[string]any)
+	if ready["question"] != nil || ready["cards"] != nil || ready["letter"] != nil || ready["can_open"] != true || ready["mailbox_status"] != "ready" {
+		t.Fatalf("due before open leaked: %#v", ready)
+	}
+	if ready["days_left"] != float64(0) {
+		t.Fatalf("due days left: %#v", ready)
+	}
+	readySummary := listOne(t, ts, token, "/api/app/v1/time-letters/summary")
+	if readySummary["openable_count"] != float64(1) || readySummary["openable_date"] != day || readySummary["openable_slot"] != float64(1) {
+		t.Fatalf("home openable: %#v", readySummary)
 	}
 	opened := create(t, ts, token, fmt.Sprintf("/api/app/v1/time-letters/%d/open", id), map[string]any{})
-	if opened["status"] != "OPENED" || opened["letter"] == nil {
+	if opened["status"] != "OPENED" || opened["letter"] == nil || opened["question"] == nil || opened["cards"] == nil {
 		t.Fatalf("open: %#v", opened)
+	}
+	if opened["note"] == nil || opened["stamp"] != float64(2) {
+		t.Fatalf("open missing note/stamp: %#v", opened)
+	}
+	letter, _ := opened["letter"].(map[string]any)
+	if letter["sign"] != "未来的我" {
+		t.Fatalf("letter sign: %#v", letter)
+	}
+	if opened["can_reply"] != true {
+		t.Fatalf("can_reply: %#v", opened)
+	}
+	review := listOne(t, ts, token, "/api/app/v1/time-letters")["slots"].([]any)[0].(map[string]any)
+	if review["letter"] == nil || review["question"] == nil || review["mailbox_status"] != "read" {
+		t.Fatalf("review list: %#v", review)
+	}
+
+	if msg, _ := call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/time-letters/%d/reply", id), map[string]any{"reply": ""}); !strings.Contains(msg, "回信") {
+		t.Fatalf("empty reply: %s", msg)
+	}
+	replied := create(t, ts, token, fmt.Sprintf("/api/app/v1/time-letters/%d/reply", id), map[string]any{
+		"reply": "我找到了一家小面馆。",
+	})
+	if replied["reply"] != "我找到了一家小面馆。" || replied["mailbox_status"] != "replied" || replied["can_reply"] != false {
+		t.Fatalf("reply: %#v", replied)
+	}
+	if msg, _ := call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/time-letters/%d/reply", id), map[string]any{"reply": "再写一次"}); !strings.Contains(msg, "回过") {
+		t.Fatalf("second reply: %s", msg)
 	}
 
 	page := listOne(t, ts, token, "/api/app/v1/readings")
@@ -158,7 +259,7 @@ func TestTimeLetterContract(t *testing.T) {
 	}
 	cal := listOne(t, ts, token, "/api/app/v1/calendar")
 	rawCal, _ := json.Marshal(cal)
-	if strings.Contains(string(rawCal), "不安") || strings.Contains(string(rawCal), "写给未来的你") {
+	if strings.Contains(string(rawCal), "不安") || strings.Contains(string(rawCal), "亲爱的我") {
 		t.Fatalf("letter leaked into calendar: %s", rawCal)
 	}
 
@@ -167,11 +268,11 @@ func TestTimeLetterContract(t *testing.T) {
 	setQuota(t, store, memberUID, 20)
 	memberQuota := listOne(t, ts, memberToken, "/api/app/v1/quota")
 	for i := 0; i < 3; i++ {
-		submitOneTimeLetter(t, ts, memberToken, tomorrow, fmt.Sprintf("会员第%d封心事要写清楚", i+1), spreadID, count)
+		submitOneTimeLetter(t, ts, memberToken, tomorrow, fmt.Sprintf("会员第%d封问题要写清楚", i+1), i+1)
 	}
 	if msg, _ := call(t, ts, memberToken, http.MethodPost, "/api/app/v1/time-letters", map[string]any{
-		"open_date": tomorrow, "heart": "第四封不该成功", "spread_id": spreadID, "cards": timeLetterHand(t, count),
-	}); !strings.Contains(msg, "用完") {
+		"slot": 1, "open_date": tomorrow, "question": "第四封不该成功", "cards": timeLetterHand(t, 3),
+	}); !strings.Contains(msg, "用完") && !strings.Contains(msg, "寄出") {
 		t.Fatalf("fourth letter: %s", msg)
 	}
 	memberAfter := listOne(t, ts, memberToken, "/api/app/v1/quota")
@@ -183,42 +284,60 @@ func TestTimeLetterContract(t *testing.T) {
 	if _, err := store.Exec(t.Context(), `DELETE FROM bindings WHERE task='interpret'`); err != nil {
 		t.Fatal(err)
 	}
-	failSubmit := createAllowFail(t, ts, failToken, tomorrow, "生成失败也算一次", spreadID, count)
+	failSubmit := createAllowFail(t, ts, failToken, tomorrow, "生成失败也算一次", 1)
 	failID := asID(failSubmit["id"])
-	if failID == 0 {
+	if failID == 0 || failSubmit["mailbox_status"] != "locked" || failSubmit["status_label"] != "封存中" {
 		t.Fatalf("fail submit: %#v", failSubmit)
 	}
-	var failView map[string]any
-	for i := 0; i < 50; i++ {
-		failView = listOne(t, ts, failToken, fmt.Sprintf("/api/app/v1/time-letters/%d", failID))
-		if failView["status"] == "FAILED_RETRYABLE" || failView["status"] == "SEALED" {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
+	if failSubmit["question"] != nil || failSubmit["letter"] != nil {
+		t.Fatalf("fail leaked to app: %#v", failSubmit)
 	}
-	if failView["status"] != "FAILED_RETRYABLE" {
-		t.Fatalf("fail view: %#v", failView)
+	if failSubmit["sealed_date"] != calendarDateFor(time.Now(), "Asia/Shanghai") {
+		t.Fatalf("fail submit missing sent date: %#v", failSubmit)
+	}
+	if _, raw := doCall(t, ts, failToken, http.MethodPost, fmt.Sprintf("/api/app/v1/time-letters/%d/seal", failID), map[string]any{}); !strings.Contains(string(raw), "404") {
+		t.Fatalf("seal still exposed: %s", raw)
 	}
 	failSummary := listOne(t, ts, failToken, "/api/app/v1/time-letters/summary")
 	if failSummary["remaining"] != float64(2) {
 		t.Fatalf("submit did not consume: %#v", failSummary)
 	}
+	failSlot := failSummary["slots"].([]any)[0].(map[string]any)
+	if failSlot["status_label"] != "封存中" || failSlot["mailbox_status"] != "locked" {
+		t.Fatalf("fail mailbox: %#v", failSlot)
+	}
 	bindDemoInterpret(t, ts)
 	second := create(t, ts, failToken, "/api/app/v1/time-letters", map[string]any{
-		"open_date": tomorrow, "heart": "失败那封还在时也能再写一封", "spread_id": spreadID, "cards": timeLetterHand(t, count),
+		"slot": 2, "open_date": tomorrow, "question": "失败那封还在时也能再写一封", "cards": timeLetterHand(t, 3),
 	})
-	if asID(second["id"]) == 0 || second["status"] != "SEALED" {
-		t.Fatalf("second letter while first retryable: %#v", second)
+	if asID(second["id"]) == 0 || second["mailbox_status"] != "locked" {
+		t.Fatalf("second letter while first generating: %#v", second)
 	}
 	if listOne(t, ts, failToken, "/api/app/v1/time-letters/summary")["remaining"] != float64(1) {
 		t.Fatal("second submit did not consume")
 	}
-	retried := create(t, ts, failToken, fmt.Sprintf("/api/app/v1/time-letters/%d/seal", failID), map[string]any{})
-	if retried["status"] != "SEALED" {
-		t.Fatalf("retry seal: %#v", retried)
-	}
+	_ = listOne(t, ts, failToken, "/api/app/v1/time-letters")
+	waitTimeLetterSealed(t, store, failID)
 	if listOne(t, ts, failToken, "/api/app/v1/time-letters/summary")["remaining"] != float64(1) {
-		t.Fatal("retry consumed again")
+		t.Fatal("resume consumed again")
+	}
+}
+
+func waitTimeLetterSealed(t *testing.T, store *Store, id int64) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var status string
+		if err := store.QueryRow(t.Context(), `SELECT status FROM time_letters WHERE id=$1`, id).Scan(&status); err != nil {
+			t.Fatal(err)
+		}
+		if status == "SEALED" || status == "OPENED" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("letter %d not sealed: %s", id, status)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -231,21 +350,36 @@ func bindDemoInterpret(t *testing.T, ts *httptest.Server) {
 	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/bindings/interpret", map[string]any{"vendor_id": vendor["id"], "model": "demo"})
 }
 
-func submitOneTimeLetter(t *testing.T, ts *httptest.Server, token, openDate, heart string, spreadID int64, count int) int64 {
+func putTimeLetter(t *testing.T, ts *httptest.Server, token, path string, body any) map[string]any {
+	t.Helper()
+	msg, raw := call(t, ts, token, http.MethodPut, path, body)
+	if msg != "" {
+		t.Fatalf("PUT %s: %s", path, msg)
+	}
+	var env struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatal(err)
+	}
+	return env.Data
+}
+
+func submitOneTimeLetter(t *testing.T, ts *httptest.Server, token, openDate, question string, slot int) int64 {
 	t.Helper()
 	sealed := create(t, ts, token, "/api/app/v1/time-letters", map[string]any{
-		"open_date": openDate, "heart": heart, "spread_id": spreadID, "cards": timeLetterHand(t, count),
+		"slot": slot, "open_date": openDate, "question": question, "cards": timeLetterHand(t, 3),
 	})
-	if sealed["status"] != "SEALED" {
+	if sealed["mailbox_status"] != "locked" {
 		t.Fatalf("submit: %#v", sealed)
 	}
 	return asID(sealed["id"])
 }
 
-func createAllowFail(t *testing.T, ts *httptest.Server, token, openDate, heart string, spreadID int64, count int) map[string]any {
+func createAllowFail(t *testing.T, ts *httptest.Server, token, openDate, question string, slot int) map[string]any {
 	t.Helper()
 	msg, raw := doCall(t, ts, token, http.MethodPost, "/api/app/v1/time-letters", map[string]any{
-		"open_date": openDate, "heart": heart, "spread_id": spreadID, "cards": timeLetterHand(t, count),
+		"slot": slot, "open_date": openDate, "question": question, "cards": timeLetterHand(t, 3),
 	})
 	var env struct {
 		Data map[string]any `json:"data"`
@@ -275,8 +409,8 @@ func timeLetterHand(t *testing.T, count int) []map[string]any {
 }
 
 func TestTimeLetterJSONShape(t *testing.T) {
-	title, paragraphs := parseTimeLetterOutput("```json\n{\"title\":\"写给未来的你\",\"paragraphs\":[\"一段\",\"二段\"]}\n```")
-	if title != "写给未来的你" || len(paragraphs) != 2 {
+	title, paragraphs := parseTimeLetterOutput("```json\n{\"title\":\"亲爱的我\",\"paragraphs\":[\"一段\",\"二段\"]}\n```")
+	if title != "亲爱的我" || len(paragraphs) != 2 {
 		t.Fatalf("%s %#v", title, paragraphs)
 	}
 	raw, _ := json.Marshal(paragraphs)

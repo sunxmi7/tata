@@ -463,14 +463,6 @@ func asyncPollTarget(path string, data map[string]any) (kind, poll string) {
 		return "followup", strings.TrimSuffix(path, "/followups")
 	case strings.Contains(path, "/yearly-reports/") && strings.HasSuffix(path, "/generate"):
 		return "yearly", strings.TrimSuffix(path, "/generate")
-	case path == "/api/app/v1/time-letters":
-		id := asID(data["id"])
-		if id == 0 {
-			return "", ""
-		}
-		return "time_letter", fmt.Sprintf("/api/app/v1/time-letters/%d", id)
-	case strings.Contains(path, "/time-letters/") && strings.HasSuffix(path, "/seal"):
-		return "time_letter", strings.TrimSuffix(path, "/seal")
 	case strings.Contains(path, "/api/admin/v1/readings/") && strings.HasSuffix(path, "/retry"):
 		return "reading", strings.TrimSuffix(path, "/retry")
 	default:
@@ -488,7 +480,7 @@ func generationSettled(kind string, data map[string]any) bool {
 		return status == "ready" || status == "failed"
 	case "time_letter":
 		status, _ := data["status"].(string)
-		return status == "SEALED" || status == "FAILED_RETRYABLE" || status == "OPENED"
+		return status == "SEALED" || status == "OPENED"
 	case "followup":
 		msgs, _ := data["messages"].([]any)
 		for _, raw := range msgs {

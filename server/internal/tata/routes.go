@@ -227,12 +227,11 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/app/v1/help/articles", a.h(a.appHelpArticles))
 	mux.HandleFunc("GET /api/app/v1/help/articles/{id}", a.h(a.appHelpArticle))
 	mux.HandleFunc("GET /api/app/v1/time-letters/summary", a.h(a.appTimeLetterSummary))
-	mux.HandleFunc("GET /api/app/v1/time-letters/spread-choices", a.h(a.appTimeLetterSpreadChoices))
 	mux.HandleFunc("GET /api/app/v1/time-letters", a.h(a.appListTimeLetters))
 	mux.HandleFunc("POST /api/app/v1/time-letters", a.h(a.appCreateTimeLetter))
-	mux.HandleFunc("GET /api/app/v1/time-letters/{id}", a.h(a.appGetTimeLetter))
-	mux.HandleFunc("POST /api/app/v1/time-letters/{id}/seal", a.h(a.appSealTimeLetter))
+	mux.HandleFunc("PUT /api/app/v1/time-letters/draft", a.h(a.appSaveTimeLetterDraft))
 	mux.HandleFunc("POST /api/app/v1/time-letters/{id}/open", a.h(a.appOpenTimeLetter))
+	mux.HandleFunc("POST /api/app/v1/time-letters/{id}/reply", a.h(a.appReplyTimeLetter))
 
 	return a.auditHTTP(withAppLanguage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
