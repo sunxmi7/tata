@@ -9,9 +9,14 @@ import (
 )
 
 const (
-	redeemPlatform     = "redeem"
-	redeemKindBare     = "quota"
-	redeemAddonDeckMax = 64
+	redeemPlatform          = "redeem"
+	redeemKindBare          = "quota"
+	redeemKindTrial         = "trial_3d"
+	trialSKUKind            = "trial"
+	trialBenefitDefault     = "三天体验"
+	trialMembershipDuration = 72 * time.Hour
+	trialMonthSKUCode       = "sub_month"
+	redeemAddonDeckMax      = 64
 )
 
 func redeemSKUKinds() map[string]struct{} {
@@ -27,6 +32,7 @@ type redeemSKU struct {
 	Kind        string
 	Name        string
 	Grant       sql.NullInt64
+	Actual      sql.NullInt64
 	PeriodUnit  string
 	PeriodCount sql.NullInt64
 	Enabled     bool
@@ -38,9 +44,9 @@ func loadRedeemSKU(ctx context.Context, q rowQuery, code string) (*redeemSKU, er
 		return nil, nil
 	}
 	var sku redeemSKU
-	err := q.QueryRow(ctx, `SELECT id, code, kind, display_name, quota_grant, period_unit, period_count, enabled
+	err := q.QueryRow(ctx, `SELECT id, code, kind, display_name, quota_grant, actual_quota, period_unit, period_count, enabled
 		FROM iap_skus WHERE code=$1`, code).Scan(
-		&sku.ID, &sku.Code, &sku.Kind, &sku.Name, &sku.Grant, &sku.PeriodUnit, &sku.PeriodCount, &sku.Enabled)
+		&sku.ID, &sku.Code, &sku.Kind, &sku.Name, &sku.Grant, &sku.Actual, &sku.PeriodUnit, &sku.PeriodCount, &sku.Enabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -69,13 +75,51 @@ func validateRedeemSKU(sku *redeemSKU, addon string) error {
 			return biz("牌组编码过长")
 		}
 	}
-	if sku.Kind == iapKindQuotaPack && !sku.Grant.Valid {
-		return biz("补充包未配置额度")
+	if sku.Kind == iapKindQuotaPack {
+		if _, ok := quotaPool(sku.Actual, sku.Grant); !ok {
+			return biz("补充包未配置额度")
+		}
 	}
-	if sku.Grant.Valid && sku.Grant.Int64 < 0 {
+	if (sku.Grant.Valid && sku.Grant.Int64 < 0) || (sku.Actual.Valid && sku.Actual.Int64 <= 0) {
 		return biz("入账额度无效")
 	}
 	return nil
+}
+
+func monthQuotaGrant(ctx context.Context, q rowQuery) (int, error) {
+	var grant, actual sql.NullInt64
+	var enabled bool
+	err := q.QueryRow(ctx, `SELECT quota_grant, actual_quota, enabled FROM iap_skus WHERE code=$1 AND kind=$2`, trialMonthSKUCode, iapKindMonth).
+		Scan(&grant, &actual, &enabled)
+	pool, ok := quotaPool(actual, grant)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (!enabled || !ok || pool/10 < 1)) {
+		return 0, biz("月卡额度不足，无法生成三天体验码")
+	}
+	if err != nil {
+		return 0, err
+	}
+	return pool, nil
+}
+
+func trialPreview(ctx context.Context, q rowQuery) (map[string]any, error) {
+	grant, err := monthQuotaGrant(ctx, q)
+	if err != nil {
+		var be *bizError
+		if errors.As(err, &be) {
+			return map[string]any{"available": false, "month_quota": nil, "amount": nil}, nil
+		}
+		return nil, err
+	}
+	return map[string]any{"available": true, "month_quota": grant, "amount": grant / 10}, nil
+}
+
+func insertTrialMembership(ctx context.Context, tx Tx, uid int64, start, end time.Time) error {
+	txn := "trial:" + fmtID(uid) + ":" + start.UTC().Format(time.RFC3339Nano)
+	_, err := tx.Exec(ctx, `INSERT INTO subscriptions(
+		user_id, sku_kind, status, starts_at, expires_at, platform, store_original_transaction_id)
+		VALUES ($1,$2,'active',$3,$4,$5,$6)`,
+		uid, trialSKUKind, start, end, redeemPlatform, txn)
+	return err
 }
 
 func redeemMembershipEnd(sku *redeemSKU, from time.Time) (time.Time, error) {
@@ -119,8 +163,14 @@ func fulfillRedeemSKU(ctx context.Context, tx Tx, uid int64, codeID int64, sku *
 		}
 		out["membership_held"] = held
 		out["expires_at"] = end
-		if !held && sku.Grant.Valid && sku.Grant.Int64 > 0 {
-			amount := int(sku.Grant.Int64)
+		if sku.Kind == iapKindYear && !held {
+			if err := syncYearDeckPass(ctx, tx, uid, end); err != nil {
+				return nil, nil, err
+			}
+		}
+		// Credit now even when the extra period is stacked. Parking the grant in
+		// pending_quota left an active member with an empty pool on the pack paywall.
+		if amount, ok := quotaPool(sku.Actual, sku.Grant); ok {
 			id, err := creditRedeemQuota(ctx, tx, uid, amount, codeID)
 			if err != nil {
 				return nil, nil, err
@@ -130,14 +180,7 @@ func fulfillRedeemSKU(ctx context.Context, tx Tx, uid int64, codeID int64, sku *
 			out["unit"] = "quota"
 		}
 	case sku.Kind == iapKindQuotaPack:
-		member, err := hasActiveMembership(ctx, tx, uid)
-		if err != nil {
-			return nil, nil, err
-		}
-		if !member {
-			return nil, nil, biz("仅会员可兑换额度补充包")
-		}
-		amount := int(sku.Grant.Int64)
+		amount, _ := quotaPool(sku.Actual, sku.Grant)
 		id, err := creditRedeemQuota(ctx, tx, uid, amount, codeID)
 		if err != nil {
 			return nil, nil, err
@@ -199,15 +242,14 @@ func upsertRedeemMembership(ctx context.Context, tx Tx, uid int64, sku *redeemSK
 		return false, err
 	}
 	now := time.Now().UTC()
-	if curStatus == "active" && curExp.After(now) && end.After(curExp) {
-		var pending any
-		if sku.Grant.Valid && sku.Grant.Int64 > 0 {
-			pending = int(sku.Grant.Int64)
+	if curStatus == "active" && curExp.After(now) {
+		iap := &iapSKU{ID: sku.ID, Kind: sku.Kind, PeriodUnit: sku.PeriodUnit, PeriodCount: sku.PeriodCount}
+		// Redeem quota is granted immediately by the caller. The parked row must
+		// not grant it again when the period starts.
+		if _, _, err = enqueueMembership(ctx, tx, id, uid, skuKind, sku.ID, 0, sql.NullInt64{}, end, iap, false); err != nil {
+			return false, err
 		}
-		_, err = tx.Exec(ctx, `UPDATE subscriptions
-			SET pending_expires_at=$1, pending_quota=$2, pending_order_id=NULL, pending_sku_kind=$3
-			WHERE id=$4`, end, pending, skuKind, id)
-		return true, err
+		return true, nil
 	}
 	_, err = tx.Exec(ctx, `UPDATE subscriptions
 		SET sku_kind=$1, status='active', expires_at=$2, sku_id=$3,

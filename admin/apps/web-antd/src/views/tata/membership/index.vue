@@ -5,10 +5,11 @@ import { computed, onMounted, ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
 
-import { Button, Input, Select, Table } from 'ant-design-vue';
+import { Button, Image, Input, Select, Table } from 'ant-design-vue';
 
 import { grantMembership, listMemberships } from '#/api/tata';
 
+import { formatChinaTime } from '../format-china-time';
 import { useTataLookups } from '../use-tata-lookups';
 
 const userId = ref('');
@@ -77,6 +78,8 @@ onMounted(load);
     <p class="mb-4 text-sm opacity-70">{{ view.permission_note }}</p>
     <Table
       :columns="[
+        { title: '头像', dataIndex: 'avatar_url', width: 72 },
+        { title: '昵称', dataIndex: 'nickname', width: 140 },
         { title: '用户', dataIndex: 'user_id' },
         { title: '档位', dataIndex: 'sku_kind' },
         { title: '状态', dataIndex: 'status' },
@@ -90,7 +93,14 @@ onMounted(load);
       :pagination="{ pageSize: 20 }"
     >
       <template #bodyCell="{ column, record }">
-        <template v-if="column.dataIndex === 'user_id'">
+        <template v-if="column.dataIndex === 'avatar_url'">
+          <Image v-if="record.avatar_url" :src="record.avatar_url" :width="40" :height="40" />
+          <span v-else>—</span>
+        </template>
+        <template v-else-if="column.dataIndex === 'nickname'">
+          {{ record.nickname || record.name || '—' }}
+        </template>
+        <template v-else-if="column.dataIndex === 'user_id'">
           {{ userLabel(record.user_id) }}
         </template>
         <template v-else-if="column.dataIndex === 'sku_kind'">
@@ -101,6 +111,12 @@ onMounted(load);
         </template>
         <template v-else-if="column.dataIndex === 'active'">
           {{ record.active ? '是' : '否' }}
+        </template>
+        <template v-else-if="column.dataIndex === 'starts_at'">
+          {{ formatChinaTime(record.starts_at) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'expires_at'">
+          {{ formatChinaTime(record.expires_at) }}
         </template>
       </template>
     </Table>

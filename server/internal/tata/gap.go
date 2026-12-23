@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"tata/server/internal/readingflow"
 )
 
 func progressOf(status string) (label, next string) {
@@ -75,7 +77,11 @@ func (a *App) rememberLoginDevice(ctx context.Context, uid int64, deviceID strin
 		return nil
 	}
 	_, err := a.Store.Exec(ctx, `INSERT INTO user_devices(user_id, device_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, uid, deviceID)
-	return err
+	if err != nil {
+		return err
+	}
+	bindOnboardingUser(ctx, a.Store, uid, deviceID)
+	return nil
 }
 
 func (a *App) claimDevices(ctx context.Context, uid int64) {
@@ -111,15 +117,21 @@ func (a *App) claimed(r *http.Request, kind, value string) bool {
 
 func (a *App) appWechat(w http.ResponseWriter, r *http.Request) {
 	var req wechatAuthBody
+	account := ""
+	fail := func(msg string) {
+		a.recordThirdPartyLoginFail(r.Context(), "wechat", account, msg)
+		writeErr(w, r, http.StatusOK, msg)
+	}
 	if err := decode(r, &req); err != nil {
-		writeErr(w, r, http.StatusOK, "请求字段不正确")
+		fail("请求字段不正确")
 		return
 	}
 	prof, err := a.wechatIdentity(r.Context(), req.Code)
 	if err != nil {
-		writeErr(w, r, http.StatusOK, err.Error())
+		fail(err.Error())
 		return
 	}
+	account = strings.TrimSpace(prof.ID)
 	mergeWeChatHints(&prof, req)
 	var id int64
 	var cancelled *time.Time
@@ -128,41 +140,47 @@ func (a *App) appWechat(w http.ResponseWriter, r *http.Request) {
 	err = a.Store.QueryRow(r.Context(), `SELECT id, cancelled_at, merged_into FROM app_users WHERE wechat_openid=$1`, prof.ID).Scan(&id, &cancelled, &merged)
 	if err != nil {
 		if a.claimed(r, "wechat", prof.ID) {
-			writeErr(w, r, http.StatusOK, "该微信已注销，不能重复注册")
+			fail("该微信已注销，不能重复注册")
 			return
 		}
 		err = a.Store.QueryRow(r.Context(), `INSERT INTO app_users(wechat_openid) VALUES ($1) RETURNING id`, prof.ID).Scan(&id)
 		if err != nil {
-			writeErr(w, r, http.StatusOK, "微信登录失败")
+			fail("微信登录失败")
 			return
 		}
 		created = true
 	}
 	if cancelled != nil {
-		writeErr(w, r, http.StatusOK, "账号已注销")
+		fail("账号已注销")
 		return
 	}
 	if merged != nil {
-		writeErr(w, r, http.StatusOK, "账号已合并")
+		fail("账号已合并")
 		return
 	}
 	if err := a.rememberLoginDevice(r.Context(), id, req.DeviceID); err != nil {
-		writeErr(w, r, http.StatusOK, "注册赠送记录失败")
+		fail("注册赠送记录失败")
 		return
 	}
 	if err := a.finishRegistration(r.Context(), id, created); err != nil {
-		writeErr(w, r, http.StatusOK, "注册赠送记录失败")
+		fail("注册赠送记录失败")
 		return
 	}
 	a.captureRegisterIP(r, id, created)
+	a.captureRegisterPlatform(r, id, created, req.Platform)
 	a.applyWeChatProfile(r, id, prof)
 	a.ensureProfileDefaults(r.Context(), id)
 	a.attachDeviceReadings(r.Context(), id, req.DeviceID)
 	a.attachDeviceProfileDraft(r.Context(), id, req.DeviceID)
 	a.applyDeviceForfeit(r.Context(), id, req.DeviceID)
 	a.bindInvite(r.Context(), id, req.DeviceID, req.InviteCode, req.InviteSource)
-	access, _ := a.signAccess("app", id, "")
+	access, err := a.issueAppAccess(r.Context(), id, "wechat")
+	if err != nil {
+		fail("内部错误")
+		return
+	}
 	settled := a.settleQuestionStart(r, id)
+	a.recordAuth(r.Context(), "app_user", id, "login", fmtID(id), "wechat")
 	writeOK(w, map[string]any{"accessToken": access, "id": id, "reward_consumed": settled, "reward_note": T(r.Context(), wechatQuotaNote)})
 }
 
@@ -172,16 +190,23 @@ func (a *App) appApple(w http.ResponseWriter, r *http.Request) {
 		InviteCode    string `json:"invite_code"`
 		InviteSource  string `json:"invite_source"`
 		DeviceID      string `json:"device_id"`
+		Platform      string `json:"platform"`
+	}
+	account := ""
+	fail := func(msg string) {
+		a.recordThirdPartyLoginFail(r.Context(), "apple", account, msg)
+		writeErr(w, r, http.StatusOK, msg)
 	}
 	if err := decode(r, &req); err != nil {
-		writeErr(w, r, http.StatusOK, "请求字段不正确")
+		fail("请求字段不正确")
 		return
 	}
 	sub, err := a.appleIdentity(r.Context(), req.IdentityToken)
 	if err != nil {
-		writeErr(w, r, http.StatusOK, err.Error())
+		fail(err.Error())
 		return
 	}
+	account = strings.TrimSpace(sub)
 	var id int64
 	var cancelled *time.Time
 	var merged *int64
@@ -189,39 +214,49 @@ func (a *App) appApple(w http.ResponseWriter, r *http.Request) {
 	err = a.Store.QueryRow(r.Context(), `SELECT id, cancelled_at, merged_into FROM app_users WHERE apple_sub=$1`, sub).Scan(&id, &cancelled, &merged)
 	if err != nil {
 		if a.claimed(r, "apple", sub) {
-			writeErr(w, r, http.StatusOK, "该苹果账号已注销，不能重复注册")
+			fail("该苹果账号已注销，不能重复注册")
 			return
 		}
 		err = a.Store.QueryRow(r.Context(), `INSERT INTO app_users(apple_sub) VALUES ($1) RETURNING id`, sub).Scan(&id)
 		if err != nil {
-			writeErr(w, r, http.StatusOK, "苹果登录失败")
+			fail("苹果登录失败")
 			return
 		}
 		created = true
 	}
 	if cancelled != nil {
-		writeErr(w, r, http.StatusOK, "账号已注销")
+		fail("账号已注销")
 		return
 	}
 	if merged != nil {
-		writeErr(w, r, http.StatusOK, "账号已合并")
+		fail("账号已合并")
 		return
 	}
 	if err := a.rememberLoginDevice(r.Context(), id, req.DeviceID); err != nil {
-		writeErr(w, r, http.StatusOK, "注册赠送记录失败")
+		fail("注册赠送记录失败")
 		return
 	}
 	if err := a.finishRegistration(r.Context(), id, created); err != nil {
-		writeErr(w, r, http.StatusOK, "注册赠送记录失败")
+		fail("注册赠送记录失败")
 		return
 	}
 	a.captureRegisterIP(r, id, created)
+	platform := req.Platform
+	if registerPlatformFrom(r, platform) == "" {
+		platform = "ios"
+	}
+	a.captureRegisterPlatform(r, id, created, platform)
 	a.ensureProfileDefaults(r.Context(), id)
 	a.attachDeviceReadings(r.Context(), id, req.DeviceID)
 	a.attachDeviceProfileDraft(r.Context(), id, req.DeviceID)
 	a.applyDeviceForfeit(r.Context(), id, req.DeviceID)
 	a.bindInvite(r.Context(), id, req.DeviceID, req.InviteCode, req.InviteSource)
-	access, _ := a.signAccess("app", id, "")
+	access, err := a.issueAppAccess(r.Context(), id, "apple")
+	if err != nil {
+		fail("内部错误")
+		return
+	}
+	a.recordAuth(r.Context(), "app_user", id, "login", fmtID(id), "apple")
 	writeOK(w, map[string]any{"accessToken": access, "id": id, "login": "apple"})
 }
 
@@ -274,6 +309,29 @@ func (a *App) appBindWechat(w http.ResponseWriter, r *http.Request) error {
 	return a.bindWithConfirm(w, r, bindSpec{kind: "wechat", value: prof.ID, wechat: prof})
 }
 
+func cancelAuditDetail(email, openid, apple, phone *string) (string, error) {
+	detail := map[string]string{}
+	put := func(key string, v *string) {
+		if v == nil {
+			return
+		}
+		s := strings.TrimSpace(*v)
+		if s == "" {
+			return
+		}
+		detail[key] = s
+	}
+	put("email", email)
+	put("wechat_openid", openid)
+	put("apple_sub", apple)
+	put("phone", phone)
+	raw, err := json.Marshal(detail)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
 func (a *App) appCancel(w http.ResponseWriter, r *http.Request) error {
 	uid, err := a.appActor(r)
 	if err != nil {
@@ -286,6 +344,10 @@ func (a *App) appCancel(w http.ResponseWriter, r *http.Request) error {
 	if err := a.Store.QueryRow(r.Context(), `SELECT email, wechat_openid, apple_sub, phone FROM app_users WHERE id=$1 AND cancelled_at IS NULL`, uid).Scan(&email, &openid, &apple, &phone); err != nil {
 		return biz("账号已注销")
 	}
+	detail, err := cancelAuditDetail(email, openid, apple, phone)
+	if err != nil {
+		return err
+	}
 	claim := func(kind string, v *string) {
 		if v == nil || *v == "" {
 			return
@@ -297,11 +359,26 @@ func (a *App) appCancel(w http.ResponseWriter, r *http.Request) error {
 	claim("apple", apple)
 	claim("phone", phone)
 	a.claimDevices(r.Context(), uid)
-	_, err = a.Store.Exec(r.Context(), `UPDATE app_users SET cancelled_at=now(), email=NULL, wechat_openid=NULL, apple_sub=NULL, phone=NULL, password_hash=NULL WHERE id=$1`, uid)
+	tx, err := a.Store.Begin(r.Context())
 	if err != nil {
 		return err
 	}
+	defer tx.Rollback(r.Context())
+	if err := writeAudit(r.Context(), tx.Exec, uid, "account_cancel", "app_user", fmtID(uid), detail, "app_user"); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(r.Context(), `UPDATE app_users SET cancelled_at=now(), email=NULL, wechat_openid=NULL, apple_sub=NULL, phone=NULL, password_hash=NULL WHERE id=$1 AND cancelled_at IS NULL`, uid)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return biz("账号已注销")
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		return err
+	}
 	_, _ = a.Store.Exec(r.Context(), `UPDATE refresh_tokens SET revoked=true WHERE audience='app' AND subject_id=$1`, uid)
+	a.dropSessions("app", uid)
 	writeOK(w, true)
 	return nil
 }
@@ -359,7 +436,7 @@ func (a *App) appRecommend(w http.ResponseWriter, r *http.Request) error {
 	if err := a.Store.QueryRow(r.Context(), `SELECT question FROM readings WHERE id=$1`, id).Scan(&question); err != nil {
 		return err
 	}
-	payload, err := a.localDetect(r, uid, question)
+	payload, err := a.localDetect(r, uid, id, question, true)
 	if err != nil {
 		return err
 	}
@@ -386,7 +463,7 @@ func (a *App) rememberRecommendation(ctx context.Context, readingID int64, paylo
 	_, _ = a.Store.Exec(ctx, `UPDATE readings SET recommended_spread_id=$1 WHERE id=$2 AND spread_id IS NULL`, id, readingID)
 }
 
-func (a *App) localDetect(r *http.Request, uid int64, question string) (map[string]any, error) {
+func (a *App) localDetect(r *http.Request, uid, readingID int64, question string, allowModel bool) (map[string]any, error) {
 	q := strings.TrimSpace(question)
 	out := map[string]any{
 		"question":          q,
@@ -404,7 +481,10 @@ func (a *App) localDetect(r *http.Request, uid int64, question string) (map[stri
 		out["detection_status"] = detectionStatusInvalid
 		return out, nil
 	}
-	if err := a.attachRecommendation(r, out); err != nil {
+	if uid > 0 {
+		r = r.WithContext(mergeAIBill(r.Context(), aiBill{UserID: uid, ReadingID: readingID, Kind: "detect"}))
+	}
+	if err := a.attachRecommendation(r, readingID, out, allowModel); err != nil {
 		return nil, err
 	}
 	member := false
@@ -496,6 +576,9 @@ func (a *App) appFollowup(w http.ResponseWriter, r *http.Request) error {
 	scope := "followup:" + fmtID(id)
 	idemKey := r.Header.Get("Idempotency-Key")
 	if replay, ok, err := a.beginIdem(r, scope, idemKey); err != nil {
+		if err.Error() == "重复请求处理中" {
+			return a.replyFollowupProgress(w, r, id, uid, scope, idemKey)
+		}
 		return err
 	} else if ok {
 		writeJSON(w, http.StatusOK, json.RawMessage(replay))
@@ -569,7 +652,7 @@ func (a *App) appFollowup(w http.ResponseWriter, r *http.Request) error {
 		a.clearPendingIdem(r, scope, idemKey)
 		return err
 	}
-	turn, err := nextFollowupTurn(r.Context(), tx, id)
+	turn, err := nextFollowupTurn(r.Context(), tx, id, strings.TrimSpace(req.Text))
 	if err != nil {
 		a.clearPendingIdem(r, scope, idemKey)
 		return err
@@ -609,32 +692,66 @@ func (a *App) appFollowup(w http.ResponseWriter, r *http.Request) error {
 		a.clearPendingIdem(r, scope, idemKey)
 		return err
 	}
-	if err := run.wait(r.Context()); err != nil {
-		a.clearPendingIdem(r, scope, idemKey)
-		return err
-	}
 	body, _ := run.result().(map[string]any)
 	if body == nil {
-		body, err = a.answerFollowup(r.Context(), id, uid, turn, strings.TrimSpace(req.Text))
-		if err != nil {
-			a.clearPendingIdem(r, scope, idemKey)
-			return err
-		}
+		body = map[string]any{"turn_id": turn, "cards_unchanged": true}
 	}
 	body["quota_outcome"] = decision.Status
 	body["entitlement"] = decision.Entitlement
 	body["charged"] = decision.Status == quotaCharged && decision.Entitlement != entTrial
-	if err := a.attachRedrawOffer(r.Context(), id, turn, body); err != nil {
-		a.clearPendingIdem(r, scope, idemKey)
-		return err
+	if a.followupAnswered(r.Context(), id, turn) {
+		if err := a.attachRedrawOffer(r.Context(), id, turn, followupPurpose(body), body); err != nil {
+			a.clearPendingIdem(r, scope, idemKey)
+			return err
+		}
 	}
 	if err := a.attachConversation(r, id, body); err != nil {
 		a.clearPendingIdem(r, scope, idemKey)
 		return err
 	}
-	a.finishIdem(r, scope, idemKey, body)
+	if !followupBusy(body) {
+		a.finishIdem(r, scope, idemKey, body)
+	}
 	writeOK(w, body)
 	return nil
+}
+
+func (a *App) replyFollowupProgress(w http.ResponseWriter, r *http.Request, id, uid int64, scope, idemKey string) error {
+	var turn int64
+	_ = a.Store.QueryRow(r.Context(), `SELECT COALESCE(max(turn_id),0) FROM reading_messages WHERE reading_id=$1 AND role='user'`, id).Scan(&turn)
+	body := map[string]any{"turn_id": turn, "cards_unchanged": true}
+	if turn > 0 && a.followupAnswered(r.Context(), id, turn) {
+		if err := a.attachRedrawOffer(r.Context(), id, turn, followupPurpose(body), body); err != nil {
+			return err
+		}
+	}
+	if err := a.attachConversation(r, id, body); err != nil {
+		return err
+	}
+	if !followupBusy(body) {
+		a.finishIdem(r, scope, idemKey, body)
+	}
+	writeOK(w, body)
+	return nil
+}
+
+func (a *App) followupAnswered(ctx context.Context, readingID, turn int64) bool {
+	var n int
+	if err := a.Store.QueryRow(ctx, `SELECT count(*) FROM reading_messages
+		WHERE reading_id=$1 AND turn_id=$2 AND role='assistant' AND style IS DISTINCT FROM 'redraw'`, readingID, turn).Scan(&n); err != nil {
+		return false
+	}
+	return n > 0
+}
+
+func followupBusy(body map[string]any) bool {
+	msgs, _ := body["messages"].([]map[string]any)
+	for _, msg := range msgs {
+		if msg["pending"] == true && msg["style"] == "body" {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) clearPendingIdem(r *http.Request, scope, key string) {
@@ -652,7 +769,8 @@ func (a *App) finishIdem(r *http.Request, scope, key string, data any) {
 	_, _ = a.Store.Exec(r.Context(), `UPDATE idempotency SET status='done', response=$1 WHERE scope=$2 AND key=$3`, string(raw), scope, key)
 }
 
-func nextFollowupTurn(ctx context.Context, ex execer, readingID int64) (int64, error) {
+func nextFollowupTurn(ctx context.Context, ex execer, readingID int64, text string) (int64, error) {
+	text = strings.TrimSpace(text)
 	var open sql.NullInt64
 	err := ex.QueryRow(ctx, `SELECT turn_id FROM reading_messages
 		WHERE reading_id=$1 AND role='user'
@@ -661,11 +779,23 @@ func nextFollowupTurn(ctx context.Context, ex execer, readingID int64) (int64, e
 			WHERE a.reading_id=$1 AND a.turn_id=reading_messages.turn_id AND a.role='assistant'
 		)
 		ORDER BY turn_id DESC LIMIT 1`, readingID).Scan(&open)
-	if err == nil && open.Valid {
-		return open.Int64, nil
-	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
+	}
+	if err == nil && open.Valid {
+		var existing string
+		qerr := ex.QueryRow(ctx, `SELECT content FROM reading_messages WHERE reading_id=$1 AND turn_id=$2 AND role='user' ORDER BY seq ASC LIMIT 1`, readingID, open.Int64).Scan(&existing)
+		if qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
+			return 0, qerr
+		}
+		if qerr == nil && strings.TrimSpace(existing) == text {
+			return open.Int64, nil
+		}
+		if qerr == nil {
+			if _, ierr := ex.Exec(ctx, `INSERT INTO reading_messages(reading_id, turn_id, seq, role, content) VALUES ($1,$2,1,'assistant',$3)`, readingID, open.Int64, "生成失败，可重试，未重新扣额度"); ierr != nil {
+				return 0, ierr
+			}
+		}
 	}
 	var turn int64
 	if err := ex.QueryRow(ctx, `SELECT COALESCE(max(turn_id),0)+1 FROM reading_messages WHERE reading_id=$1`, readingID).Scan(&turn); err != nil {
@@ -689,85 +819,111 @@ func ensureUserTurn(ctx context.Context, ex execer, readingID, turn int64, text 
 	return err
 }
 
+func followupFail(turn int64, err error) map[string]any {
+	msg := "生成失败，可重试，未重新扣额度"
+	if inspectionBlocked(err) {
+		msg = contentRefusal
+	}
+	return map[string]any{"turn_id": turn, "error": msg, "cards_unchanged": true, "bubbles": []string{}}
+}
+
 func (a *App) answerFollowup(ctx context.Context, readingID, uid, turn int64, text string) (map[string]any, error) {
-	var question string
 	var cards *string
-	var tarotistID *int64
-	if err := a.Store.QueryRow(ctx, `SELECT question, cards, tarotist_id FROM readings WHERE id=$1`, readingID).Scan(&question, &cards, &tarotistID); err != nil {
+	if err := a.Store.QueryRow(ctx, `SELECT cards FROM readings WHERE id=$1`, readingID).Scan(&cards); err != nil {
 		return nil, err
 	}
 	if cards == nil || *cards == "" {
 		return nil, biz("牌面尚未固定")
 	}
-	prompt := a.personaPrompt(ctx, tarotistID, uid) + "\n问题：" + question + "\n牌面：" + *cards + "\n追问：" + text + "\n不要改牌。把回答拆成不超过四个短气泡，气泡之间用空行分隔。"
-	ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "followup"})
-	_, _, output, err := a.runEino(ctx, "tarotist", prompt)
+	ctx = withContentLang(ctx, a.readingContentLang(ctx, readingID))
+	system, prompt, err := a.followupPrompt(ctx, readingID, uid, text)
 	if err != nil {
-		return map[string]any{"turn_id": turn, "error": "生成失败，可重试，未重新扣额度", "cards_unchanged": true, "bubbles": []string{}}, nil
+		return nil, err
 	}
-	parts := strings.Split(output, "\n\n")
-	bubbles := []string{}
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		bubbles = append(bubbles, part)
-		if len(bubbles) == 4 {
-			break
-		}
+	ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "followup", ChargeKey: "followup:" + fmtID(turn)})
+	output, err := a.generateFollowupText(ctx, readingID, system, prompt, text)
+	if err != nil {
+		return followupFail(turn, err), nil
 	}
-	if len(bubbles) == 0 {
-		bubbles = []string{output}
-	}
-	var existing int
-	_ = a.Store.QueryRow(ctx, `SELECT count(*) FROM reading_messages WHERE reading_id=$1 AND turn_id=$2 AND role='assistant'`, readingID, turn).Scan(&existing)
-	if existing == 0 {
-		for i, bubble := range bubbles {
-			if _, err := a.Store.Exec(ctx, `INSERT INTO reading_messages(reading_id, turn_id, seq, role, content) VALUES ($1,$2,$3,'assistant',$4)`, readingID, turn, i+1, bubble); err != nil {
-				return nil, err
-			}
-		}
-	}
-	_, _ = a.Store.Exec(ctx, `UPDATE readings SET updated_at=now() WHERE id=$1`, readingID)
-	return map[string]any{"turn_id": turn, "bubbles": bubbles, "cards_unchanged": true}, nil
+	return a.storeFollowupAnswer(ctx, readingID, turn, text, output)
 }
 
 // answerFollowupStreaming 与 answerFollowup 相同的生成与落库，但流式回调 onChunk 下发原始增量。
-// 全部收完后按空行切成不超过四个气泡落库，返回与非流式一致的 body。
+// 全部收完后落库。普通占卜、今日、明日、探索的追问整段写成一个气泡；塔罗师仍按空行分成不超过四个气泡。
 func (a *App) answerFollowupStreaming(ctx context.Context, readingID, uid, turn int64, text string, onChunk func(string) error) (map[string]any, error) {
-	var question string
 	var cards *string
-	var tarotistID *int64
-	if err := a.Store.QueryRow(ctx, `SELECT question, cards, tarotist_id FROM readings WHERE id=$1`, readingID).Scan(&question, &cards, &tarotistID); err != nil {
+	if err := a.Store.QueryRow(ctx, `SELECT cards FROM readings WHERE id=$1`, readingID).Scan(&cards); err != nil {
 		return nil, err
 	}
 	if cards == nil || *cards == "" {
 		return nil, biz("牌面尚未固定")
 	}
-	prompt := a.personaPrompt(ctx, tarotistID, uid) + "\n问题：" + question + "\n牌面：" + *cards + "\n追问：" + text + "\n不要改牌。把回答拆成不超过四个短气泡，气泡之间用空行分隔。"
-	ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "followup"})
-	_, _, output, err := a.runEinoStream(ctx, "tarotist", prompt, onChunk)
+	ctx = withContentLang(ctx, a.readingContentLang(ctx, readingID))
+	system, prompt, err := a.followupPrompt(ctx, readingID, uid, text)
 	if err != nil {
-		return map[string]any{"turn_id": turn, "error": "生成失败，可重试，未重新扣额度", "cards_unchanged": true, "bubbles": []string{}}, nil
+		return nil, err
 	}
-	parts := strings.Split(output, "\n\n")
-	bubbles := []string{}
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
+	ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "followup", ChargeKey: "followup:" + fmtID(turn)})
+	output, err := a.generateFollowupText(ctx, readingID, system, prompt, text)
+	if err != nil {
+		return followupFail(turn, err), nil
+	}
+	if onChunk != nil && output != "" {
+		emit, pending := consumeFollowupStream("", output)
+		lang := contentLangFromContext(ctx)
+		if emit != "" {
+			if err := onChunk(finalizeGeneratedText(lang, emit)); err != nil {
+				return nil, err
+			}
 		}
-		bubbles = append(bubbles, part)
-		if len(bubbles) == 4 {
-			break
+		if pending != "" {
+			if _, ok := parseRedrawMark(pending); !ok {
+				if err := onChunk(finalizeGeneratedText(lang, pending)); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
-	if len(bubbles) == 0 {
-		bubbles = []string{output}
+	return a.storeFollowupAnswer(ctx, readingID, turn, text, output)
+}
+
+// generateFollowupText asks once and returns the formal reply. Rule kinds are stored as one bubble by the caller.
+func (a *App) generateFollowupText(ctx context.Context, readingID int64, system, prompt, _ string) (string, error) {
+	var kind string
+	_ = a.Store.QueryRow(ctx, `SELECT type FROM readings WHERE id=$1`, readingID).Scan(&kind)
+	_, _, text, err := a.runEinoVars(ctx, "tarotist", map[string]any{"question": prompt, "system": system})
+	if err != nil {
+		return "", err
+	}
+	if !followupKindUsesRules(kind) {
+		return text, nil
+	}
+	return stripFollowupMarkup(text), nil
+}
+
+func (a *App) storeFollowupAnswer(ctx context.Context, readingID, turn int64, userText, output string) (map[string]any, error) {
+	var kind string
+	_ = a.Store.QueryRow(ctx, `SELECT type FROM readings WHERE id=$1`, readingID).Scan(&kind)
+	visible := output
+	var bubbles []string
+	if followupKindUsesRules(kind) {
+		visible, _ = splitFollowupRedraw(output, userText)
+		visible = stripFollowupMarkup(visible)
+		if reason := readingflow.InterpretationLeakReason(visible); reason != "" {
+			if cleaned, ok := readingflow.StripInterpretationLeak(visible); ok && readingflow.InterpretationLeakReason(cleaned) == "" {
+				visible = cleaned
+			} else {
+				return map[string]any{"turn_id": turn, "error": "生成失败，可重试，未重新扣额度", "cards_unchanged": true, "bubbles": []string{}}, nil
+			}
+		}
+		if text := strings.TrimSpace(visible); text != "" {
+			bubbles = []string{finalizeGeneratedText(contentLangFromContext(ctx), text)}
+		}
+	} else {
+		bubbles = splitFollowupBubbles(finalizeGeneratedText(contentLangFromContext(ctx), visible), 4)
 	}
 	var existing int
-	_ = a.Store.QueryRow(ctx, `SELECT count(*) FROM reading_messages WHERE reading_id=$1 AND turn_id=$2 AND role='assistant'`, readingID, turn).Scan(&existing)
+	_ = a.Store.QueryRow(ctx, `SELECT count(*) FROM reading_messages WHERE reading_id=$1 AND turn_id=$2 AND role='assistant' AND style<>'redraw'`, readingID, turn).Scan(&existing)
 	if existing == 0 {
 		for i, bubble := range bubbles {
 			if _, err := a.Store.Exec(ctx, `INSERT INTO reading_messages(reading_id, turn_id, seq, role, content) VALUES ($1,$2,$3,'assistant',$4)`, readingID, turn, i+1, bubble); err != nil {
@@ -776,7 +932,27 @@ func (a *App) answerFollowupStreaming(ctx context.Context, readingID, uid, turn 
 		}
 	}
 	_, _ = a.Store.Exec(ctx, `UPDATE readings SET updated_at=now() WHERE id=$1`, readingID)
-	return map[string]any{"turn_id": turn, "bubbles": bubbles, "cards_unchanged": true}, nil
+	body := map[string]any{"turn_id": turn, "bubbles": bubbles, "cards_unchanged": true}
+	return body, nil
+}
+
+func splitFollowupBubbles(output string, limit int) []string {
+	parts := strings.Split(output, "\n\n")
+	bubbles := []string{}
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		bubbles = append(bubbles, part)
+		if limit > 0 && len(bubbles) == limit {
+			break
+		}
+	}
+	if len(bubbles) == 0 && strings.TrimSpace(output) != "" {
+		bubbles = []string{strings.TrimSpace(output)}
+	}
+	return bubbles
 }
 
 func (a *App) personaPrompt(ctx context.Context, tarotistID *int64, uid int64) string {
@@ -803,8 +979,8 @@ func (a *App) personaPrompt(ctx context.Context, tarotistID *int64, uid int64) s
 
 func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
-		Question  string `json:"question"`
-		ThemeKey  string `json:"theme_key"`
+		Question string `json:"question"`
+		ThemeKey string `json:"theme_key"`
 	}
 	if err := decode(r, &req); err != nil || strings.TrimSpace(req.Question) == "" {
 		return biz("问题不能为空")
@@ -816,7 +992,12 @@ func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) err
 			return err
 		}
 	}
-	det := applyExploreThemeLock(detectQuestion(question), themeKey)
+	readingID, _ := a.ensureDetectReading(r, question)
+	ctx := r.Context()
+	if uid, uerr := a.appActor(r); uerr == nil && uid > 0 {
+		ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "detect"})
+	}
+	det, aiHit, usedAI := a.resolveDetect(ctx, readingID, question, themeKey)
 	reasonTitle := "为什么建议修改？"
 	switch det.Kind {
 	case questionSpecific:
@@ -824,20 +1005,12 @@ func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) err
 	case questionInvalid:
 		reasonTitle = "为什么看不出问题？"
 	}
-	detectText := det.DetectText
-	// Local lexicon first. When the scene is unclear, try AI detect/rewrite; fall back on failure.
-	useAI := det.Kind == questionBroad && sceneUncertain(det)
-	if useAI {
-		if text, ok := a.aiDetectReason(r.Context(), question); ok {
-			detectText = text
-		}
-	}
+	detectText := localizedDetectText(r.Context(), det)
 	messages := []map[string]any{{
 		"kind": "interpretation", "from": "server", "style": "detect",
-		"title": "塔塔 · 问题检测", "status": "已完成", "reason_title": reasonTitle,
+		"title": T(r.Context(), "塔塔 · 问题检测"), "status": T(r.Context(), "已完成"), "reason_title": T(r.Context(), reasonTitle),
 		"text": detectText, "detection_status": string(det.Kind),
 	}}
-	readingID, _ := a.ensureDetectReading(r, question)
 	wrap := func(extra map[string]any) map[string]any {
 		out := map[string]any{"messages": messages, "has_more": false, "continue": "detect", "skip_detect": false}
 		for k, v := range extra {
@@ -848,15 +1021,15 @@ func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) err
 		}
 		return out
 	}
-	if det.Kind != questionBroad {
+	// Invalid input has nothing to recommend. Specific questions still get the
+	// same scene-locked preset fallback, so a clear ask is not an empty list.
+	if det.Kind == questionInvalid || (det.Kind == questionSpecific && len(det.Scenes) == 0) {
 		writeOK(w, wrap(nil))
 		return nil
 	}
 	var picked []presetRow
-	if useAI {
-		if aiPicked, ok := a.aiRewriteSuggestions(r.Context(), question); ok {
-			picked = aiPicked
-		}
+	if usedAI && det.Kind == questionBroad && len(aiHit.Rewrites) > 0 {
+		picked = aiRewriteRows(aiHit)
 	}
 	if len(picked) == 0 {
 		rows, err := a.Store.Query(r.Context(), `SELECT body, category, scene FROM preset_questions WHERE enabled=true
@@ -883,36 +1056,40 @@ func (a *App) appQuestionSuggestions(w http.ResponseWriter, r *http.Request) err
 		if err := rows.Err(); err != nil {
 			return err
 		}
+		presets = presetsForLanguage(r.Context(), presets)
 		picked = refineBroadSuggestions(det, presets)
 	}
 	if len(picked) == 0 {
 		writeOK(w, wrap(nil))
 		return nil
 	}
+	firstText := localizeServerText(r.Context(), picked[0].body)
 	messages = append(messages, map[string]any{
-		"kind": "suggestion", "from": "server", "style": "chip", "text": picked[0].body,
+		"kind": "suggestion", "from": "server", "style": "chip", "text": firstText,
 	})
 	options := make([]map[string]any, 0, len(picked))
 	followupOptions := make([]map[string]any, 0, len(picked))
 	for i, item := range picked {
-		option := map[string]any{"text": item.body, "hint": item.category, "selected": false}
+		text := localizeServerText(r.Context(), item.body)
+		hint := localizeServerText(r.Context(), item.category)
+		option := map[string]any{"text": text, "hint": hint, "selected": false}
 		options = append(options, option)
-		followupOptions = append(followupOptions, map[string]any{"text": item.body})
+		followupOptions = append(followupOptions, map[string]any{"text": text})
 		if i == 1 || (i == 0 && len(picked) == 1) {
 			messages = append(messages, map[string]any{
 				"kind": "suggestion", "from": "server", "style": "option",
-				"text": item.body, "hint": item.category, "selected": false,
+				"text": text, "hint": hint, "selected": false,
 			})
 		}
 	}
 	messages = append(messages,
 		map[string]any{
 			"kind": "suggestion", "from": "server", "style": "followup",
-			"title": "继续解读", "options": followupOptions,
+			"title": T(r.Context(), "继续解读"), "options": followupOptions,
 		},
 		map[string]any{
 			"kind": "suggestion", "from": "server", "style": "recommend",
-			"title":   fmt.Sprintf("为你推荐 %d 个更清晰的问题", len(options)),
+			"title":   fmt.Sprintf(T(r.Context(), "为你推荐 %d 个更清晰的问题"), len(options)),
 			"options": options,
 		},
 	)
@@ -973,7 +1150,9 @@ func (a *App) appSpreadChoices(w http.ResponseWriter, r *http.Request) error {
 		}
 		q += ` ORDER BY sort_order, id`
 	default:
-		q += ` AND theme_key='' ORDER BY recommended DESC, id`
+		// 与 GET /spreads 同一目录。depth_group 为空的旧别名（时间流）不进选阵，
+		// 否则选完离开再从历史续做时，客户端按 spread_id 对不上牌阵。
+		q += ` AND theme_key='' AND depth_group<>'' ORDER BY recommended DESC, id`
 	}
 	rows, err := a.Store.Query(r.Context(), q, args...)
 	if err != nil {
@@ -991,13 +1170,13 @@ func (a *App) appSpreadChoices(w http.ResponseWriter, r *http.Request) error {
 		}
 		var positions any
 		if strings.TrimSpace(posRaw) != "" {
-			positions = json.RawMessage(posRaw)
+			positions = localizeJSONFields(r.Context(), json.RawMessage(posRaw), "name", "meaning")
 		} else {
 			positions = []any{}
 		}
 		spreads = append(spreads, map[string]any{
 			"id": sid, "name": T(r.Context(), name), "description": T(r.Context(), desc),
-			"short_sentence": short, "card_count": count, "positions": positions,
+			"short_sentence": T(r.Context(), short), "card_count": count, "positions": positions,
 			"recommended": recommended, "selected": selected.Valid && selected.Int64 == sid,
 			"thumbnail": absoluteAssetURL(r, deckPreviewURL(thumb)),
 		})
@@ -1012,13 +1191,13 @@ func (a *App) appSpreadChoices(w http.ResponseWriter, r *http.Request) error {
 	if kind != "explore" {
 		spreads, _ = a.applyLocalRecommendToSpreadChoices(r, id, question, spreads)
 	}
-	msg := spreadChoiceMessage(spreads)
+	msg := spreadChoiceMessage(r.Context(), spreads)
 	// Ordinary + explore both offer normal/numerology. Tarotist/daily omit
 	// draw_modes (those kinds reject draw_mode on POST /spread).
 	if kind != "normal" && kind != "explore" {
 		delete(msg, "draw_mode_label")
 		delete(msg, "draw_modes")
-		msg["title"] = "请选择牌阵。"
+		msg["title"] = T(r.Context(), "请选择牌阵。")
 	}
 	out := map[string]any{
 		"reading_id": id,
@@ -1074,16 +1253,20 @@ func asInt64OK(v any) (int64, bool) {
 }
 
 // applyLocalRecommendToSpreadChoices overlays 牌阵检测规则 dual-zone picks.
-// On MATCHED: return only the two zone picks (fit order), one recommended=true badge.
-// Otherwise: clear badges and keep the full catalog for manual pick / 更多牌阵.
+// A real match returns two spreads and one recommended=true badge.
+// An unmatched zone is filled with a question-stable random catalog spread in that zone.
+// If those two are not in this catalog, clear badges and keep the full list.
 func (a *App) applyLocalRecommendToSpreadChoices(r *http.Request, readingID int64, question string, spreads []map[string]any) ([]map[string]any, int64) {
 	payload := map[string]any{"question": strings.TrimSpace(question)}
-	if err := a.attachRecommendation(r, payload); err != nil {
+	ctx := r.Context()
+	if uid, uerr := a.appActor(r); uerr == nil && uid > 0 {
+		ctx = mergeAIBill(ctx, aiBill{UserID: uid, ReadingID: readingID, Kind: "detect"})
+	}
+	if err := a.attachRecommendation(r.WithContext(ctx), readingID, payload, true); err != nil {
 		return spreads, 0
 	}
-	status, _ := payload["match_status"].(string)
 	list, _ := payload["recommended_spreads"].([]map[string]any)
-	if status != matchStatusMatched || len(list) != 2 {
+	if len(list) != 2 {
 		for _, item := range spreads {
 			item["recommended"] = false
 		}
@@ -1130,28 +1313,28 @@ func spreadChoiceTitle() string {
 	return "先确认牌阵和张数，再选择抽牌方式。"
 }
 
-func conversationDrawModes() []map[string]any {
+func conversationDrawModes(ctx context.Context) []map[string]any {
 	return []map[string]any{
-		{"id": "normal", "label": "常规抽牌", "hint": "通过感应抽牌，开启你的塔罗探索。"},
-		{"id": "numerology", "label": "灵数抽牌", "hint": "输入专属数字，揭晓属于你的塔罗牌。"},
+		{"id": "normal", "label": T(ctx, "常规抽牌"), "hint": T(ctx, "通过感应抽牌，开启你的塔罗探索。")},
+		{"id": "numerology", "label": T(ctx, "灵数抽牌"), "hint": T(ctx, "输入专属数字，揭晓属于你的塔罗牌。")},
 	}
 }
 
-func spreadChoiceMessage(spreads []map[string]any) map[string]any {
+func spreadChoiceMessage(ctx context.Context, spreads []map[string]any) map[string]any {
 	return map[string]any{
 		"kind": "cards", "from": "server", "style": "choose",
-		"title":           spreadChoiceTitle(),
-		"draw_mode_label": "抽牌方式", "draw_modes": conversationDrawModes(),
+		"title":           T(ctx, spreadChoiceTitle()),
+		"draw_mode_label": T(ctx, "抽牌方式"), "draw_modes": conversationDrawModes(ctx),
 		"spreads": spreads,
 	}
 }
 
-func numerologyGuide(cardCount int) map[string]any {
+func numerologyGuide(ctx context.Context, cardCount int) map[string]any {
 	return map[string]any{
 		"kind": "interpretation", "from": "server", "style": "guide",
-		"title": "输入专属数字", "placeholder": "例如：12、58、62", "card_count": cardCount,
+		"title": T(ctx, "输入专属数字"), "placeholder": T(ctx, "例如：12、58、62"), "card_count": cardCount,
 		"input_rows": numerologyInputRows(cardCount),
-		"rules":      []string{"按牌位的顺序输入，数字之间用顿号隔开。", "输入范围：1-78的整数，数字不可重复。"},
+		"rules":      []string{T(ctx, "按牌位的顺序输入，数字之间用顿号隔开。"), T(ctx, "输入范围：1-78的整数，数字不可重复。")},
 	}
 }
 
@@ -1203,7 +1386,7 @@ func (a *App) appNumerologyMessages(w http.ResponseWriter, r *http.Request) erro
 	}
 	messages := []map[string]any{}
 	if len(req.Numbers) == 0 {
-		messages = append(messages, numerologyGuide(cardCount))
+		messages = append(messages, numerologyGuide(r.Context(), cardCount))
 		out := map[string]any{"reading_id": id, "messages": messages, "has_more": false}
 		// Resume/open guide must carry continue/stage so App does not treat empty meta as failure.
 		a.attachNumerologyReadingMeta(r, id, out)
@@ -1225,26 +1408,26 @@ func (a *App) appNumerologyMessages(w http.ResponseWriter, r *http.Request) erro
 			name = positions[i].Name
 		}
 		number := ""
-		mark := "待选择"
+		mark := T(r.Context(), "待选择")
 		invalid := false
 		if i < len(req.Numbers) && req.Numbers[i] != 0 {
 			n := req.Numbers[i]
 			number = strconv.Itoa(n)
 			switch {
 			case n < 1 || n > 78:
-				mark = "超出范围"
+				mark = T(r.Context(), "超出范围")
 				invalid = true
 			case seen[n] > 0:
-				mark = "重复数字"
+				mark = T(r.Context(), "重复数字")
 				invalid = true
 			default:
-				mark = "已选择"
+				mark = T(r.Context(), "已选择")
 				seen[n] = i + 1
 				validCount++
 			}
 		}
 		slots[i] = map[string]any{
-			"position": i + 1, "position_name": name,
+			"position": i + 1, "position_name": T(r.Context(), name),
 			"number": number, "mark": mark, "invalid": invalid,
 		}
 	}
@@ -1258,7 +1441,7 @@ func (a *App) appNumerologyMessages(w http.ResponseWriter, r *http.Request) erro
 	if validCount < cardCount {
 		messages = append(messages, map[string]any{
 			"kind": "interpretation", "from": "server", "style": "error",
-			"text":    fmt.Sprintf("请再输入 %d 个数字", cardCount-validCount),
+			"text":    fmt.Sprintf(T(r.Context(), "请再输入 %d 个数字"), cardCount-validCount),
 			"numbers": numbers,
 		})
 	}
@@ -1273,7 +1456,7 @@ func (a *App) appNumerologyMessages(w http.ResponseWriter, r *http.Request) erro
 		if count > 1 {
 			messages = append(messages, map[string]any{
 				"kind": "interpretation", "from": "server", "style": "error",
-				"text":    fmt.Sprintf("数字 %d 已被使用，请更换一个数字。", n),
+				"text":    fmt.Sprintf(T(r.Context(), "数字 %d 已被使用，请更换一个数字。"), n),
 				"numbers": numbers,
 			})
 			break
@@ -1326,9 +1509,10 @@ func pageMessages(all []map[string]any, limit, offset int) ([]map[string]any, bo
 func (a *App) loadConversation(r *http.Request, id int64) ([]map[string]any, error) {
 	var question, cardsRaw, interpretation, readingType string
 	var spreadCount int
-	if err := a.Store.QueryRow(r.Context(), `SELECT type, question, COALESCE(cards,''), COALESCE(interpretation,''),
+	var deckCode string
+	if err := a.Store.QueryRow(r.Context(), `SELECT type, question, COALESCE(cards,''), COALESCE(interpretation,''), COALESCE(deck_code,''),
 		COALESCE((SELECT card_count FROM spreads WHERE id=readings.spread_id), 0)
-		FROM readings WHERE id=$1`, id).Scan(&readingType, &question, &cardsRaw, &interpretation, &spreadCount); err != nil {
+		FROM readings WHERE id=$1`, id).Scan(&readingType, &question, &cardsRaw, &interpretation, &deckCode, &spreadCount); err != nil {
 		return nil, err
 	}
 	rows, err := a.Store.Query(r.Context(), `SELECT turn_id, seq, role, kind, style, content FROM reading_messages WHERE reading_id=$1 ORDER BY turn_id, seq`, id)
@@ -1360,28 +1544,84 @@ func (a *App) loadConversation(r *http.Request, id int64) ([]map[string]any, err
 	messages := []map[string]any{}
 	// Daily stores system slot names as question; do not surface them as「你的问题」above interpretation.
 	if text := strings.TrimSpace(question); text != "" && readingType != "daily" {
-		messages = append(messages, labeledQuestion(text))
+		messages = append(messages, labeledQuestion(r.Context(), text))
 	}
-	cards := a.conversationCards(r, cardsRaw)
+	cards := a.conversationCards(r, cardsRaw, deckCode)
 	if hasClarifier && spreadCount > 0 && len(cards) > spreadCount {
 		cards = cards[:spreadCount]
 	}
 	if len(cards) > 0 {
-		messages = append(messages, spreadCards(cards))
+		messages = append(messages, spreadCards(r.Context(), cards))
 	}
 	if text := strings.TrimSpace(interpretation); text != "" {
 		messages = append(messages, interpretationBody(text))
 	}
+	answered := map[int64]bool{}
+	asked := map[int64]bool{}
 	for _, item := range stored {
-		if msg := a.storedConversationMessage(r, item.turn, item.seq, item.role, item.kind, item.style, item.content); msg != nil {
-			messages = append(messages, msg)
+		if item.role == "user" {
+			asked[item.turn] = true
 		}
+		if item.role == "assistant" && item.style != "redraw" {
+			answered[item.turn] = true
+		}
+	}
+	var batch []map[string]any
+	cur := int64(-1)
+	flush := func(turn int64) {
+		messages = append(messages, batch...)
+		batch = nil
+		if turn < 0 || !asked[turn] || answered[turn] {
+			return
+		}
+		if extra := a.followupProgressMessage(r.Context(), id, turn); extra != nil {
+			messages = append(messages, extra)
+		}
+	}
+	for _, item := range stored {
+		if cur >= 0 && item.turn != cur {
+			flush(cur)
+		}
+		cur = item.turn
+		if msg := a.storedConversationMessage(r, item.turn, item.seq, item.role, item.kind, item.style, item.content, deckCode); msg != nil {
+			batch = append(batch, msg)
+		}
+	}
+	if cur >= 0 {
+		flush(cur)
 	}
 	return messages, nil
 }
 
-func labeledQuestion(text string) map[string]any {
-	return map[string]any{"kind": "question", "from": "user", "style": "labeled", "label": "你的问题", "text": text}
+func (a *App) followupProgressMessage(ctx context.Context, readingID, turn int64) map[string]any {
+	var status, partial string
+	err := a.Store.QueryRow(ctx, `SELECT status, COALESCE(partial_text,'') FROM ai_jobs
+		WHERE reading_id=$1 AND kind='followup' AND followup_turn=$2
+		ORDER BY id DESC LIMIT 1`, readingID, turn).Scan(&status, &partial)
+	if err != nil {
+		return map[string]any{
+			"kind": "interpretation", "from": "server", "style": "body",
+			"text": "", "pending": true, "turn_id": turn,
+		}
+	}
+	switch status {
+	case "running":
+		return map[string]any{
+			"kind": "interpretation", "from": "server", "style": "body",
+			"text": partial, "pending": true, "turn_id": turn,
+		}
+	case "failed":
+		return map[string]any{
+			"kind": "interpretation", "from": "server", "style": "error",
+			"text": T(ctx, "生成失败，可重试，未重新扣额度"), "pending": false, "turn_id": turn,
+		}
+	default:
+		return nil
+	}
+}
+
+func labeledQuestion(ctx context.Context, text string) map[string]any {
+	return map[string]any{"kind": "question", "from": "user", "style": "labeled", "label": T(ctx, "你的问题"), "text": text}
 }
 
 func userBubble(turn int64, text string) map[string]any {
@@ -1399,33 +1639,33 @@ func followupBody(turn int64, seq int, text string) map[string]any {
 	return item
 }
 
-func spreadCards(cards []map[string]any) map[string]any {
-	return map[string]any{"kind": "cards", "from": "server", "style": "spread", "title": "牌面预览", "cards": cards}
+func spreadCards(ctx context.Context, cards []map[string]any) map[string]any {
+	return map[string]any{"kind": "cards", "from": "server", "style": "spread", "title": T(ctx, "牌面预览"), "cards": cards}
 }
 
-func singleCard(turn int64, cards []map[string]any) map[string]any {
-	return map[string]any{"kind": "cards", "from": "server", "style": "single", "title": "牌面", "turn_id": turn, "cards": cards}
+func singleCard(ctx context.Context, turn int64, cards []map[string]any) map[string]any {
+	return map[string]any{"kind": "cards", "from": "server", "style": "single", "title": T(ctx, "牌面"), "turn_id": turn, "cards": cards}
 }
 
-func redrawActions() []map[string]any {
+func redrawActions(ctx context.Context) []map[string]any {
 	return []map[string]any{
-		{"action": "draw", "label": "去抽牌"},
-		{"action": "skip", "label": "跳过"},
+		{"action": "draw", "label": T(ctx, "去抽牌")},
+		{"action": "skip", "label": T(ctx, "跳过")},
 	}
 }
 
-func (a *App) storedConversationMessage(r *http.Request, turn int64, seq int, role, kind, style, content string) map[string]any {
+func (a *App) storedConversationMessage(r *http.Request, turn int64, seq int, role, kind, style, content, deckCode string) map[string]any {
 	switch style {
 	case "redraw":
-		return redrawOfferView(content, turn)
+		return redrawOfferView(r.Context(), content, turn)
 	case "single":
 		var card drawnCard
 		if err := json.Unmarshal([]byte(content), &card); err != nil {
 			return nil
 		}
-		return singleCard(turn, a.conversationCardItems(r, []drawnCard{card}))
+		return singleCard(r.Context(), turn, a.conversationCardItems(r, []drawnCard{card}, deckCode))
 	case "chip", "option", "followup", "recommend", "detect", "guide", "error", "pick", "choose":
-		return structuredConversationMessage(turn, style, content)
+		return structuredConversationMessage(r.Context(), turn, style, content)
 	case "bubble":
 		text := strings.TrimSpace(content)
 		if text == "" || role != "user" {
@@ -1453,7 +1693,7 @@ func (a *App) storedConversationMessage(r *http.Request, turn int64, seq int, ro
 	}
 }
 
-func structuredConversationMessage(turn int64, style, content string) map[string]any {
+func structuredConversationMessage(ctx context.Context, turn int64, style, content string) map[string]any {
 	switch style {
 	case "chip":
 		var body struct {
@@ -1462,7 +1702,7 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 		if json.Unmarshal([]byte(content), &body) != nil || strings.TrimSpace(body.Text) == "" {
 			return nil
 		}
-		return map[string]any{"kind": "suggestion", "from": "server", "style": "chip", "turn_id": turn, "text": strings.TrimSpace(body.Text)}
+		return map[string]any{"kind": "suggestion", "from": "server", "style": "chip", "turn_id": turn, "text": localizeServerText(ctx, body.Text)}
 	case "option":
 		var body struct {
 			Text     string `json:"text"`
@@ -1474,7 +1714,7 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 		}
 		return map[string]any{
 			"kind": "suggestion", "from": "server", "style": "option", "turn_id": turn,
-			"text": strings.TrimSpace(body.Text), "hint": body.Hint, "selected": body.Selected,
+			"text": localizeServerText(ctx, body.Text), "hint": localizeServerText(ctx, body.Hint), "selected": body.Selected,
 		}
 	case "followup":
 		var body struct {
@@ -1488,12 +1728,12 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 		}
 		options := make([]map[string]any, 0, len(body.Options))
 		for _, option := range body.Options {
-			text := strings.TrimSpace(option.Text)
+			text := localizeServerText(ctx, option.Text)
 			if text != "" {
 				options = append(options, map[string]any{"text": text})
 			}
 		}
-		text := strings.TrimSpace(body.Text)
+		text := localizeServerText(ctx, body.Text)
 		if text != "" && len(options) == 0 {
 			options = append(options, map[string]any{"text": text})
 		}
@@ -1505,7 +1745,7 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 		}
 		return map[string]any{
 			"kind": "suggestion", "from": "server", "style": "followup", "turn_id": turn,
-			"title": "继续解读", "text": text, "options": options,
+			"title": T(ctx, "继续解读"), "text": text, "options": options,
 		}
 	case "recommend":
 		var body struct {
@@ -1524,14 +1764,14 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 			if strings.TrimSpace(option.Text) == "" {
 				continue
 			}
-			options = append(options, map[string]any{"text": strings.TrimSpace(option.Text), "hint": option.Hint, "selected": option.Selected})
+			options = append(options, map[string]any{"text": localizeServerText(ctx, option.Text), "hint": localizeServerText(ctx, option.Hint), "selected": option.Selected})
 		}
 		if len(options) == 0 {
 			return nil
 		}
-		title := strings.TrimSpace(body.Title)
+		title := localizeServerText(ctx, body.Title)
 		if title == "" {
-			title = fmt.Sprintf("为你推荐 %d 个更清晰的问题", len(options))
+			title = fmt.Sprintf(T(ctx, "为你推荐 %d 个更清晰的问题"), len(options))
 		}
 		return map[string]any{"kind": "suggestion", "from": "server", "style": "recommend", "turn_id": turn, "title": title, "options": options}
 	case "detect":
@@ -1543,7 +1783,7 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 		}
 		return map[string]any{
 			"kind": "interpretation", "from": "server", "style": "detect", "turn_id": turn,
-			"title": "塔塔 · 问题检测", "status": "已完成", "reason_title": "为什么建议修改？", "text": strings.TrimSpace(body.Text),
+			"title": T(ctx, "塔塔 · 问题检测"), "status": T(ctx, "已完成"), "reason_title": T(ctx, "为什么建议修改？"), "text": localizeServerText(ctx, body.Text),
 		}
 	case "guide":
 		var body struct {
@@ -1553,17 +1793,20 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 		if json.Unmarshal([]byte(content), &body) != nil {
 			return nil
 		}
-		placeholder := strings.TrimSpace(body.Placeholder)
+		placeholder := localizeServerText(ctx, body.Placeholder)
 		if placeholder == "" {
-			placeholder = "例如：12、58、62"
+			placeholder = T(ctx, "例如：12、58、62")
 		}
 		rules := body.Rules
 		if rules == nil {
 			rules = []string{}
 		}
+		for i, rule := range rules {
+			rules[i] = localizeServerText(ctx, rule)
+		}
 		return map[string]any{
 			"kind": "interpretation", "from": "server", "style": "guide", "turn_id": turn,
-			"title": "输入专属数字", "placeholder": placeholder, "rules": rules,
+			"title": T(ctx, "输入专属数字"), "placeholder": placeholder, "rules": rules,
 		}
 	case "error":
 		var body struct {
@@ -1579,7 +1822,7 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 		}
 		return map[string]any{
 			"kind": "interpretation", "from": "server", "style": "error", "turn_id": turn,
-			"text": strings.TrimSpace(body.Text), "numbers": numbers,
+			"text": localizeServerText(ctx, body.Text), "numbers": numbers,
 		}
 	case "pick":
 		var body struct {
@@ -1596,7 +1839,7 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 		slots := make([]map[string]any, 0, len(body.Slots))
 		for _, slot := range body.Slots {
 			slots = append(slots, map[string]any{
-				"position": slot.Position, "position_name": slot.PositionName,
+				"position": slot.Position, "position_name": T(ctx, slot.PositionName),
 				"number": slot.Number, "invalid": slot.Invalid,
 			})
 		}
@@ -1617,11 +1860,11 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 		spreads := make([]map[string]any, 0, len(body.Spreads))
 		for _, spread := range body.Spreads {
 			spreads = append(spreads, map[string]any{
-				"id": spread.ID, "name": spread.Name, "card_count": spread.CardCount,
+				"id": spread.ID, "name": localizeServerText(ctx, spread.Name), "card_count": spread.CardCount,
 				"recommended": spread.Recommended, "selected": spread.Selected,
 			})
 		}
-		item := spreadChoiceMessage(spreads)
+		item := spreadChoiceMessage(ctx, spreads)
 		item["turn_id"] = turn
 		return item
 	default:
@@ -1629,7 +1872,7 @@ func structuredConversationMessage(turn int64, style, content string) map[string
 	}
 }
 
-func (a *App) conversationCards(r *http.Request, raw string) []map[string]any {
+func (a *App) conversationCards(r *http.Request, raw, deckCode string) []map[string]any {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || raw == "[]" {
 		return nil
@@ -1638,16 +1881,15 @@ func (a *App) conversationCards(r *http.Request, raw string) []map[string]any {
 	if err := json.Unmarshal([]byte(raw), &cards); err != nil || len(cards) == 0 {
 		return nil
 	}
-	return a.conversationCardItems(r, cards)
+	return a.conversationCardItems(r, cards, deckCode)
 }
 
-func (a *App) conversationCardItems(r *http.Request, cards []drawnCard) []map[string]any {
-	cfg := a.cardConfig(r.Context())
+func (a *App) conversationCardItems(r *http.Request, cards []drawnCard, deckCode string) []map[string]any {
+	ctx := context.Background()
 	if r != nil {
-		if uid, err := a.appActor(r); err == nil && uid > 0 {
-			cfg = a.cardConfigForUser(r.Context(), uid)
-		}
+		ctx = r.Context()
 	}
+	cfg := a.faceConfig(ctx, r, deckCode)
 	out := make([]map[string]any, 0, len(cards))
 	for _, card := range cards {
 		image := ""
@@ -1656,9 +1898,9 @@ func (a *App) conversationCardItems(r *http.Request, cards []drawnCard) []map[st
 		}
 		item := map[string]any{
 			"position":      card.Position,
-			"position_name": card.PositionName,
+			"position_name": T(r.Context(), card.PositionName),
 			"card_id":       card.CardID,
-			"name":          card.Name,
+			"name":          localizeCardName(r.Context(), cfg, card.Name),
 			"orientation":   card.Orientation,
 			"image":         image,
 		}
@@ -1672,12 +1914,30 @@ func (a *App) conversationCardItems(r *http.Request, cards []drawnCard) []map[st
 
 type redrawOffer struct {
 	Title   string   `json:"title"`
+	Purpose string   `json:"purpose,omitempty"`
 	Actions []string `json:"actions"`
 	Choice  string   `json:"choice"`
 }
 
-func (a *App) attachRedrawOffer(ctx context.Context, readingID, turn int64, body map[string]any) error {
-	offer, err := a.ensureRedrawOffer(ctx, readingID, turn)
+func followupPurpose(body map[string]any) string {
+	purpose, _ := body["redraw_purpose"].(string)
+	return strings.TrimSpace(purpose)
+}
+
+func (a *App) attachRedrawOffer(ctx context.Context, readingID, turn int64, purpose string, body map[string]any) error {
+	purpose = strings.TrimSpace(purpose)
+	if purpose == "" {
+		var raw string
+		err := a.Store.QueryRow(ctx, `SELECT content FROM reading_messages WHERE reading_id=$1 AND turn_id=$2 AND style='redraw'`, readingID, turn).Scan(&raw)
+		if err != nil {
+			return nil
+		}
+		if offer := redrawOfferView(ctx, raw, turn); offer != nil {
+			body["redraw"] = offer
+		}
+		return nil
+	}
+	offer, err := a.ensureRedrawOffer(ctx, readingID, turn, purpose)
 	if err != nil || offer == nil {
 		return err
 	}
@@ -1685,12 +1945,16 @@ func (a *App) attachRedrawOffer(ctx context.Context, readingID, turn int64, body
 	return nil
 }
 
-func (a *App) ensureRedrawOffer(ctx context.Context, readingID, turn int64) (map[string]any, error) {
-	var kind, drawMode string
-	if err := a.Store.QueryRow(ctx, `SELECT type, draw_mode FROM readings WHERE id=$1`, readingID).Scan(&kind, &drawMode); err != nil {
+func (a *App) ensureRedrawOffer(ctx context.Context, readingID, turn int64, purpose string) (map[string]any, error) {
+	purpose = strings.TrimSpace(purpose)
+	if purpose == "" {
+		return nil, nil
+	}
+	var kind string
+	if err := a.Store.QueryRow(ctx, `SELECT type FROM readings WHERE id=$1`, readingID).Scan(&kind); err != nil {
 		return nil, err
 	}
-	if kind != "normal" || drawMode == "numerology" {
+	if !followupKindUsesRules(kind) {
 		return nil, nil
 	}
 	var raw string
@@ -1699,32 +1963,49 @@ func (a *App) ensureRedrawOffer(ctx context.Context, readingID, turn int64) (map
 		return nil, err
 	}
 	if err != nil {
+		n, err := a.followupRedrawCount(ctx, readingID)
+		if err != nil {
+			return nil, err
+		}
+		if n >= followupRedrawLimit {
+			return nil, nil
+		}
+		open, err := a.followupRedrawOpen(ctx, readingID)
+		if err != nil {
+			return nil, err
+		}
+		if open {
+			return nil, nil
+		}
 		var seq int
 		if err := a.Store.QueryRow(ctx, `SELECT COALESCE(max(seq),0)+1 FROM reading_messages WHERE reading_id=$1 AND turn_id=$2`, readingID, turn).Scan(&seq); err != nil {
 			return nil, err
 		}
-		payload, _ := json.Marshal(redrawOffer{Title: "补抽牌面", Actions: []string{"draw", "skip"}})
+		payload, _ := json.Marshal(redrawOffer{Title: "补抽牌面", Purpose: purpose, Actions: []string{"draw", "skip"}})
 		if _, err := a.Store.Exec(ctx, `INSERT INTO reading_messages(reading_id, turn_id, seq, role, kind, style, content)
 			VALUES ($1,$2,$3,'assistant','suggestion','redraw',$4)`, readingID, turn, seq, string(payload)); err != nil {
 			return nil, err
 		}
 		raw = string(payload)
 	}
-	return redrawOfferView(raw, turn), nil
+	return redrawOfferView(ctx, raw, turn), nil
 }
 
-func redrawOfferView(raw string, turn int64) map[string]any {
+func redrawOfferView(ctx context.Context, raw string, turn int64) map[string]any {
 	var prompt redrawOffer
 	if err := json.Unmarshal([]byte(raw), &prompt); err != nil {
 		return nil
 	}
-	title := strings.TrimSpace(prompt.Title)
+	title := localizeServerText(ctx, prompt.Title)
 	if title == "" {
-		title = "补抽牌面"
+		title = T(ctx, "补抽牌面")
 	}
 	item := map[string]any{
 		"kind": "suggestion", "from": "server", "style": "redraw", "turn_id": turn,
-		"title": title, "actions": redrawActions(), "pending": prompt.Choice == "",
+		"title": title, "actions": redrawActions(ctx), "pending": prompt.Choice == "",
+	}
+	if purpose := strings.TrimSpace(prompt.Purpose); purpose != "" {
+		item["purpose"] = purpose
 	}
 	if prompt.Choice != "" {
 		item["choice"] = prompt.Choice
@@ -1756,7 +2037,7 @@ func (a *App) pendingRedraw(ctx context.Context, readingID int64) (map[string]an
 	if err != nil {
 		return nil, false, err
 	}
-	offer := redrawOfferView(raw, turn)
+	offer := redrawOfferView(ctx, raw, turn)
 	return offer, offer != nil, nil
 }
 
@@ -1819,6 +2100,7 @@ func (a *App) appFollowupRedraw(w http.ResponseWriter, r *http.Request) error {
 	}
 	var req struct {
 		Action string `json:"action"`
+		Number int    `json:"number"`
 	}
 	if err := decode(r, &req); err != nil || (req.Action != "draw" && req.Action != "skip") {
 		return biz("当前状态不能补抽")
@@ -1829,12 +2111,12 @@ func (a *App) appFollowupRedraw(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer tx.Rollback(r.Context())
 	var turn, msgID int64
-	var raw, cardsRaw string
-	err = tx.QueryRow(r.Context(), `SELECT m.id, m.turn_id, m.content, COALESCE(r.cards,'')
+	var raw, cardsRaw, kind, drawMode, mapRaw string
+	err = tx.QueryRow(r.Context(), `SELECT m.id, m.turn_id, m.content, COALESCE(r.cards,''), r.type, COALESCE(r.draw_mode,''), COALESCE(r.numerology_map,'')
 		FROM reading_messages m
 		JOIN readings r ON r.id=m.reading_id
-		WHERE m.reading_id=$1 AND m.style='redraw' AND r.type='normal' AND r.draw_mode<>'numerology'
-		ORDER BY m.turn_id DESC LIMIT 1 FOR UPDATE OF m`, id).Scan(&msgID, &turn, &raw, &cardsRaw)
+		WHERE m.reading_id=$1 AND m.style='redraw' AND r.type IN ('normal','explore','daily')
+		ORDER BY m.turn_id DESC LIMIT 1 FOR UPDATE OF m`, id).Scan(&msgID, &turn, &raw, &cardsRaw, &kind, &drawMode, &mapRaw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return biz("当前状态不能补抽")
 	}
@@ -1842,21 +2124,42 @@ func (a *App) appFollowupRedraw(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var prompt redrawOffer
-	if err := json.Unmarshal([]byte(raw), &prompt); err != nil || prompt.Choice != "" {
+	if err := json.Unmarshal([]byte(raw), &prompt); err != nil || prompt.Choice != "" || !followupKindUsesRules(kind) {
 		return biz("当前状态不能补抽")
+	}
+	if req.Action == "draw" {
+		var drawn int
+		if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM reading_messages
+			WHERE reading_id=$1 AND style='redraw' AND COALESCE(content::json->>'choice','')='draw'`, id).Scan(&drawn); err != nil {
+			return err
+		}
+		if drawn >= followupRedrawLimit {
+			return biz("补抽次数已用完")
+		}
+		if drawMode == "numerology" && (req.Number < 1 || req.Number > 78) {
+			return biz("请输入要补抽的灵数")
+		}
 	}
 	prompt.Choice = req.Action
 	updated, _ := json.Marshal(prompt)
 	if _, err := tx.Exec(r.Context(), `UPDATE reading_messages SET content=$1 WHERE id=$2`, string(updated), msgID); err != nil {
 		return err
 	}
-	body := map[string]any{"redraw": redrawOfferView(string(updated), turn)}
+	body := map[string]any{"redraw": redrawOfferView(r.Context(), string(updated), turn)}
 	if req.Action == "draw" {
-		card, cards, err := appendClarifier(cardsRaw)
-		if err != nil {
-			return err
+		var card drawnCard
+		var cards []drawnCard
+		var drawErr error
+		if drawMode == "numerology" {
+			card, cards, drawErr = appendNumerologyClarifier(cardsRaw, mapRaw, req.Number)
+		} else {
+			card, cards, drawErr = appendClarifier(cardsRaw)
 		}
-		if _, err := tx.Exec(r.Context(), `UPDATE readings SET cards=$1, updated_at=now() WHERE id=$2`, mustJSON(cards), id); err != nil {
+		if drawErr != nil {
+			return drawErr
+		}
+		deck := a.deckForReading(r.Context(), id)
+		if _, err := tx.Exec(r.Context(), `UPDATE readings SET cards=$1, deck_code=CASE WHEN deck_code<>'' THEN deck_code ELSE $2 END, updated_at=now() WHERE id=$3`, mustJSON(cards), deck, id); err != nil {
 			return err
 		}
 		var seq int
@@ -1868,7 +2171,7 @@ func (a *App) appFollowupRedraw(w http.ResponseWriter, r *http.Request) error {
 			VALUES ($1,$2,$3,'assistant','cards','single',$4)`, id, turn, seq, string(payload)); err != nil {
 			return err
 		}
-		body["card"] = singleCard(turn, a.conversationCardItems(r, []drawnCard{card}))
+		body["card"] = singleCard(r.Context(), turn, a.conversationCardItems(r, []drawnCard{card}, deck))
 	}
 	if err := tx.Commit(r.Context()); err != nil {
 		return err
@@ -1900,10 +2203,47 @@ func appendClarifier(raw string) (drawnCard, []drawnCard, error) {
 			skip[def.ID] = true
 		}
 	}
-	added, err := drawCardsSkipping([]position{{Index: len(cards) + 1}}, skip)
+	added, err := drawCardsSkipping([]position{{Index: len(cards) + 1, Name: "补抽"}}, skip)
 	if err != nil {
 		return drawnCard{}, nil, err
 	}
+	added[0].PositionName = "补抽"
+	cards = append(cards, added[0])
+	return added[0], cards, nil
+}
+
+func appendNumerologyClarifier(cardsRaw, mapRaw string, number int) (drawnCard, []drawnCard, error) {
+	var cards []drawnCard
+	if strings.TrimSpace(cardsRaw) != "" {
+		if err := json.Unmarshal([]byte(cardsRaw), &cards); err != nil {
+			return drawnCard{}, nil, err
+		}
+	}
+	if strings.TrimSpace(mapRaw) == "" {
+		return drawnCard{}, nil, biz("请先用灵数抽牌")
+	}
+	var slots []numerologySlot
+	if err := json.Unmarshal([]byte(mapRaw), &slots); err != nil {
+		return drawnCard{}, nil, biz("牌面数据异常")
+	}
+	if len(cards) >= 78 {
+		return drawnCard{}, nil, biz("78 张牌已全部使用")
+	}
+	for _, card := range cards {
+		if card.Number == number {
+			return drawnCard{}, nil, biz("灵数不能重复")
+		}
+	}
+	added, err := cardsFromNumerologyMap(slots, []int{number}, []position{{Index: len(cards) + 1, Name: "补抽"}})
+	if err != nil {
+		return drawnCard{}, nil, err
+	}
+	for _, card := range cards {
+		if card.CardID == added[0].CardID && card.Name == added[0].Name {
+			return drawnCard{}, nil, biz("牌面不能重复")
+		}
+	}
+	added[0].PositionName = "补抽"
 	cards = append(cards, added[0])
 	return added[0], cards, nil
 }
@@ -1921,7 +2261,7 @@ func (a *App) appCalendar(w http.ResponseWriter, r *http.Request) error {
 	if typ != "" && typ != "normal" && typ != "tarotist" && typ != "explore" && typ != "daily" {
 		return biz("type 不正确")
 	}
-	q := `SELECT r.id, r.type, r.question, r.status, r.business_date, COALESCE(r.target_date,''), r.updated_at, r.created_at, r.cards, r.interpretation, r.tarotist_id, COALESCE(r.theme_key,''), COALESCE(r.draw_mode,''), r.skip_detect, COALESCE(t.name,''), COALESCE(t.avatar_url,'')
+	q := `SELECT r.id, r.type, r.question, r.status, r.business_date, COALESCE(r.target_date,''), r.updated_at, r.created_at, r.cards, r.interpretation, r.tarotist_id, COALESCE(r.theme_key,''), COALESCE(r.draw_mode,''), r.skip_detect, COALESCE(t.name,''), COALESCE(t.avatar_url,''), COALESCE(r.deck_code,'')
 FROM readings r
 LEFT JOIN tarotists t ON t.id = r.tarotist_id
 WHERE r.user_id=$1 AND r.deleted_at IS NULL AND r.business_date<>''`
@@ -1941,19 +2281,19 @@ WHERE r.user_id=$1 AND r.deleted_at IS NULL AND r.business_date<>''`
 	}
 	defer rows.Close()
 	list := []map[string]any{}
-	cfg := a.cardConfigForUser(r.Context(), uid)
 	cycle := a.userCycle(r, uid)
 	for rows.Next() {
 		var id int64
-		var typ, question, status, day, targetDate, themeKey, drawMode string
+		var typ, question, status, day, targetDate, themeKey, drawMode, deckCode string
 		var skipDetect bool
 		var updated, created time.Time
 		var cards, interp *string
 		var tarotistID *int64
 		var tarotistName, tarotistAvatar string
-		if err := rows.Scan(&id, &typ, &question, &status, &day, &targetDate, &updated, &created, &cards, &interp, &tarotistID, &themeKey, &drawMode, &skipDetect, &tarotistName, &tarotistAvatar); err != nil {
+		if err := rows.Scan(&id, &typ, &question, &status, &day, &targetDate, &updated, &created, &cards, &interp, &tarotistID, &themeKey, &drawMode, &skipDetect, &tarotistName, &tarotistAvatar, &deckCode); err != nil {
 			return err
 		}
+		cfg := a.faceConfig(r.Context(), r, deckCode)
 		label, next := progressOfReading(status, skipDetect, drawMode)
 		item := map[string]any{
 			"id": id, "type": typ, "question": question, "status": status, "business_date": day,
@@ -1973,23 +2313,138 @@ WHERE r.user_id=$1 AND r.deleted_at IS NULL AND r.business_date<>''`
 	if err != nil {
 		return err
 	}
+	// Draw-day rows stay put (明日运势归档为普通占卜). Also place a hero row on the
+	// fortune day: the calendar 一牌区 groups by business_date, so without this
+	// row tomorrow still shows「抽取明日牌」after the card is drawn.
+	list = appendFortuneDayViews(list, month, cycle)
 	out := map[string]any{
-		"days": list, "cycle": cycle, "tomorrow_date": tomorrow,
+		"cycle": cycle, "tomorrow_date": tomorrow,
 	}
-	// Fortune-day lookup for home/calendar day detail: reuse advance-drawn rows by target_date
-	// without moving the draw-day bucket in days[].
-	if cycleDaily := a.calendarDailyByFortuneDay(r, uid, cycle, cfg); cycleDaily != nil {
+	// Fortune-day lookup for home/calendar day detail: reuse advance-drawn rows by target_date.
+	if cycleDaily := a.calendarDailyByFortuneDay(r, uid, cycle); cycleDaily != nil {
 		out["cycle_daily"] = cycleDaily
+		list = ensureFortunePointerDay(list, month, cycleDaily)
 	}
-	if tomorrowDaily := a.calendarDailyByFortuneDay(r, uid, tomorrow, cfg); tomorrowDaily != nil {
+	if tomorrowDaily := a.calendarDailyByFortuneDay(r, uid, tomorrow); tomorrowDaily != nil {
 		out["tomorrow_daily"] = tomorrowDaily
+		list = ensureFortunePointerDay(list, month, tomorrowDaily)
 	}
+	out["days"] = list
 	writeOK(w, out)
 	return nil
 }
 
+// appendFortuneDayViews copies a drawn daily onto its fortune day (target_date).
+// The original row keeps the draw-day bucket. App groups days by business_date.
+func appendFortuneDayViews(list []map[string]any, month, cycle string) []map[string]any {
+	extra := make([]map[string]any, 0)
+	seen := map[string]bool{}
+	for _, item := range list {
+		seen[calendarDayKey(item)] = true
+	}
+	for _, item := range list {
+		view := fortuneDayView(item, cycle)
+		if view == nil {
+			continue
+		}
+		day := fmtString(view["business_date"])
+		if month != "" && !strings.HasPrefix(day, month) {
+			continue
+		}
+		key := calendarDayKey(view)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		extra = append(extra, view)
+	}
+	if len(extra) == 0 {
+		return list
+	}
+	return append(list, extra...)
+}
+
+// ensureFortunePointerDay adds the hero row when the draw day fell outside the
+// requested month, so the fortune day is still not an empty「抽取明日牌」.
+func ensureFortunePointerDay(list []map[string]any, month string, pointer map[string]any) []map[string]any {
+	if pointer == nil {
+		return list
+	}
+	day := fmtString(pointer["business_date"])
+	if day == "" || (month != "" && !strings.HasPrefix(day, month)) {
+		return list
+	}
+	key := calendarDayKey(pointer)
+	for _, item := range list {
+		if calendarDayKey(item) == key {
+			return list
+		}
+	}
+	view := cloneCalendarItem(pointer)
+	delete(view, "interpretation")
+	delete(view, "cards")
+	return append(list, view)
+}
+
+func calendarDayKey(item map[string]any) string {
+	if item == nil {
+		return ""
+	}
+	return fmt.Sprintf("%v|%s", item["id"], fmtString(item["business_date"]))
+}
+
+func cloneCalendarItem(item map[string]any) map[string]any {
+	out := make(map[string]any, len(item))
+	for k, v := range item {
+		out[k] = v
+	}
+	return out
+}
+
+// fortuneDayView is the 一牌区 row for target_date. Nil when this row already
+// lives on its fortune day, or the card has not been drawn yet.
+func fortuneDayView(item map[string]any, cycle string) map[string]any {
+	if item == nil || fmtString(item["type"]) != "daily" || item["has_result"] != true {
+		return nil
+	}
+	if strings.TrimSpace(fmtString(item["card_name"])) == "" {
+		return nil
+	}
+	fortune := strings.TrimSpace(fmtString(item["target_date"]))
+	draw := strings.TrimSpace(fmtString(item["business_date"]))
+	if fortune == "" || fortune == draw {
+		return nil
+	}
+	view := cloneCalendarItem(item)
+	view["business_date"] = fortune
+	labelFortuneHero(view, fortune, cycle)
+	delete(view, "interpretation")
+	delete(view, "cards")
+	return view
+}
+
+// labelFortuneHero makes the fortune-day card read as 今日/明日运势.
+// The draw-day archive stays「普通占卜」on the original row.
+func labelFortuneHero(item map[string]any, fortuneDay, cycle string) {
+	if item == nil {
+		return
+	}
+	if fortuneDay != "" {
+		item["business_date"] = fortuneDay
+	}
+	if cycle != "" && fortuneDay > cycle {
+		item["target"] = "tomorrow"
+		item["conversation_label"] = "明日运势"
+		item["type_label"] = "明日运势"
+		return
+	}
+	item["target"] = "today"
+	item["conversation_label"] = "今日运势"
+	item["type_label"] = "今日一牌"
+}
+
 // calendarDailyByFortuneDay returns one daily reading whose fortune day is fortuneDay (target_date reuse).
-func (a *App) calendarDailyByFortuneDay(r *http.Request, uid int64, fortuneDay string, cfg map[string]string) map[string]any {
+func (a *App) calendarDailyByFortuneDay(r *http.Request, uid int64, fortuneDay string) map[string]any {
 	prevDay, err := prevBusinessDate(fortuneDay)
 	if err != nil {
 		return nil
@@ -2001,13 +2456,14 @@ func (a *App) calendarDailyByFortuneDay(r *http.Request, uid int64, fortuneDay s
 	var cards, interp *string
 	var tarotistID *int64
 	var tarotistName, tarotistAvatar string
-	err = a.Store.QueryRow(r.Context(), `SELECT r.id, r.type, r.question, r.status, r.business_date, COALESCE(r.target_date,''), r.updated_at, r.created_at, r.cards, r.interpretation, r.tarotist_id, COALESCE(r.theme_key,''), COALESCE(r.draw_mode,''), r.skip_detect, COALESCE(t.name,''), COALESCE(t.avatar_url,'')
+	var deckCode string
+	err = a.Store.QueryRow(r.Context(), `SELECT r.id, r.type, r.question, r.status, r.business_date, COALESCE(r.target_date,''), r.updated_at, r.created_at, r.cards, r.interpretation, r.tarotist_id, COALESCE(r.theme_key,''), COALESCE(r.draw_mode,''), r.skip_detect, COALESCE(t.name,''), COALESCE(t.avatar_url,''), COALESCE(r.deck_code,'')
 		FROM readings r
 		LEFT JOIN tarotists t ON t.id = r.tarotist_id
 		WHERE r.user_id=$1 AND r.type='daily' AND r.deleted_at IS NULL AND r.cards IS NOT NULL AND r.cards<>''
 			AND `+dailyFortuneMatchSQL+`
 		ORDER BY CASE WHEN r.target_date=$2 THEN 0 ELSE 1 END, r.id DESC LIMIT 1`, uid, fortuneDay, prevDay).
-		Scan(&id, &typ, &question, &status, &day, &targetDate, &updated, &created, &cards, &interp, &tarotistID, &themeKey, &drawMode, &skipDetect, &tarotistName, &tarotistAvatar)
+		Scan(&id, &typ, &question, &status, &day, &targetDate, &updated, &created, &cards, &interp, &tarotistID, &themeKey, &drawMode, &skipDetect, &tarotistName, &tarotistAvatar, &deckCode)
 	if err != nil {
 		return nil
 	}
@@ -2020,13 +2476,15 @@ func (a *App) calendarDailyByFortuneDay(r *http.Request, uid int64, fortuneDay s
 	}
 	cycle := a.userCycle(r, uid)
 	attachConversationMeta(item, cycle)
-	attachCalendarPreview(r, item, cfg, tarotistName, tarotistAvatar)
+	attachCalendarPreview(r, item, a.faceConfig(r.Context(), r, deckCode), tarotistName, tarotistAvatar)
 	// Home / day-detail pointers need the full解读正文; days[] list still strips it.
 	if interp != nil {
 		item["interpretation"] = *interp
 	} else {
 		item["interpretation"] = nil
 	}
+	// 一牌区选中运势日。business_date 对齐 target_date；draw_date 仍是抽牌日。
+	labelFortuneHero(item, fortuneDay, cycle)
 	return item
 }
 

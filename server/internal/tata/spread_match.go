@@ -4,6 +4,8 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"hash/fnv"
+	"math/rand/v2"
 	"net/http"
 	"sort"
 	"strings"
@@ -179,9 +181,9 @@ func inferIntentStructure(q string) (intent, structure string, dual bool) {
 			return "I05B", "S03", false
 		}
 		return "I05A", "S03", false
-	case containsAny(q, "怎么办", "如何提升", "怎么提升", "如何改善", "怎么改善", "该怎么", "建议"):
+	case containsAny(q, "怎么办", "如何提升", "怎么提升", "如何改善", "怎么改善", "该怎么", "建议", "应该如何", "该如何", "如何才能", "怎样才能", "怎么才能"):
 		return "I10A", "S04", false
-	case containsAny(q, "过去现在未来", "过去·现在·未来", "会怎样", "接下来", "未来", "发展趋势", "走向"):
+	case containsAny(q, "过去现在未来", "过去·现在·未来", "会怎样", "接下来", "未来", "发展趋势", "走向", "变化", "如何发展"):
 		if containsAny(q, "结果", "结局", "最终") {
 			return "I04B", "S02", false
 		}
@@ -191,10 +193,13 @@ func inferIntentStructure(q string) (intent, structure string, dual bool) {
 	case containsAny(q, "要不要", "该不该", "应不应该", "能不能", "会不会", "能否", "适合吗", "联系我吗", "表白吗", "分手吗", "复合吗") ||
 		(strings.HasSuffix(strings.TrimRight(q, "？?！!。．.、 "), "吗") && containsAny(q, "应该", "接受", "辞", "买", "去", "留", "会", "能", "适合", "联系", "表白", "分手", "复合", "值得")):
 		return "I01", "S01", false
-	case containsAny(q, "关系", "他", "她", "对方", "男友", "女友", "对象", "伴侣", "感情"):
+	case containsAny(strings.ReplaceAll(q, "其他", ""), "关系", "他", "她", "对方", "男友", "女友", "对象", "伴侣", "感情"):
 		return "I13A", "S06", false
 	default:
-		return "I01", "S01", false
+		// No keyword hit is not a yes/no question. Leaving intent empty skips the
+		// matcher so the select screen can vary the two zones instead of always
+		// landing on the I01 pair.
+		return "", "", false
 	}
 }
 
@@ -282,6 +287,13 @@ func candidateLess(a, b matchCandidate) bool {
 	}
 	if a.priorityRank != b.priorityRank {
 		return a.priorityRank < b.priorityRank
+	}
+	// 「时间流」这类 depth_group 为空的别名不在 GET /spreads 里。
+	// 同名目录牌阵（过去·现在·未来）在册时优先用它，历史续做才能按 spread_id 找到牌阵。
+	aListed := strings.TrimSpace(a.row.Depth) != ""
+	bListed := strings.TrimSpace(b.row.Depth) != ""
+	if aListed != bListed {
+		return aListed
 	}
 	return a.row.ID < b.row.ID
 }
@@ -405,10 +417,10 @@ func recommendSpreadItem(r *http.Request, cand matchCandidate, badge bool) map[s
 	zone, label := readingZone(row.Count)
 	item := map[string]any{
 		"id": row.ID, "name": T(r.Context(), row.Name), "description": T(r.Context(), row.Desc),
-		"short_sentence": row.Short, "card_count": row.Count, "recommended": badge,
+		"short_sentence": T(r.Context(), row.Short), "card_count": row.Count, "recommended": badge,
 		"thumbnail":   absoluteAssetURL(r, deckPreviewURL(row.Thumb)),
-		"depth_group": row.Depth, "depth_label": depthLabel(row.Depth),
-		"category": zone, "category_label": label,
+		"depth_group": row.Depth, "depth_label": T(r.Context(), depthLabel(row.Depth)),
+		"category": zone, "category_label": T(r.Context(), label),
 	}
 	if cand.cfg != nil && cand.cfg.Code != "" {
 		item["spread_code"] = cand.cfg.Code
@@ -419,7 +431,7 @@ func recommendSpreadItem(r *http.Request, cand matchCandidate, badge bool) map[s
 	return item
 }
 
-func (a *App) attachRecommendation(r *http.Request, out map[string]any) error {
+func (a *App) attachRecommendation(r *http.Request, readingID int64, out map[string]any, allowModel bool) error {
 	cfg := embeddedSpreadMatchConfig
 	out["recommended_spreads"] = []map[string]any{}
 	out["match_status"] = matchStatusNoMatch
@@ -430,6 +442,13 @@ func (a *App) attachRecommendation(r *http.Request, out map[string]any) error {
 
 	question, _ := out["question"].(string)
 	snap := buildQuestionMatchSnapshot(question)
+	if allowModel {
+		if _, ai, used := a.resolveDetect(r.Context(), readingID, question, ""); used {
+			snap = snapFromAI(snap, ai)
+			out["model_called"] = true
+			out["source"] = "model"
+		}
+	}
 	out["detection_status"] = snap.DetectionStatus
 	out["main_intent"] = snap.MainIntent
 	out["main_structure"] = snap.MainStructure
@@ -444,27 +463,79 @@ func (a *App) attachRecommendation(r *http.Request, out map[string]any) error {
 
 	basic, multi, status := cfg.matchBothZones(snap, rows)
 	out["match_status"] = status
-	switch status {
-	case matchStatusMatched:
-		// Cross-zone compare: higher fit first; only the winner gets 「推荐牌阵」.
-		first, second := basic, multi
-		if candidateLess(multi, basic) {
-			first, second = multi, basic
-		}
+	basicReal, multiReal := basic.row.ID > 0, multi.row.ID > 0
+	if status != matchStatusMatched {
+		basic, multi = fillUnmatchedZones(rows, basic, multi, snap.FormalQuestion)
+	}
+	if basic.row.ID > 0 && multi.row.ID > 0 {
+		first, second := orderRecommendedPair(basic, multi, basicReal, multiReal)
 		out["recommended_spreads"] = []map[string]any{
 			recommendSpreadItem(r, first, true),
 			recommendSpreadItem(r, second, false),
 		}
-	case matchStatusConfigIncomplete:
-		// Return only real zone hits; never fabricate the missing side or force a badge.
+		return nil
+	}
+	if status == matchStatusConfigIncomplete {
 		list := []map[string]any{}
-		if basic.cfg != nil {
+		if basicReal {
 			list = append(list, recommendSpreadItem(r, basic, false))
 		}
-		if multi.cfg != nil {
+		if multiReal {
 			list = append(list, recommendSpreadItem(r, multi, false))
 		}
 		out["recommended_spreads"] = list
 	}
 	return nil
+}
+
+// fillUnmatchedZones keeps a real zone pick and fills each empty zone with one
+// catalog spread. The pick is random across questions and stable for the same
+// question, so recommend and spread-choices agree and a refresh does not jump.
+func fillUnmatchedZones(rows []dbSpreadRow, basic, multi matchCandidate, question string) (matchCandidate, matchCandidate) {
+	if basic.row.ID > 0 && multi.row.ID > 0 {
+		return basic, multi
+	}
+	rng := fallbackRand(question)
+	if basic.row.ID == 0 {
+		basic = randomZoneCandidate(rows, zoneBasic, rng)
+	}
+	if multi.row.ID == 0 {
+		multi = randomZoneCandidate(rows, zoneMulti, rng)
+	}
+	return basic, multi
+}
+
+func fallbackRand(question string) *rand.Rand {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(strings.TrimSpace(question)))
+	return rand.New(rand.NewPCG(h.Sum64(), 0x9e3779b97f4a7c15))
+}
+
+func randomZoneCandidate(rows []dbSpreadRow, zone string, rng *rand.Rand) matchCandidate {
+	pool := make([]dbSpreadRow, 0, len(rows))
+	for _, row := range rows {
+		if strings.TrimSpace(row.Depth) == "" || !inReadingZone(row.Count, zone) {
+			continue
+		}
+		pool = append(pool, row)
+	}
+	if len(pool) == 0 {
+		return matchCandidate{}
+	}
+	row := pool[rng.IntN(len(pool))]
+	return matchCandidate{row: row, zone: zone}
+}
+
+func orderRecommendedPair(basic, multi matchCandidate, basicReal, multiReal bool) (matchCandidate, matchCandidate) {
+	switch {
+	case basicReal && !multiReal:
+		return basic, multi
+	case multiReal && !basicReal:
+		return multi, basic
+	default:
+		if candidateLess(multi, basic) {
+			return multi, basic
+		}
+		return basic, multi
+	}
 }

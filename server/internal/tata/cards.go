@@ -230,7 +230,7 @@ func (s *Store) patchCardAssets(ctx context.Context, name string, yi, thumb *str
 			y = strings.TrimSpace(*yi)
 		}
 		if thumb != nil {
-			t = strings.TrimSpace(*thumb)
+			t = canonicalStoredAsset(*thumb)
 		}
 		_, err = s.Exec(ctx, `INSERT INTO cards(id, name, arcana, suit, rank, yi, thumbnail, enabled, sort_order)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,true,$1)`, def.ID, def.Name, arcana, suit, rank, y, t)
@@ -245,7 +245,7 @@ func (s *Store) patchCardAssets(ctx context.Context, name string, yi, thumb *str
 		}
 	}
 	if thumb != nil {
-		if _, err := s.Exec(ctx, `UPDATE cards SET thumbnail=$1, updated_at=now() WHERE id=$2`, strings.TrimSpace(*thumb), id); err != nil {
+		if _, err := s.Exec(ctx, `UPDATE cards SET thumbnail=$1, updated_at=now() WHERE id=$2`, canonicalStoredAsset(*thumb), id); err != nil {
 			return err
 		}
 	}
@@ -329,6 +329,50 @@ func (a *App) cardConfigForDeck(ctx context.Context, deckCode string) map[string
 		applyDeckFacesToCfg(cfg, cards, faces)
 	}
 	return cfg
+}
+
+// readingDeckCode is the deck to freeze onto a reading that does not have one yet.
+func (a *App) readingDeckCode(ctx context.Context, uid int64) string {
+	if uid <= 0 {
+		return "rider-waite"
+	}
+	code, _, _, err := a.resolveUserDeck(ctx, uid, nil)
+	code = strings.TrimSpace(code)
+	if err != nil || code == "" {
+		return "rider-waite"
+	}
+	return code
+}
+
+// deckForReading returns the deck already frozen on the reading, or the user's current deck.
+func (a *App) deckForReading(ctx context.Context, id int64) string {
+	var uid sql.NullInt64
+	var saved string
+	err := a.Store.QueryRow(ctx, `SELECT user_id, COALESCE(deck_code,'') FROM readings WHERE id=$1`, id).Scan(&uid, &saved)
+	if err != nil {
+		return "rider-waite"
+	}
+	if saved = strings.TrimSpace(saved); saved != "" {
+		return saved
+	}
+	var owner int64
+	if uid.Valid {
+		owner = uid.Int64
+	}
+	return a.readingDeckCode(ctx, owner)
+}
+
+// faceConfig paints a reading from its frozen deck. An empty code still means the current deck.
+func (a *App) faceConfig(ctx context.Context, r *http.Request, deckCode string) map[string]string {
+	if code := strings.TrimSpace(deckCode); code != "" {
+		return a.cardConfigForDeck(ctx, code)
+	}
+	if r != nil {
+		if uid, err := a.appActor(r); err == nil && uid > 0 {
+			return a.cardConfigForUser(ctx, uid)
+		}
+	}
+	return a.cardConfig(ctx)
 }
 
 func (a *App) cardConfigForUser(ctx context.Context, uid int64) map[string]string {
@@ -548,7 +592,7 @@ func (a *App) adminUpdateCard(w http.ResponseWriter, r *http.Request) error {
 		reversedYi = strings.TrimSpace(*req.ReversedYi)
 	}
 	if req.Thumbnail != nil {
-		thumb = strings.TrimSpace(*req.Thumbnail)
+		thumb = canonicalStoredAsset(*req.Thumbnail)
 	}
 	enabled := cur.Enabled
 	if req.Enabled != nil {

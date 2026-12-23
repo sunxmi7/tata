@@ -131,7 +131,7 @@ func (a *App) appFollowupStream(w http.ResponseWriter, r *http.Request) error {
 	if err := tx.QueryRow(r.Context(), `SELECT id FROM readings WHERE id=$1 FOR UPDATE`, id).Scan(&locked); err != nil {
 		return err
 	}
-	turn, err := nextFollowupTurn(r.Context(), tx, id)
+	turn, err := nextFollowupTurn(r.Context(), tx, id, text)
 	if err != nil {
 		return err
 	}
@@ -166,6 +166,16 @@ func (a *App) appFollowupStream(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	send := sseStart(w)
+	if run.isDetached() {
+		var partial string
+		_ = a.Store.QueryRow(r.Context(), `SELECT COALESCE(partial_text,'') FROM ai_jobs
+			WHERE reading_id=$1 AND kind='followup' AND followup_turn=$2
+			ORDER BY id DESC LIMIT 1`, id, turn).Scan(&partial)
+		if partial != "" {
+			send("delta", map[string]any{"text": partial})
+		}
+		return nil
+	}
 	a.attachJobSSE(r.Context(), send, run, func() error {
 		body, _ := run.result().(map[string]any)
 		if body == nil {
@@ -178,7 +188,7 @@ func (a *App) appFollowupStream(w http.ResponseWriter, r *http.Request) error {
 		body["quota_outcome"] = decision.Status
 		body["entitlement"] = decision.Entitlement
 		body["charged"] = decision.Status == quotaCharged && decision.Entitlement != entTrial
-		if err := a.attachRedrawOffer(r.Context(), id, turn, body); err != nil {
+		if err := a.attachRedrawOffer(r.Context(), id, turn, followupPurpose(body), body); err != nil {
 			return err
 		}
 		if err := a.attachConversation(r, id, body); err != nil {
@@ -261,14 +271,8 @@ func (a *App) appYearlyGenerateStream(w http.ResponseWriter, r *http.Request) er
 	if err != nil {
 		return err
 	}
-	if !row.profileAt.Valid {
-		return biz("请先填写基本信息")
-	}
-	if row.rhythmJSON == "" {
-		return biz("请先抽完十二宫牌阵")
-	}
-	if row.domainJSON == "" {
-		return biz("请先抽完四季牌阵")
+	if err := yearlyDrawReady(row); err != nil {
+		return err
 	}
 	if row.reportStatus == "ready" && strings.TrimSpace(row.report) != "" {
 		view, err := a.buildYearlyReport(r.Context(), uid, year, r)
@@ -287,6 +291,12 @@ func (a *App) appYearlyGenerateStream(w http.ResponseWriter, r *http.Request) er
 		return err
 	}
 	send := sseStart(w)
+	if run.isDetached() {
+		if text := strings.TrimSpace(row.report); text != "" {
+			send("delta", map[string]any{"text": text})
+		}
+		return nil
+	}
 	a.attachJobSSE(r.Context(), send, run, func() error {
 		view, err := a.buildYearlyReport(r.Context(), uid, year, r)
 		if err != nil {

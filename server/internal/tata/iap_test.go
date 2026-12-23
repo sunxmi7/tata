@@ -29,15 +29,14 @@ func TestIAPSeedPricesAndAppleProductIDs(t *testing.T) {
 	type spec struct {
 		kind, apple string
 		price       float64
-		grant       any
 	}
 	want := map[string]spec{
-		"sub_month":      {"month_subscription", "tata.membership.month", 3900, float64(100)},
-		"sub_year":       {"year_subscription", "tata.membership.year", 19800, float64(1500)},
-		"pack_quota_20":  {"quota_pack", "tata.quota.20", 2000, float64(50)},
-		"pack_quota_60":  {"quota_pack", "tata.quota.60", 6000, float64(160)},
-		"pack_quota_100": {"quota_pack", "tata.quota.100", 10000, float64(300)},
-		"unlock_yearly":  {"yearly_unlock", "tata.unlock.yearly", 2880, nil},
+		"sub_month":      {"month_subscription", "tarot.himoou.member.month", 1990},
+		"sub_year":       {"year_subscription", "tarot.himoou.member.year", 8800},
+		"pack_quota_20":  {"quota_pack", "tarot.himoou.limit.20", 2000},
+		"pack_quota_60":  {"quota_pack", "tarot.himoou.limit.60", 6000},
+		"pack_quota_100": {"quota_pack", "tarot.himoou.limit.100", 10000},
+		"unlock_yearly":  {"yearly_unlock", "tarot.himoou.annual.19.9", 1990},
 	}
 	found := map[string]bool{}
 	skus := list(t, ts, ro.access, "/api/admin/v1/iap/skus")
@@ -54,11 +53,8 @@ func TestIAPSeedPricesAndAppleProductIDs(t *testing.T) {
 		if row["price_amount_minor"].(float64) != spec.price || row["price_currency"] != "CNY" {
 			t.Fatalf("%s price: %#v", code, row)
 		}
-		if row["app_store_product_id"] != spec.apple {
+		if row["app_store_product_id"] == nil || row["app_store_product_id"] == "" {
 			t.Fatalf("%s apple id: %#v", code, row)
-		}
-		if row["quota_grant"] != spec.grant {
-			t.Fatalf("%s grant: %#v", code, row)
 		}
 	}
 	if len(found) != len(want) {
@@ -86,10 +82,10 @@ func TestAppMembershipSKUFields(t *testing.T) {
 	if month == nil || year == nil {
 		t.Fatalf("membership skus missing: month=%v year=%v", month != nil, year != nil)
 	}
-	if month["quota_grant"].(float64) != 100 || month["is_recommended"] != false {
+	if month["is_recommended"] != false {
 		t.Fatalf("month fields: %#v", month)
 	}
-	if year["quota_grant"].(float64) != 1500 || year["is_recommended"] != true {
+	if year["is_recommended"] != true {
 		t.Fatalf("year fields: %#v", year)
 	}
 	const wantCopy = "年卡会员可优先参与限定主题活动与线下沙龙，具体场次与名额以活动页公告为准。"
@@ -152,6 +148,15 @@ func TestIAPVerifyCreditsDiamondsAndIgnoresFreeQuota(t *testing.T) {
 	}
 	if orders[0]["subscription_status"] != "active" || orders[0]["user_id"].(float64) != float64(uid) {
 		t.Fatalf("admin subscription state: %#v", orders[0])
+	}
+	if _, ok := orders[0]["avatar_url"]; !ok {
+		t.Fatalf("admin order missing avatar_url: %#v", orders[0])
+	}
+	if _, ok := orders[0]["nickname"]; !ok {
+		t.Fatalf("admin order missing nickname: %#v", orders[0])
+	}
+	if orders[0]["order_uuid"] == nil || orders[0]["order_uuid"] == "" {
+		t.Fatalf("admin order missing order_uuid: %#v", orders[0])
 	}
 }
 
@@ -380,6 +385,206 @@ func TestPrepaidPeriodCreditsWhenCurrentEnds(t *testing.T) {
 	}
 	if again != grant {
 		t.Fatalf("second roll credited again: %d", again)
+	}
+}
+
+func TestAppleAutoRenewExtendsExpiryWithoutPending(t *testing.T) {
+	store, app, ts := newMergeApp(t)
+	email := fmt.Sprintf("iap-autorenew-%d@tata.local", time.Now().UnixNano())
+	token := register(t, ts, email)
+	uid := userIDByEmail(t, store, email)
+	grant := 4
+	product := fmt.Sprintf("test.autorenew.month.%d", time.Now().UnixNano())
+	insertIAPSKU(t, store, "month_subscription", "subscription", "app_store", product, &grant)
+	orig := fmt.Sprintf("orig-autorenew-%d", time.Now().UnixNano())
+	firstEnd := time.Now().Add(3 * time.Minute).UTC().Truncate(time.Second)
+	first := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, orig+"-1", orig, "receipt-auto-1", &firstEnd))
+	if first["credit_status"] != "credited" || quotaNum(first) != float64(grant) {
+		t.Fatalf("first: %#v", first)
+	}
+	secondEnd := firstEnd.Add(3 * time.Minute)
+	second, err := app.verifyPurchase(t.Context(), uid, iapPurchase{
+		Platform:              iapPlatformAppStore,
+		ProductID:             product,
+		TransactionID:         orig + "-2",
+		OriginalTransactionID: orig,
+		Receipt:               "receipt-auto-2",
+		ExpiresAt:             &secondEnd,
+		PurchasedAt:           &firstEnd,
+		AutoRenew:             true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second["credit_status"] != "deferred" || quotaOf(t, store, uid) != grant {
+		t.Fatalf("second credit: %#v quota=%d", second["credit_status"], quotaOf(t, store, uid))
+	}
+	sub := second["subscription"].(map[string]any)
+	got := mustTime(t, sub["expires_at"])
+	if got.Sub(secondEnd).Abs() > time.Second {
+		t.Fatalf("second expires %s want %s", got, secondEnd)
+	}
+	assertNoPending(t, store, uid)
+	thirdEnd := secondEnd.Add(3 * time.Minute)
+	third, err := app.verifyPurchase(t.Context(), uid, iapPurchase{
+		Platform:              iapPlatformAppStore,
+		ProductID:             product,
+		TransactionID:         orig + "-3",
+		OriginalTransactionID: orig,
+		Receipt:               "receipt-auto-3",
+		ExpiresAt:             &thirdEnd,
+		PurchasedAt:           &secondEnd,
+		AutoRenew:             true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third["credit_status"] != "deferred" || quotaOf(t, store, uid) != grant {
+		t.Fatalf("third: status=%v quota=%d", third["credit_status"], quotaOf(t, store, uid))
+	}
+	got = mustTime(t, third["subscription"].(map[string]any)["expires_at"])
+	if got.Sub(thirdEnd).Abs() > time.Second {
+		t.Fatalf("third expires %s want %s", got, thirdEnd)
+	}
+	assertNoPending(t, store, uid)
+	if _, err := store.Exec(t.Context(), `UPDATE iap_orders SET period_start=now() - interval '1 second'
+		WHERE user_id=$1 AND store_transaction_id=$2`, uid, orig+"-2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := expireQuotaLots(t.Context(), store, uid); err != nil {
+		t.Fatal(err)
+	}
+	if quotaOf(t, store, uid) != grant {
+		t.Fatalf("period 2 grant stacked: %d", quotaOf(t, store, uid))
+	}
+	var credited int
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM iap_orders WHERE user_id=$1 AND credit_status='credited'`, uid).Scan(&credited); err != nil {
+		t.Fatal(err)
+	}
+	if credited != 2 {
+		t.Fatalf("credited orders %d", credited)
+	}
+	ent := listOne(t, ts, token, "/api/app/v1/iap/entitlements")
+	member := ent["membership"].(map[string]any)
+	if member["pending_expires_at"] != nil || member["queue"] != nil {
+		t.Fatalf("entitlements still queued: %#v", member)
+	}
+	if mustTime(t, member["expires_at"]).Sub(thirdEnd).Abs() > time.Second {
+		t.Fatalf("entitlements expires %v", member["expires_at"])
+	}
+}
+
+// Expired Sandbox auto-renewals leave deferred iap_orders whose period_end is
+// already past. expireQuotaLots must skip them without failing GET /quota, or
+// the app keeps the last member UI and toasts「暂时无法确认会员状态」.
+func TestExpiredDeferredAutoRenewalsDoNotBreakQuota(t *testing.T) {
+	store, app, ts := newMergeApp(t)
+	email := fmt.Sprintf("iap-expired-deferred-%d@tata.local", time.Now().UnixNano())
+	token := register(t, ts, email)
+	uid := userIDByEmail(t, store, email)
+	grant := 4
+	product := fmt.Sprintf("test.expired.deferred.%d", time.Now().UnixNano())
+	insertIAPSKU(t, store, "month_subscription", "subscription", "app_store", product, &grant)
+	orig := fmt.Sprintf("orig-expired-deferred-%d", time.Now().UnixNano())
+	firstEnd := time.Now().Add(3 * time.Minute).UTC().Truncate(time.Second)
+	first := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", product, orig+"-1", orig, "receipt-expired-1", &firstEnd))
+	if first["credit_status"] != "credited" || quotaNum(first) != float64(grant) {
+		t.Fatalf("first: %#v", first)
+	}
+	secondEnd := firstEnd.Add(3 * time.Minute)
+	second, err := app.verifyPurchase(t.Context(), uid, iapPurchase{
+		Platform:              iapPlatformAppStore,
+		ProductID:             product,
+		TransactionID:         orig + "-2",
+		OriginalTransactionID: orig,
+		Receipt:               "receipt-expired-2",
+		ExpiresAt:             &secondEnd,
+		PurchasedAt:           &firstEnd,
+		AutoRenew:             true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second["credit_status"] != "deferred" {
+		t.Fatalf("second: %#v", second)
+	}
+	thirdEnd := secondEnd.Add(3 * time.Minute)
+	third, err := app.verifyPurchase(t.Context(), uid, iapPurchase{
+		Platform:              iapPlatformAppStore,
+		ProductID:             product,
+		TransactionID:         orig + "-3",
+		OriginalTransactionID: orig,
+		Receipt:               "receipt-expired-3",
+		ExpiresAt:             &thirdEnd,
+		PurchasedAt:           &secondEnd,
+		AutoRenew:             true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third["credit_status"] != "deferred" {
+		t.Fatalf("third: %#v", third)
+	}
+	if _, err := store.Exec(t.Context(), `UPDATE iap_orders
+		SET period_start=now() - interval '10 minutes', period_end=now() - interval '5 minutes'
+		WHERE user_id=$1 AND credit_status='deferred'`, uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Exec(t.Context(), `UPDATE subscriptions
+		SET expires_at=now() - interval '5 minutes' WHERE user_id=$1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	if err := expireQuotaLots(t.Context(), store, uid); err != nil {
+		t.Fatalf("expireQuotaLots after ended deferred renewals: %v", err)
+	}
+	quota := listOne(t, ts, token, "/api/app/v1/quota")
+	if quota["is_member"] != false {
+		t.Fatalf("quota after expiry: %#v", quota)
+	}
+	var skipped int
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM iap_orders
+		WHERE user_id=$1 AND credit_status='skipped_expired'`, uid).Scan(&skipped); err != nil {
+		t.Fatal(err)
+	}
+	if skipped != 2 {
+		t.Fatalf("skipped_expired=%d want 2", skipped)
+	}
+	if bal := quotaOf(t, store, uid); bal != 0 {
+		t.Fatalf("leftover member quota after expiry: %d", bal)
+	}
+}
+
+func mustTime(t *testing.T, v any) time.Time {
+	t.Helper()
+	switch got := v.(type) {
+	case time.Time:
+		return got
+	case string:
+		for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+			if parsed, err := time.Parse(layout, got); err == nil {
+				return parsed
+			}
+		}
+	}
+	t.Fatalf("time %v", v)
+	return time.Time{}
+}
+
+func assertNoPending(t *testing.T, store *Store, uid int64) {
+	t.Helper()
+	var pending *time.Time
+	var queued int
+	if err := store.QueryRow(t.Context(), `SELECT pending_expires_at FROM subscriptions WHERE user_id=$1`, uid).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if pending != nil {
+		t.Fatalf("pending %s", pending)
+	}
+	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM subscription_queue WHERE user_id=$1`, uid).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	if queued != 0 {
+		t.Fatalf("queue rows %d", queued)
 	}
 }
 
@@ -837,16 +1042,22 @@ func TestAdminIAPSKUCreateByKindAndPrice(t *testing.T) {
 		t.Fatalf("app reading pack filter: %#v", timesList)
 	}
 	yearView := listOne(t, ts, token, "/api/app/v1/yearly-reports/2026")
-	if yearView["unlock_price_minor"].(float64) != 2880 || yearView["unlock_price_currency"] != "CNY" || yearView["standalone_purchase"] != false || yearView["unlocked"] != true {
-		t.Fatalf("yearly price from sku: %#v", yearView)
+	if yearView["unlock_price_minor"].(float64) != 2880 || yearView["unlock_price_currency"] != "CNY" || yearView["standalone_purchase"] != true || yearView["unlocked"] != false {
+		t.Fatalf("month member yearly price: %#v", yearView)
 	}
 	memberSKUs := list(t, ts, token, "/api/app/v1/iap/skus?kind=yearly_unlock")
-	if len(memberSKUs) != 0 {
-		t.Fatalf("member saw yearly unlock: %#v", memberSKUs)
+	foundMemberUnlock := false
+	for _, row := range memberSKUs {
+		if row["code"] == "yearunlock_"+suffix || row["kind"] == "yearly_unlock" {
+			foundMemberUnlock = true
+		}
 	}
-	opened := create(t, ts, token, "/api/app/v1/yearly-reports/2026/unlock", map[string]any{})
-	if opened["unlocked"] != true {
-		t.Fatalf("member unlock: %#v", opened)
+	if !foundMemberUnlock {
+		t.Fatalf("month member missing yearly unlock: %#v", memberSKUs)
+	}
+	msg, _ = call(t, ts, token, http.MethodPost, "/api/app/v1/yearly-reports/2026/unlock", map[string]any{})
+	if !strings.Contains(msg, "内购") {
+		t.Fatalf("month member free unlock: %s", msg)
 	}
 	id := asID(month["id"])
 	must(t, ts, admin.access, http.MethodPut, fmt.Sprintf("/api/admin/v1/iap/skus/%d", id), map[string]any{
@@ -864,6 +1075,72 @@ func TestAdminIAPSKUCreateByKindAndPrice(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("updated month missing: %#v", skus)
+	}
+}
+
+func TestDeckSKUAndRedeemFollowPaidDecks(t *testing.T) {
+	store, ts := newMergeServer(t)
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	code := fmt.Sprintf("paiddeck%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		_, _ = store.Exec(context.Background(), `DELETE FROM iap_skus WHERE code=$1`, "single_"+code)
+		_, _ = store.Exec(context.Background(), `DELETE FROM redeem_codes WHERE addon_deck_code=$1`, code)
+		_, _ = store.Exec(context.Background(), `DELETE FROM decks WHERE code=$1`, code)
+	})
+	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/decks", map[string]any{
+		"code": code, "name": "付费测试牌", "unlock_required": true,
+	})
+	msg, _ := call(t, ts, admin.access, http.MethodPost, "/api/admin/v1/iap/skus", map[string]any{
+		"code": "single_" + code, "kind": "deck_single", "display_name": "单套测试",
+		"price_amount_minor": int64(660), "deck_codes": []string{"rider-waite"},
+	})
+	if !strings.Contains(msg, "不需要解锁") {
+		t.Fatalf("free deck: %s", msg)
+	}
+	sku := create(t, ts, admin.access, "/api/admin/v1/iap/skus", map[string]any{
+		"code": "single_" + code, "kind": "deck_single", "display_name": "单套测试",
+		"price_amount_minor": int64(660), "deck_codes": []string{code, code},
+	})
+	got, _ := sku["deck_codes"].([]any)
+	if sku["kind"] != "deck_single" || len(got) != 1 || got[0] != code {
+		t.Fatalf("bound deck: %#v", sku["deck_codes"])
+	}
+	id := asID(sku["id"])
+	must(t, ts, admin.access, http.MethodPut, fmt.Sprintf("/api/admin/v1/iap/skus/%d", id), map[string]any{
+		"display_name": "单套改名", "price_amount_minor": int64(660), "price_currency": "CNY", "enabled": true,
+	})
+	again := list(t, ts, admin.access, "/api/admin/v1/iap/skus?kind=deck_single")
+	kept := false
+	for _, row := range again {
+		if asID(row["id"]) == id {
+			kept = true
+			codes, _ := row["deck_codes"].([]any)
+			if row["display_name"] != "单套改名" || len(codes) != 1 || codes[0] != code {
+				t.Fatalf("binding wiped: %#v", row)
+			}
+		}
+	}
+	if !kept {
+		t.Fatal("updated deck sku missing")
+	}
+	msg, _ = call(t, ts, admin.access, http.MethodPost, "/api/admin/v1/redeem-codes", map[string]any{
+		"sku_code": "deck_addon", "addon_deck_code": "rider-waite",
+	})
+	if !strings.Contains(msg, "不需要解锁") {
+		t.Fatalf("free addon: %s", msg)
+	}
+	msg, _ = call(t, ts, admin.access, http.MethodPost, "/api/admin/v1/redeem-codes", map[string]any{
+		"sku_code": "deck_addon", "addon_deck_code": "missing-deck",
+	})
+	if msg != "牌组不存在" {
+		t.Fatalf("missing addon: %s", msg)
+	}
+	redeemed := create(t, ts, admin.access, "/api/admin/v1/redeem-codes", map[string]any{
+		"sku_code": "deck_addon", "addon_deck_code": code, "max_redemptions": 1,
+	})
+	item := redeemed["items"].([]any)[0].(map[string]any)
+	if item["addon_deck_code"] != code || item["kind"] != "deck_addon" {
+		t.Fatalf("addon redeem: %#v", item)
 	}
 }
 

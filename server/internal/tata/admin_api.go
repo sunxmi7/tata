@@ -3,6 +3,7 @@ package tata
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"strconv"
@@ -26,9 +27,11 @@ func (a *App) adminLogin(w http.ResponseWriter, r *http.Request) {
 	var disabled bool
 	err := a.Store.QueryRow(r.Context(), `SELECT id, password_hash, role, disabled FROM operators WHERE username=$1`, req.Username).Scan(&id, &hash, &role, &disabled)
 	if err != nil || disabled || bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)) != nil {
+		a.recordAuth(r.Context(), "operator", 0, "login_fail", req.Username, "")
 		writeErr(w, r, http.StatusOK, "用户名或密码错误")
 		return
 	}
+	a.recordAuth(r.Context(), "operator", id, "login", fmtID(id), req.Username)
 	access, err := a.signAccess("admin", id, role)
 	if err != nil {
 		writeErr(w, r, http.StatusOK, "内部错误")
@@ -59,9 +62,27 @@ func (a *App) adminLogout(w http.ResponseWriter, r *http.Request) {
 		RefreshToken string `json:"refreshToken"`
 	}
 	_ = decode(r, &req)
+	operatorID := int64(0)
+	if sub, _, err := a.parseAccess(r, "admin"); err == nil {
+		operatorID = sub
+		a.dropSessions("admin", sub)
+	}
 	if req.RefreshToken != "" {
+		if operatorID == 0 {
+			var aud string
+			var sub int64
+			err := a.Store.QueryRow(r.Context(), `SELECT audience, subject_id FROM refresh_tokens WHERE id=$1`, req.RefreshToken).Scan(&aud, &sub)
+			if err == nil && aud == "admin" {
+				operatorID = sub
+			}
+		}
 		_, _ = a.Store.Exec(r.Context(), `UPDATE refresh_tokens SET revoked=true WHERE id=$1`, req.RefreshToken)
 	}
+	objectID := ""
+	if operatorID > 0 {
+		objectID = fmtID(operatorID)
+	}
+	a.recordAuth(r.Context(), "operator", operatorID, "logout", objectID, "admin")
 	writeOK(w, true)
 }
 
@@ -150,20 +171,22 @@ func (a *App) adminMenu(w http.ResponseWriter, r *http.Request) error {
 		admin  bool
 	}
 	all := []spec{
+		{item{"Stats", "/stats", map[string]any{"title": "统计", "order": 0}}, adminModuleStats, false},
 		{item{"Spread", "/spread", map[string]any{"title": "牌阵", "order": 1}}, adminModuleContent, false},
 		{item{"Card", "/cards", map[string]any{"title": "牌目录", "order": 2}}, adminModuleContent, false},
 		{item{"Deck", "/deck", map[string]any{"title": "牌组", "order": 3}}, adminModuleContent, false},
 		{item{"Tarotist", "/tarotist", map[string]any{"title": "塔罗师", "order": 4}}, adminModuleContent, false},
 		{item{"Vendor", "/vendor", map[string]any{"title": "模型供应商", "order": 5}}, adminModuleAI, false},
 		{item{"Quota", "/quota", map[string]any{"title": "额度参数", "order": 6}}, adminModuleAI, false},
-		{item{"Copy", "/copy", map[string]any{"title": "运营文案", "order": 7}}, adminModuleContent, false},
-		{item{"Banner", "/banner", map[string]any{"title": "首页提示窗", "order": 8}}, adminModuleContent, false},
+		{item{"Copy", "/copy", map[string]any{"title": "配置文案", "order": 7}}, adminModuleContent, false},
+		{item{"Campaign", "/campaign", map[string]any{"title": "活动", "order": 7}}, adminModuleContent, false},
+		{item{"Banner", "/banner", map[string]any{"title": "弹窗", "order": 8}}, adminModuleContent, false},
+		{item{"AppLaunch", "/app-launch", map[string]any{"title": "App 上线", "order": 8}}, adminModuleContent, false},
 		{item{"Reading", "/reading", map[string]any{"title": "占卜记录", "order": 9}}, adminModuleRecords, false},
 		{item{"Ledger", "/ledger", map[string]any{"title": "额度流水", "order": 10}}, adminModuleRecords, false},
 		{item{"Operator", "/operator", map[string]any{"title": "操作员", "order": 11}}, "", true},
 		{item{"Users", "/users", map[string]any{"title": "用户账号", "order": 12}}, adminModuleAccounts, false},
 		{item{"Onboarding", "/onboarding", map[string]any{"title": "新人引导", "order": 12}}, adminModuleAccounts, false},
-		{item{"UserStats", "/user-stats", map[string]any{"title": "用户统计", "order": 12}}, adminModuleAccounts, false},
 		{item{"Calendar", "/calendar", map[string]any{"title": "日历", "order": 13}}, adminModuleRecords, false},
 		{item{"Messages", "/messages", map[string]any{"title": "追问消息", "order": 14}}, adminModuleRecords, false},
 		{item{"Wishlists", "/wishlists", map[string]any{"title": "功能心愿单", "order": 14}}, adminModuleRecords, false},
@@ -761,8 +784,14 @@ func (a *App) adminListBanners(w http.ResponseWriter, r *http.Request) error {
 	if _, err := a.adminActor(r, false); err != nil {
 		return err
 	}
-	rows, err := a.Store.Query(r.Context(), `SELECT id, copy, start_at, end_at, priority, target, enabled, COALESCE(image_url,''), COALESCE(frequency,'every_enter')
-		FROM banners ORDER BY priority DESC, id DESC`)
+	rows, err := a.Store.Query(r.Context(), `SELECT b.id, b.copy, b.start_at, b.end_at, b.priority, b.target, b.enabled,
+		CASE WHEN b.campaign_id<>'' THEN COALESCE(c.image_url,'') ELSE COALESCE(b.image_url,'') END,
+		COALESCE(b.frequency,'every_enter'), COALESCE(b.daily_times,1), COALESCE(b.campaign_id,''),
+		COALESCE(b.button_zh_hant,''), COALESCE(b.button_en,''), COALESCE(b.button_ja,''), COALESCE(b.button_ko,''),
+		COALESCE(c.jump_type,''), COALESCE(c.web_url,''), COALESCE(c.ios_page,''), COALESCE(c.android_page,'')
+		FROM banners b
+		LEFT JOIN campaigns c ON c.campaign_id=b.campaign_id
+		ORDER BY b.priority DESC, b.id DESC`)
 	if err != nil {
 		return err
 	}
@@ -776,14 +805,14 @@ func (a *App) adminCreateBanner(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	b, err := readBanner(r)
+	b, err := a.readBanner(r)
 	if err != nil {
 		return err
 	}
 	var id int64
-	err = a.Store.QueryRow(r.Context(), `INSERT INTO banners(copy, start_at, end_at, priority, target, enabled, image_url, frequency)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-		b.copy, b.start, b.end, b.priority, b.target, b.enabled, b.imageURL, b.frequency).Scan(&id)
+	err = a.Store.QueryRow(r.Context(), `INSERT INTO banners(copy, start_at, end_at, priority, target, enabled, image_url, frequency, campaign_id, button_zh_hant, button_en, button_ja, button_ko, daily_times)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+		b.copy, b.start, b.end, b.priority, b.target, b.enabled, b.imageURL, b.frequency, b.campaignID, b.zhHant, b.en, b.ja, b.ko, b.dailyTimes).Scan(&id)
 	if err != nil {
 		return err
 	}
@@ -815,13 +844,13 @@ func (a *App) adminUpdateBanner(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	b, err := readBanner(r)
+	b, err := a.readBanner(r)
 	if err != nil {
 		return err
 	}
 	tag, err := a.Store.Exec(r.Context(), `UPDATE banners SET copy=$1, start_at=$2, end_at=$3, priority=$4, target=$5,
-		enabled=$6, image_url=$7, frequency=$8 WHERE id=$9`,
-		b.copy, b.start, b.end, b.priority, b.target, b.enabled, b.imageURL, b.frequency, id)
+		enabled=$6, image_url=$7, frequency=$8, campaign_id=$9, button_zh_hant=$10, button_en=$11, button_ja=$12, button_ko=$13, daily_times=$14 WHERE id=$15`,
+		b.copy, b.start, b.end, b.priority, b.target, b.enabled, b.imageURL, b.frequency, b.campaignID, b.zhHant, b.en, b.ja, b.ko, b.dailyTimes, id)
 	if err != nil {
 		return err
 	}
@@ -834,30 +863,42 @@ func (a *App) adminUpdateBanner(w http.ResponseWriter, r *http.Request) error {
 }
 
 type bannerIn struct {
-	copy      string
-	start     time.Time
-	end       time.Time
-	priority  int
-	target    string
-	enabled   bool
-	imageURL  string
-	frequency string
-	push      bool
-	pushTitle string
+	copy       string
+	start      time.Time
+	end        time.Time
+	priority   int
+	target     string
+	enabled    bool
+	imageURL   string
+	frequency  string
+	dailyTimes int
+	push       bool
+	pushTitle  string
+	campaignID string
+	zhHant     string
+	en         string
+	ja         string
+	ko         string
 }
 
-func readBanner(r *http.Request) (bannerIn, error) {
+func (a *App) readBanner(r *http.Request) (bannerIn, error) {
 	var req struct {
-		Copy      string `json:"copy"`
-		StartAt   string `json:"start_at"`
-		EndAt     string `json:"end_at"`
-		Priority  int    `json:"priority"`
-		Target    string `json:"target"`
-		Enabled   *bool  `json:"enabled"`
-		ImageURL  string `json:"image_url"`
-		Frequency string `json:"frequency"`
-		Push      bool   `json:"push"`
-		PushTitle string `json:"push_title"`
+		Copy         string `json:"copy"`
+		StartAt      string `json:"start_at"`
+		EndAt        string `json:"end_at"`
+		Priority     int    `json:"priority"`
+		Target       string `json:"target"`
+		Enabled      *bool  `json:"enabled"`
+		ImageURL     string `json:"image_url"`
+		Frequency    string `json:"frequency"`
+		DailyTimes   *int   `json:"daily_times"`
+		Push         bool   `json:"push"`
+		PushTitle    string `json:"push_title"`
+		CampaignID   string `json:"campaign_id"`
+		ButtonZhHant string `json:"button_zh_hant"`
+		ButtonEn     string `json:"button_en"`
+		ButtonJa     string `json:"button_ja"`
+		ButtonKo     string `json:"button_ko"`
 	}
 	if err := decode(r, &req); err != nil {
 		return bannerIn{}, err
@@ -881,15 +922,88 @@ func readBanner(r *http.Request) (bannerIn, error) {
 	if freq != "every_enter" && freq != "daily_once" {
 		return bannerIn{}, biz("展示频率不正确")
 	}
+	times := 1
+	if req.DailyTimes != nil {
+		times = *req.DailyTimes
+	}
+	if freq == "daily_once" && (times < 1 || times > 99) {
+		return bannerIn{}, biz("每天弹出次数不正确")
+	}
+	if times < 1 || times > 99 {
+		times = 1
+	}
 	enabled := true
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
+	campaignID := strings.TrimSpace(req.CampaignID)
+	if campaignID != "" {
+		var placement, campaignImage string
+		var campaignStart, campaignEnd sql.NullTime
+		err := a.Store.QueryRow(r.Context(), `SELECT placement, COALESCE(image_url,''), start_at, end_at FROM campaigns WHERE campaign_id=$1`, campaignID).
+			Scan(&placement, &campaignImage, &campaignStart, &campaignEnd)
+		if errors.Is(err, sql.ErrNoRows) {
+			return bannerIn{}, biz("活动不存在")
+		}
+		if err != nil {
+			return bannerIn{}, err
+		}
+		if placement != "home_popup" {
+			return bannerIn{}, biz("请选择首页提示窗活动")
+		}
+		if strings.TrimSpace(campaignImage) == "" {
+			return bannerIn{}, biz("请先上传活动图")
+		}
+		exceptID := int64(0)
+		if idRaw := r.PathValue("id"); idRaw != "" {
+			exceptID, _ = strconv.ParseInt(idRaw, 10, 64)
+		}
+		var other int64
+		err = a.Store.QueryRow(r.Context(), `SELECT id FROM banners WHERE campaign_id=$1 AND id<>$2`, campaignID, exceptID).Scan(&other)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return bannerIn{}, err
+		}
+		if err == nil {
+			return bannerIn{}, biz("该活动已有提示窗")
+		}
+		imageURL = campaignImage
+		start = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+		end = time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
+		if campaignStart.Valid {
+			start = campaignStart.Time
+		}
+		if campaignEnd.Valid {
+			end = campaignEnd.Time
+		}
+		if !end.After(start) {
+			return bannerIn{}, biz("活动时间不正确")
+		}
+	}
 	return bannerIn{
-		copy: req.Copy, start: start, end: end, priority: req.Priority, target: req.Target,
-		enabled: enabled, imageURL: imageURL, frequency: freq,
+		copy: req.Copy, start: start, end: end, priority: req.Priority, target: strings.TrimSpace(req.Target),
+		enabled: enabled, imageURL: imageURL, frequency: freq, dailyTimes: times,
 		push: req.Push, pushTitle: strings.TrimSpace(req.PushTitle),
+		campaignID: campaignID, zhHant: strings.TrimSpace(req.ButtonZhHant), en: strings.TrimSpace(req.ButtonEn),
+		ja: strings.TrimSpace(req.ButtonJa), ko: strings.TrimSpace(req.ButtonKo),
 	}, nil
+}
+
+func bannerButtonText(lang, zh, hant, en, ja, ko string) string {
+	pick := zh
+	switch lang {
+	case "zh-Hant":
+		pick = hant
+	case "en":
+		pick = en
+	case "ja":
+		pick = ja
+	case "ko":
+		pick = ko
+	}
+	if strings.TrimSpace(pick) == "" {
+		return zh
+	}
+	return pick
 }
 
 func scanBanners(r *http.Request, rows interface {
@@ -899,20 +1013,30 @@ func scanBanners(r *http.Request, rows interface {
 	list := []map[string]any{}
 	for rows.Next() {
 		var id int64
-		var copy, target, imageURL, frequency string
+		var copy, target, imageURL, frequency, campaignID, zhHant, en, ja, ko, jumpType, webURL, iosPage, androidPage string
+		var dailyTimes int
 		var start, end time.Time
 		var priority int
 		var enabled bool
-		if err := rows.Scan(&id, &copy, &start, &end, &priority, &target, &enabled, &imageURL, &frequency); err != nil {
+		if err := rows.Scan(&id, &copy, &start, &end, &priority, &target, &enabled, &imageURL, &frequency, &dailyTimes, &campaignID, &zhHant, &en, &ja, &ko, &jumpType, &webURL, &iosPage, &androidPage); err != nil {
 			return list
 		}
 		if frequency == "" {
 			frequency = "every_enter"
 		}
-		list = append(list, map[string]any{
+		item := map[string]any{
 			"id": id, "copy": copy, "start_at": start, "end_at": end, "priority": priority, "target": target,
-			"enabled": enabled, "image_url": emptyAsNil(absoluteAssetURL(r, imageURL)), "frequency": frequency,
-		})
+			"enabled": enabled, "image_url": emptyAsNil(absoluteAssetURL(r, imageURL)), "frequency": frequency, "daily_times": dailyTimes,
+			"campaign_id":    emptyAsNil(campaignID),
+			"button_text":    bannerButtonText(AppLanguageFromContext(r.Context()), copy, zhHant, en, ja, ko),
+			"button_zh_hant": zhHant, "button_en": en, "button_ja": ja, "button_ko": ko,
+		}
+		if campaignID != "" {
+			for k, v := range appJumpFields(campaignJump{jumpType: jumpType, webURL: webURL, iosPage: iosPage, androidPage: androidPage}) {
+				item[k] = v
+			}
+		}
+		list = append(list, item)
 	}
 	return list
 }
@@ -1029,6 +1153,7 @@ func (a *App) adminUpdateOperator(w http.ResponseWriter, r *http.Request) error 
 	}
 	if disabled {
 		_, _ = a.Store.Exec(r.Context(), `UPDATE refresh_tokens SET revoked=true WHERE audience='admin' AND subject_id=$1`, id)
+		a.dropSessions("admin", id)
 	}
 	a.Store.audit(r.Context(), act.id, "update", "operator", fmtID(id), "disabled="+strconv.FormatBool(disabled))
 	writeOK(w, true)

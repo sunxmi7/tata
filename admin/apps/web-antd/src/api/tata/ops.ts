@@ -23,6 +23,13 @@ export interface AppUser {
   region_city?: string;
   region_status?: string;
   is_member?: boolean;
+  public_id?: string;
+  register_platform?: string;
+  device_id?: string;
+  register_type?: string;
+  membership_kind?: string;
+  membership_expires_at?: string | null;
+  last_login_at?: string | null;
 }
 
 export interface AdminPage<T> {
@@ -37,6 +44,8 @@ export interface UserListQuery {
   id?: number | string;
   cancelled?: boolean | string;
   merged?: boolean | string;
+  from?: string;
+  to?: string;
   limit?: number;
   offset?: number;
 }
@@ -55,6 +64,15 @@ export interface UserStatGroup {
 export interface UserDailyNew {
   date: string;
   count: number;
+  ios?: number;
+  android?: number;
+  unknown?: number;
+}
+
+export interface PlatformNew {
+  ios: number;
+  android: number;
+  unknown: number;
 }
 
 export interface UserStats {
@@ -64,6 +82,11 @@ export interface UserStats {
   explore: UserStatGroup;
   region?: UserStatGroup;
   daily_new?: UserDailyNew[];
+  platform_new?: PlatformNew;
+  grain?: 'day' | 'week' | 'month';
+  from?: string;
+  to?: string;
+  updated_at?: string;
   notes?: string[];
 }
 
@@ -270,16 +293,32 @@ function toQuery(params?: Record<string, unknown>) {
 export function listUsers(params?: UserListQuery) {
   return requestClient.get<AdminPage<AppUser>>(`/users${toQuery(params)}`);
 }
+export function deleteUser(id: number) {
+  return requestClient.delete<{ id: number; deleted_ids: number[] }>(`/users/${id}`);
+}
+export function restoreUser(id: number) {
+  return requestClient.post<{
+    id: number;
+    email: string | null;
+    wechat_openid: string | null;
+    apple_sub: string | null;
+    phone: string | null;
+  }>(`/users/${id}/restore`);
+}
 export function getUser(id: number) {
   return requestClient.get<{
     user: AppUser;
     recent_readings: Array<Record<string, unknown>>;
+    recent_followups: Array<Record<string, unknown>>;
     recent_orders: Array<Record<string, unknown>>;
+    quota_total?: number | null;
+    quota_used?: number | null;
+    quota_remaining?: number | null;
     notes?: string[];
   }>(`/users/${id}`);
 }
-export function getUserStats(days?: number) {
-  return requestClient.get<UserStats>(`/users/stats${toQuery({ days })}`);
+export function getUserStats(params?: { days?: number; from?: string; to?: string; grain?: 'day' | 'week' | 'month' }) {
+  return requestClient.get<UserStats>(`/users/stats${toQuery(params)}`);
 }
 export function listAudit(params?: {
   operator_id?: number | string;
@@ -337,6 +376,11 @@ export interface RedeemCodeList {
   items: RedeemCode[];
   can_write?: boolean;
   permission_note?: string;
+  trial_preview?: {
+    available: boolean;
+    month_quota: number | null;
+    amount: number | null;
+  };
 }
 
 export interface InviteRelation {
@@ -418,6 +462,9 @@ export interface DeviceGuide {
   user_id?: number | null;
   reading_trial_used: boolean;
   created_at: string;
+  nickname?: string;
+  name?: string;
+  avatar_url?: string | null;
 }
 
 export function listOnboarding() {
@@ -433,6 +480,9 @@ export interface Membership {
   starts_at: string;
   expires_at: string;
   active: boolean;
+  nickname?: string;
+  name?: string;
+  avatar_url?: string | null;
 }
 
 export interface MembershipList {
@@ -480,6 +530,60 @@ export function createRedeemCodes(data: {
   enabled?: boolean;
 }) {
   return requestClient.post<RedeemCodeList>('/redeem-codes', data);
+}
+
+export interface AndroidDownload {
+  enabled: boolean;
+  start_at: string | null;
+  end_at: string | null;
+  filename: string;
+  has_file: boolean;
+  downloadable: boolean;
+  status: string;
+  url: string;
+  updated_at?: string;
+  can_write?: boolean;
+}
+
+export interface AppLaunch {
+  launched: boolean;
+  can_write?: boolean;
+}
+
+export function getAppLaunch() {
+  return requestClient.get<AppLaunch>('/app-launch');
+}
+
+export function updateAppLaunch(data: { launched: boolean }) {
+  return requestClient.put<AppLaunch>('/app-launch', data);
+}
+
+export function getAndroidDownload() {
+  return requestClient.get<AndroidDownload>('/android-download');
+}
+
+export function updateAndroidDownload(data: {
+  enabled: boolean;
+  start_at: string;
+  end_at: string;
+}) {
+  return requestClient.put<AndroidDownload>('/android-download', data);
+}
+
+export function uploadAndroidAPK(file: File, onProgress?: (percent: number) => void) {
+  return requestClient.upload(
+    '/android-download/file',
+    { file },
+    {
+      timeout: 0,
+      onUploadProgress(event) {
+        if (!onProgress || !event.total) {
+          return;
+        }
+        onProgress(Math.min(99, Math.round((event.loaded * 100) / event.total)));
+      },
+    },
+  ) as Promise<AndroidDownload>;
 }
 
 export function updateRedeemCode(

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -122,35 +123,62 @@ func (a *App) loadYearlySections(ctx context.Context, year int) ([]map[string]an
 }
 
 func (a *App) applyCardThumbnails(ctx context.Context, r *http.Request, items ...map[string]any) {
-	cfg := a.cardConfig(ctx)
-	if r != nil {
-		if uid, err := a.appActor(r); err == nil && uid > 0 {
-			cfg = a.cardConfigForUser(ctx, uid)
-		}
-	}
 	for _, item := range items {
 		if item == nil {
 			continue
 		}
+		deck, _ := item["deck_code"].(string)
+		cfg := a.faceConfig(ctx, r, deck)
 		name, _ := item["card_name"].(string)
 		if name == "" {
 			name = firstCardName(item["cards"])
 		}
 		item["card_thumbnail"] = absoluteAssetAny(r, resolveCardThumbnail(cfg, name))
+		ori := firstCardOrientation(item["cards"])
+		attachCardThumbnails(r, item, cfg)
 		if _, ok := item["yi"]; !ok && knownCardName(name) {
-			item["card_message"], item["yi"] = dailyLibraryCopy(cfg, name, firstCardOrientation(item["cards"]))
+			item["card_message"], item["yi"] = dailyLibraryCopy(cfg, name, ori)
 		}
 	}
 }
 
-func (a *App) attachDailyHome(ctx context.Context, r *http.Request, item map[string]any, target, drawDate, targetDate string) {
-	name := firstCardName(item["cards"])
-	cfg := a.cardConfig(ctx)
-	if r != nil {
-		if uid, err := a.appActor(r); err == nil && uid > 0 {
-			cfg = a.cardConfigForUser(ctx, uid)
+// attachCardThumbnails fills every drawn face for history and detail.
+// card_thumbnail is only the first card; the list cell reads card_thumbnails
+// and cards[].image, same as the calendar day list.
+func attachCardThumbnails(r *http.Request, item map[string]any, cfg map[string]string) {
+	if item == nil {
+		return
+	}
+	raw := cardsBytes(item["cards"])
+	if len(raw) == 0 {
+		item["card_thumbnails"] = []any{}
+		return
+	}
+	var rows []map[string]any
+	if json.Unmarshal(raw, &rows) != nil {
+		item["card_thumbnails"] = []any{}
+		return
+	}
+	thumbs := make([]any, 0, len(rows))
+	for _, row := range rows {
+		name, _ := row["name"].(string)
+		if strings.TrimSpace(name) == "" {
+			name, _ = row["card_name"].(string)
+		}
+		img := absoluteAssetAny(r, resolveCardThumbnail(cfg, name))
+		if img != nil {
+			row["image"] = img
+			thumbs = append(thumbs, img)
 		}
 	}
+	item["cards"] = rows
+	item["card_thumbnails"] = thumbs
+}
+
+func (a *App) attachDailyHome(ctx context.Context, r *http.Request, item map[string]any, target, drawDate, targetDate string) {
+	name := firstCardName(item["cards"])
+	deck, _ := item["deck_code"].(string)
+	cfg := a.faceConfig(ctx, r, deck)
 	yi := item["yi"]
 	var message any
 	thumb := item["card_thumbnail"]
@@ -211,8 +239,9 @@ func (a *App) adminGetCopy(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	case "campaigns":
 		rows, err := a.Store.Query(r.Context(), `SELECT campaign_id, title, subtitle, badge, detail_title, detail_body, detail_status, status, enabled, sort_order,
-			start_at, end_at, COALESCE(image_url,'')
-			FROM campaigns ORDER BY sort_order, campaign_id`)
+			start_at, end_at, COALESCE(image_url,''), placement, jump_type, COALESCE(web_url,''), COALESCE(ios_page,''), COALESCE(android_page,''),
+			COALESCE(participation_method,''), COALESCE(participation_condition,''), COALESCE(reward_text,''), COALESCE(validity_text,'')
+			FROM campaigns WHERE campaign_id<>'friend_invite' ORDER BY sort_order, campaign_id`)
 		if err != nil {
 			return err
 		}
@@ -220,10 +249,11 @@ func (a *App) adminGetCopy(w http.ResponseWriter, r *http.Request) error {
 		list := []map[string]any{}
 		for rows.Next() {
 			var id, title, subtitle, badge, detailTitle, detailBody, detailStatus, status, imageURL string
+			var placement, jumpType, webURL, iosPage, androidPage, method, condition, rewardText, validityText string
 			var enabled bool
 			var order int
 			var startAt, endAt sql.NullTime
-			if err := rows.Scan(&id, &title, &subtitle, &badge, &detailTitle, &detailBody, &detailStatus, &status, &enabled, &order, &startAt, &endAt, &imageURL); err != nil {
+			if err := rows.Scan(&id, &title, &subtitle, &badge, &detailTitle, &detailBody, &detailStatus, &status, &enabled, &order, &startAt, &endAt, &imageURL, &placement, &jumpType, &webURL, &iosPage, &androidPage, &method, &condition, &rewardText, &validityText); err != nil {
 				return err
 			}
 			list = append(list, map[string]any{
@@ -231,7 +261,16 @@ func (a *App) adminGetCopy(w http.ResponseWriter, r *http.Request) error {
 				"detail_title": detailTitle, "detail_body": detailBody, "detail_status": detailStatus,
 				"status": status, "enabled": enabled, "sort_order": order,
 				"start_at": nullTime(startAt), "end_at": nullTime(endAt),
-				"image_url": emptyAsNil(absoluteAssetURL(r, imageURL)),
+				"image_url":               emptyAsNil(absoluteAssetURL(r, imageURL)),
+				"placement":               placement,
+				"jump_type":               jumpType,
+				"web_url":                 webURL,
+				"ios_page":                iosPage,
+				"android_page":            androidPage,
+				"participation_method":    method,
+				"participation_condition": condition,
+				"reward_text":             rewardText,
+				"validity_text":           validityText,
 			})
 		}
 		if err := rows.Err(); err != nil {
@@ -248,6 +287,8 @@ func (a *App) adminGetCopy(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	case "legal":
 		return a.copyLegal(w, r)
+	case "contact":
+		return a.copyContact(w, r)
 	default:
 		return biz("文案类型不正确")
 	}
@@ -344,29 +385,41 @@ func (a *App) adminPutCopy(w http.ResponseWriter, r *http.Request) error {
 		}
 	case "campaigns":
 		var req struct {
-			CampaignID  string  `json:"campaign_id"`
-			Title       string  `json:"title"`
-			Subtitle    string  `json:"subtitle"`
-			Badge       string  `json:"badge"`
-			DetailTitle string  `json:"detail_title"`
-			DetailBody  string  `json:"detail_body"`
-			Status      string  `json:"status"`
-			Enabled     *bool   `json:"enabled"`
-			StartAt     *string `json:"start_at"`
-			EndAt       *string `json:"end_at"`
-			ImageURL    *string `json:"image_url"`
+			CampaignID             string  `json:"campaign_id"`
+			Title                  string  `json:"title"`
+			Subtitle               string  `json:"subtitle"`
+			Badge                  string  `json:"badge"`
+			DetailTitle            string  `json:"detail_title"`
+			DetailBody             string  `json:"detail_body"`
+			Status                 string  `json:"status"`
+			Enabled                *bool   `json:"enabled"`
+			StartAt                *string `json:"start_at"`
+			EndAt                  *string `json:"end_at"`
+			ImageURL               *string `json:"image_url"`
+			Placement              *string `json:"placement"`
+			JumpType               *string `json:"jump_type"`
+			WebURL                 *string `json:"web_url"`
+			IOSPage                *string `json:"ios_page"`
+			AndroidPage            *string `json:"android_page"`
+			ParticipationMethod    *string `json:"participation_method"`
+			ParticipationCondition *string `json:"participation_condition"`
+			RewardText             *string `json:"reward_text"`
+			ValidityText           *string `json:"validity_text"`
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		if !validContentID(req.CampaignID) {
+		if req.CampaignID == "friend_invite" || !validContentID(req.CampaignID) {
 			return biz("活动不存在")
 		}
 		var curTitle, curSub, curBadge, curDetailTitle, curDetailBody, curStatus, curImage string
+		var curPlacement, curJump, curWeb, curIOSPage, curAndroidPage, curMethod, curCondition, curReward, curValidity string
 		var curEnabled bool
 		var curStart, curEnd sql.NullTime
-		err := a.Store.QueryRow(r.Context(), `SELECT title, subtitle, badge, detail_title, detail_body, status, enabled, start_at, end_at, COALESCE(image_url,'')
-			FROM campaigns WHERE campaign_id=$1`, req.CampaignID).Scan(&curTitle, &curSub, &curBadge, &curDetailTitle, &curDetailBody, &curStatus, &curEnabled, &curStart, &curEnd, &curImage)
+		err := a.Store.QueryRow(r.Context(), `SELECT title, subtitle, badge, detail_title, detail_body, status, enabled, start_at, end_at, COALESCE(image_url,''),
+			placement, jump_type, COALESCE(web_url,''), COALESCE(ios_page,''), COALESCE(android_page,''),
+			COALESCE(participation_method,''), COALESCE(participation_condition,''), COALESCE(reward_text,''), COALESCE(validity_text,'')
+			FROM campaigns WHERE campaign_id=$1`, req.CampaignID).Scan(&curTitle, &curSub, &curBadge, &curDetailTitle, &curDetailBody, &curStatus, &curEnabled, &curStart, &curEnd, &curImage, &curPlacement, &curJump, &curWeb, &curIOSPage, &curAndroidPage, &curMethod, &curCondition, &curReward, &curValidity)
 		if errors.Is(err, sql.ErrNoRows) {
 			return biz("活动不存在")
 		}
@@ -427,26 +480,88 @@ func (a *App) adminPutCopy(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
+		placement := curPlacement
+		if req.Placement != nil {
+			placement, err = normalizePlacement(*req.Placement)
+			if err != nil {
+				return err
+			}
+		}
+		if placement == "participation_slot" {
+			var other string
+			err = a.Store.QueryRow(r.Context(), `SELECT campaign_id FROM campaigns WHERE placement='participation_slot' AND campaign_id<>$1`, req.CampaignID).Scan(&other)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				return biz("参与活动位已有活动")
+			}
+		}
+		jumpType, webURL, iosPage, androidPage := curJump, curWeb, curIOSPage, curAndroidPage
+		if req.JumpType != nil {
+			jumpType = *req.JumpType
+		}
+		if req.WebURL != nil {
+			webURL = *req.WebURL
+		}
+		if req.IOSPage != nil {
+			iosPage = *req.IOSPage
+		}
+		if req.AndroidPage != nil {
+			androidPage = *req.AndroidPage
+		}
+		jump, jerr := normalizeCampaignJump(jumpType, webURL, iosPage, androidPage)
+		if jerr != nil {
+			return jerr
+		}
+		method, condition, rewardText, validityText := curMethod, curCondition, curReward, curValidity
+		if req.ParticipationMethod != nil {
+			method, err = optionalCampaignCopy(*req.ParticipationMethod)
+			if err != nil {
+				return err
+			}
+		}
+		if req.ParticipationCondition != nil {
+			condition, err = optionalCampaignCopy(*req.ParticipationCondition)
+			if err != nil {
+				return err
+			}
+		}
+		if req.RewardText != nil {
+			rewardText, err = optionalCampaignCopy(*req.RewardText)
+			if err != nil {
+				return err
+			}
+		}
+		if req.ValidityText != nil {
+			validityText, err = optionalCampaignCopy(*req.ValidityText)
+			if err != nil {
+				return err
+			}
+		}
 		detailStatus := copyStatus(detailBody)
 		if _, err := a.Store.Exec(r.Context(), `UPDATE campaigns SET title=$1, subtitle=$2, badge=$3, detail_title=$4, detail_body=$5, detail_status=$6, status=$7, enabled=$8,
-			start_at=$9, end_at=$10, image_url=$11
-			WHERE campaign_id=$12`,
-			title, subtitle, badge, detailTitle, detailBody, detailStatus, status, enabled, startAt, endAt, imageURL, req.CampaignID); err != nil {
+			start_at=$9, end_at=$10, image_url=$11, placement=$12, jump_type=$13, web_url=$14, ios_page=$15, android_page=$16,
+			participation_method=$17, participation_condition=$18, reward_text=$19, validity_text=$20
+			WHERE campaign_id=$21`,
+			title, subtitle, badge, detailTitle, detailBody, detailStatus, status, enabled, startAt, endAt, imageURL,
+			placement, jump.jumpType, jump.webURL, jump.iosPage, jump.androidPage, method, condition, rewardText, validityText, req.CampaignID); err != nil {
 			return err
 		}
 		a.Store.audit(r.Context(), act.id, "update", "copy", kind, req.CampaignID)
 	case "decks":
 		var req struct {
-			Code        string       `json:"code"`
-			Name        string       `json:"name"`
-			Thumbnail   *string      `json:"thumbnail"`
-			CoverURL    *string      `json:"cover_url"`
-			BackURL     *string      `json:"back_url"`
-			Description *string      `json:"description"`
-			Tags        *[]string    `json:"tags"`
-			Enabled     *bool        `json:"enabled"`
-			SortOrder   *int         `json:"sort_order"`
-			Faces       []deckFaceIn `json:"faces"`
+			Code           string       `json:"code"`
+			Name           string       `json:"name"`
+			Thumbnail      *string      `json:"thumbnail"`
+			CoverURL       *string      `json:"cover_url"`
+			BackURL        *string      `json:"back_url"`
+			Description    *string      `json:"description"`
+			Tags           *[]string    `json:"tags"`
+			Enabled        *bool        `json:"enabled"`
+			UnlockRequired *bool        `json:"unlock_required"`
+			SortOrder      *int         `json:"sort_order"`
+			Faces          []deckFaceIn `json:"faces"`
 		}
 		if err := decode(r, &req); err != nil {
 			return err
@@ -456,10 +571,10 @@ func (a *App) adminPutCopy(w http.ResponseWriter, r *http.Request) error {
 			return biz("牌面编码不正确")
 		}
 		var curName, curThumb, curBack, curDesc, curTags string
-		var curEnabled bool
+		var curEnabled, curUnlock bool
 		var curSort int
-		err := a.Store.QueryRow(r.Context(), `SELECT name, thumbnail, back_url, enabled, sort_order, description, tags FROM decks WHERE code=$1`, code).
-			Scan(&curName, &curThumb, &curBack, &curEnabled, &curSort, &curDesc, &curTags)
+		err := a.Store.QueryRow(r.Context(), `SELECT name, thumbnail, back_url, enabled, sort_order, description, tags, unlock_required FROM decks WHERE code=$1`, code).
+			Scan(&curName, &curThumb, &curBack, &curEnabled, &curSort, &curDesc, &curTags, &curUnlock)
 		exists := err == nil
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -477,12 +592,13 @@ func (a *App) adminPutCopy(w http.ResponseWriter, r *http.Request) error {
 		} else if req.Thumbnail != nil {
 			thumb = strings.TrimSpace(*req.Thumbnail)
 		}
+		thumb = canonicalStoredAsset(thumb)
 		if err := optionalAssetURL(thumb); err != nil {
 			return err
 		}
 		back := curBack
 		if req.BackURL != nil {
-			back = strings.TrimSpace(*req.BackURL)
+			back = canonicalStoredAsset(strings.TrimSpace(*req.BackURL))
 		}
 		if err := optionalAssetURL(back); err != nil {
 			return err
@@ -514,6 +630,13 @@ func (a *App) adminPutCopy(w http.ResponseWriter, r *http.Request) error {
 		if req.SortOrder != nil {
 			sortOrder = *req.SortOrder
 		}
+		unlockRequired := false
+		if exists {
+			unlockRequired = curUnlock
+		}
+		if req.UnlockRequired != nil {
+			unlockRequired = *req.UnlockRequired
+		}
 		if !enabled {
 			var n int
 			if err := a.Store.QueryRow(r.Context(), `SELECT count(*) FROM decks WHERE enabled=true AND code<>$1`, code).Scan(&n); err != nil {
@@ -524,13 +647,13 @@ func (a *App) adminPutCopy(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		if exists {
-			if _, err := a.Store.Exec(r.Context(), `UPDATE decks SET name=$1, thumbnail=$2, back_url=$3, enabled=$4, sort_order=$5, description=$6, tags=$7, updated_at=now() WHERE code=$8`,
-				name, thumb, back, enabled, sortOrder, desc, tagJSON, code); err != nil {
+			if _, err := a.Store.Exec(r.Context(), `UPDATE decks SET name=$1, thumbnail=$2, back_url=$3, enabled=$4, sort_order=$5, description=$6, tags=$7, unlock_required=$8, updated_at=now() WHERE code=$9`,
+				name, thumb, back, enabled, sortOrder, desc, tagJSON, unlockRequired, code); err != nil {
 				return err
 			}
 		} else {
-			if _, err := a.Store.Exec(r.Context(), `INSERT INTO decks(code, name, thumbnail, back_url, enabled, sort_order, description, tags) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-				code, name, thumb, back, enabled, sortOrder, desc, tagJSON); err != nil {
+			if _, err := a.Store.Exec(r.Context(), `INSERT INTO decks(code, name, thumbnail, back_url, enabled, sort_order, description, tags, unlock_required) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+				code, name, thumb, back, enabled, sortOrder, desc, tagJSON, unlockRequired); err != nil {
 				return err
 			}
 		}
@@ -540,6 +663,10 @@ func (a *App) adminPutCopy(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		a.Store.audit(r.Context(), act.id, "update", "copy", kind, code)
+	case "contact":
+		if err := a.putCopyContact(r, act.id); err != nil {
+			return err
+		}
 	default:
 		return biz("文案类型不正确")
 	}
@@ -702,24 +829,33 @@ func (a *App) adminPostCopy(w http.ResponseWriter, r *http.Request) error {
 	kind := strings.TrimSpace(r.PathValue("kind"))
 	if kind == "campaigns" {
 		var req struct {
-			CampaignID  string  `json:"campaign_id"`
-			Title       string  `json:"title"`
-			Subtitle    string  `json:"subtitle"`
-			Badge       string  `json:"badge"`
-			DetailTitle string  `json:"detail_title"`
-			DetailBody  string  `json:"detail_body"`
-			Status      string  `json:"status"`
-			Enabled     *bool   `json:"enabled"`
-			SortOrder   *int    `json:"sort_order"`
-			StartAt     *string `json:"start_at"`
-			EndAt       *string `json:"end_at"`
-			ImageURL    string  `json:"image_url"`
+			CampaignID             string  `json:"campaign_id"`
+			Title                  string  `json:"title"`
+			Subtitle               string  `json:"subtitle"`
+			Badge                  string  `json:"badge"`
+			DetailTitle            string  `json:"detail_title"`
+			DetailBody             string  `json:"detail_body"`
+			Status                 string  `json:"status"`
+			Enabled                *bool   `json:"enabled"`
+			SortOrder              *int    `json:"sort_order"`
+			StartAt                *string `json:"start_at"`
+			EndAt                  *string `json:"end_at"`
+			ImageURL               string  `json:"image_url"`
+			Placement              string  `json:"placement"`
+			JumpType               string  `json:"jump_type"`
+			WebURL                 string  `json:"web_url"`
+			IOSPage                string  `json:"ios_page"`
+			AndroidPage            string  `json:"android_page"`
+			ParticipationMethod    string  `json:"participation_method"`
+			ParticipationCondition string  `json:"participation_condition"`
+			RewardText             string  `json:"reward_text"`
+			ValidityText           string  `json:"validity_text"`
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
 		id := strings.TrimSpace(req.CampaignID)
-		if !validContentID(id) {
+		if id == "friend_invite" || !validContentID(id) {
 			return biz("活动编码不正确")
 		}
 		title := strings.TrimSpace(req.Title)
@@ -758,6 +894,40 @@ func (a *App) adminPostCopy(w http.ResponseWriter, r *http.Request) error {
 		if err := optionalAssetURL(imageURL); err != nil {
 			return err
 		}
+		placement, err := normalizePlacement(req.Placement)
+		if err != nil {
+			return err
+		}
+		if placement == "participation_slot" {
+			var other string
+			err = a.Store.QueryRow(r.Context(), `SELECT campaign_id FROM campaigns WHERE placement='participation_slot'`).Scan(&other)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				return biz("参与活动位已有活动")
+			}
+		}
+		jump, err := normalizeCampaignJump(req.JumpType, req.WebURL, req.IOSPage, req.AndroidPage)
+		if err != nil {
+			return err
+		}
+		method, err := optionalCampaignCopy(req.ParticipationMethod)
+		if err != nil {
+			return err
+		}
+		condition, err := optionalCampaignCopy(req.ParticipationCondition)
+		if err != nil {
+			return err
+		}
+		rewardText, err := optionalCampaignCopy(req.RewardText)
+		if err != nil {
+			return err
+		}
+		validityText, err := optionalCampaignCopy(req.ValidityText)
+		if err != nil {
+			return err
+		}
 		detailStatus := copyStatus(detailBody)
 		if detailStatus != "ready" {
 			if detailBody == "" {
@@ -765,10 +935,10 @@ func (a *App) adminPostCopy(w http.ResponseWriter, r *http.Request) error {
 			}
 			detailStatus = "pending"
 		}
-		tag, err := a.Store.Exec(r.Context(), `INSERT INTO campaigns(campaign_id, title, subtitle, badge, detail_title, detail_body, detail_status, status, sort_order, enabled, start_at, end_at, image_url)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+		tag, err := a.Store.Exec(r.Context(), `INSERT INTO campaigns(campaign_id, title, subtitle, badge, detail_title, detail_body, detail_status, status, sort_order, enabled, start_at, end_at, image_url, placement, jump_type, web_url, ios_page, android_page, participation_method, participation_condition, reward_text, validity_text)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
 			ON CONFLICT (campaign_id) DO NOTHING`,
-			id, title, req.Subtitle, req.Badge, detailTitle, detailBody, detailStatus, status, sortOrder, enabled, startAt, endAt, imageURL)
+			id, title, req.Subtitle, req.Badge, detailTitle, detailBody, detailStatus, status, sortOrder, enabled, startAt, endAt, imageURL, placement, jump.jumpType, jump.webURL, jump.iosPage, jump.androidPage, method, condition, rewardText, validityText)
 		if err != nil {
 			return err
 		}
@@ -833,21 +1003,39 @@ func (a *App) adminDeleteCopy(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(r.PathValue("kind")) != "help" {
+	kind := strings.TrimSpace(r.PathValue("kind"))
+	id := strings.TrimSpace(r.PathValue("id"))
+	switch kind {
+	case "help":
+		if !validContentID(id) {
+			return biz("问题不存在")
+		}
+		tag, err := a.Store.Exec(r.Context(), `DELETE FROM help_articles WHERE article_id=$1`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return biz("问题不存在")
+		}
+		a.Store.audit(r.Context(), act.id, "delete", "copy", "help", id)
+	case "campaigns":
+		if id == "friend_invite" || !validContentID(id) {
+			return biz("活动不存在")
+		}
+		if _, err := a.Store.Exec(r.Context(), `DELETE FROM banners WHERE campaign_id=$1`, id); err != nil {
+			return err
+		}
+		tag, err := a.Store.Exec(r.Context(), `DELETE FROM campaigns WHERE campaign_id=$1`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return biz("活动不存在")
+		}
+		a.Store.audit(r.Context(), act.id, "delete", "copy", "campaigns", id)
+	default:
 		return biz("文案类型不正确")
 	}
-	id := strings.TrimSpace(r.PathValue("id"))
-	if !validContentID(id) {
-		return biz("问题不存在")
-	}
-	tag, err := a.Store.Exec(r.Context(), `DELETE FROM help_articles WHERE article_id=$1`, id)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return biz("问题不存在")
-	}
-	a.Store.audit(r.Context(), act.id, "delete", "copy", "help", id)
 	return a.adminGetCopy(w, r)
 }
 

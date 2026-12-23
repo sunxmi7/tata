@@ -38,6 +38,17 @@ func TestDemoYearlyReportIsShortShowcaseNotFullEssay(t *testing.T) {
 	if view["report_status"] != "ready" || view["content_invented"] != false {
 		t.Fatalf("demo ready shape: %#v", view)
 	}
+	if view["theme_title"] != "在变化中，找到平衡" {
+		t.Fatalf("demo theme: %#v", view["theme_title"])
+	}
+	pages, _ := view["intro"].(map[string]any)["pages"].([]map[string]any)
+	if len(pages) != 3 {
+		t.Fatalf("intro pages: %#v", view["intro"])
+	}
+	seasons, _ := view["season_cards"].([]map[string]any)
+	if len(seasons) != 4 || seasons[0]["name_en"] != "SPRING" || seasons[0]["months"] != "1–3月" {
+		t.Fatalf("season face: %#v", seasons)
+	}
 }
 
 func TestYearlyReportWithoutDemoQueryUsesRealPath(t *testing.T) {

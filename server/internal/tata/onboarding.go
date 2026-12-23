@@ -45,6 +45,34 @@ type deviceGuide struct {
 	preferences string
 }
 
+// bindOnboardingUser records the logged-in account on an existing guide row.
+// The first bound account stays; later logins on the same device do not overwrite it.
+func bindOnboardingUser(ctx context.Context, ex execer, uid int64, deviceID string) {
+	deviceID = canonicalDevice(deviceID)
+	if uid <= 0 || deviceID == "" || ex == nil {
+		return
+	}
+	_, _ = ex.Exec(ctx, `UPDATE device_experiences SET user_id=$1
+		WHERE lower(device_id)=lower($2) AND user_id IS NULL`, uid, deviceID)
+}
+
+// bindOnboardingReading ties a starter reading to its device row so consume can
+// mark the device and keep the account that owns the reading.
+func bindOnboardingReading(ctx context.Context, ex execer, uid, readingID int64, deviceID string) {
+	deviceID = strings.TrimSpace(deviceID)
+	if readingID <= 0 || deviceID == "" || ex == nil {
+		return
+	}
+	if uid > 0 {
+		_, _ = ex.Exec(ctx, `UPDATE device_experiences
+			SET reading_id=COALESCE(reading_id, $1), user_id=COALESCE(user_id, $2)
+			WHERE lower(device_id)=lower($3)`, readingID, uid, deviceID)
+		return
+	}
+	_, _ = ex.Exec(ctx, `UPDATE device_experiences SET reading_id=COALESCE(reading_id, $1)
+		WHERE lower(device_id)=lower($2)`, readingID, deviceID)
+}
+
 func (a *App) loadDeviceGuide(r *http.Request, deviceID string) (deviceGuide, error) {
 	var g deviceGuide
 	// Case-insensitive: onboarding writes and login merge must share one key.
@@ -163,7 +191,7 @@ func (a *App) appGetOnboarding(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	show := shouldShowGuide(g)
-	// 第一次查询就记下已展示；档案草稿已在则直接标完成，登录后重启也不会再出。
+	// 第一次查询就记下已展示。档案可以还没填；之后卸载重装，只要 device_id 不变，也不再出。
 	if !g.offered || (deviceHasProfile(g) && !g.guideDone) {
 		complete := deviceHasProfile(g) || g.guideDone
 		if err := a.markGuideSeen(r, deviceID, complete); err != nil {
@@ -174,6 +202,9 @@ func (a *App) appGetOnboarding(w http.ResponseWriter, r *http.Request) error {
 			g.guideDone = true
 		}
 		g.found = true
+	}
+	if uid := a.optionalAppUser(r); uid > 0 {
+		bindOnboardingUser(r.Context(), a.Store, uid, deviceID)
 	}
 	view, err := a.onboardingView(r, g)
 	if err != nil {
@@ -276,6 +307,7 @@ func (a *App) appPutOnboarding(w http.ResponseWriter, r *http.Request) error {
 	g.guideDone = done
 	g.offered = true
 	if uid := a.optionalAppUser(r); uid > 0 {
+		bindOnboardingUser(r.Context(), a.Store, uid, deviceID)
 		a.attachDeviceProfileDraft(r.Context(), uid, deviceID)
 	}
 	view, err := a.onboardingView(r, g)
@@ -354,6 +386,7 @@ func (a *App) appSyncOnboarding(w http.ResponseWriter, r *http.Request) error {
 	if nerr != nil {
 		return nerr
 	}
+	bindOnboardingUser(r.Context(), a.Store, uid, deviceID)
 	a.attachDeviceProfileDraft(r.Context(), uid, deviceID)
 	question := strings.TrimSpace(req.Question)
 	if question == "" {
@@ -377,14 +410,18 @@ func (a *App) appSyncOnboarding(w http.ResponseWriter, r *http.Request) error {
 			return biz("牌阵不可用")
 		}
 	}
-	var used bool
-	if err := a.Store.QueryRow(r.Context(), `SELECT reading_trial_used FROM app_users WHERE id=$1`, uid).Scan(&used); err != nil {
+	var used, eligible bool
+	if err := a.Store.QueryRow(r.Context(), `SELECT reading_trial_used, onboard_trial_eligible FROM app_users WHERE id=$1`, uid).Scan(&used, &eligible); err != nil {
 		return err
 	}
+	// 新注册才走引导那一次。老账号换设备：记录不当成引导解读，解读时改扣免费次数。
+	onboard := eligible && !used
 	var existing int64
 	err = a.Store.QueryRow(r.Context(), `SELECT id FROM readings
-		WHERE deleted_at IS NULL AND type='normal' AND onboard_experience AND status<>'COMPLETED'
-		AND (user_id=$1 OR (user_id IS NULL AND lower(device_id)=lower($2)))
+		WHERE deleted_at IS NULL AND type='normal' AND status<>'COMPLETED' AND NOT quota_settled
+		AND lower(device_id)=lower($2)
+		AND (user_id=$1 OR (user_id IS NULL AND onboard_experience))
+		AND (onboard_experience OR created_at > now() - interval '1 day')
 		ORDER BY id DESC LIMIT 1`, uid, deviceID).Scan(&existing)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -402,8 +439,12 @@ func (a *App) appSyncOnboarding(w http.ResponseWriter, r *http.Request) error {
 			spread_id=COALESCE($5, spread_id),
 			spread_name=CASE WHEN $5 IS NULL THEN spread_name ELSE (SELECT name FROM spreads WHERE id=$5) END,
 			cards=CASE WHEN $6='' THEN cards ELSE $6 END,
-			updated_at=now() WHERE id=$7`, uid, question, status, deviceID, spread, cards, existing); err != nil {
+			onboard_experience=$8,
+			updated_at=now() WHERE id=$7`, uid, question, status, deviceID, spread, cards, existing, onboard); err != nil {
 			return err
+		}
+		if onboard {
+			bindOnboardingReading(r.Context(), a.Store, uid, existing, deviceID)
 		}
 		item, err := a.loadReadingAbs(r.Context(), r, existing)
 		if err != nil {
@@ -412,13 +453,15 @@ func (a *App) appSyncOnboarding(w http.ResponseWriter, r *http.Request) error {
 		writeOK(w, item)
 		return nil
 	}
-	onboard := !used
 	var id int64
 	err = a.Store.QueryRow(r.Context(), `INSERT INTO readings(user_id, type, question, spread_id, status, onboard_experience, device_id, cards, spread_name)
 		VALUES ($1,'normal',$2,$3,$4,$5,$6,NULLIF($7,''), COALESCE((SELECT name FROM spreads WHERE id=$3), '')) RETURNING id`,
 		uid, question, spread, status, onboard, deviceID, cards).Scan(&id)
 	if err != nil {
 		return err
+	}
+	if onboard {
+		bindOnboardingReading(r.Context(), a.Store, uid, id, deviceID)
 	}
 	item, err := a.loadReadingAbs(r.Context(), r, id)
 	if err != nil {
@@ -432,10 +475,21 @@ func (a *App) adminListOnboarding(w http.ResponseWriter, r *http.Request) error 
 	if _, err := a.adminActor(r, false); err != nil {
 		return err
 	}
-	rows, err := a.Store.Query(r.Context(), `SELECT d.device_id, d.guide_completed, d.consumed, d.user_id, d.created_at,
-		COALESCE(u.reading_trial_used, FALSE)
+	rows, err := a.Store.Query(r.Context(), `SELECT d.device_id, d.guide_completed, d.consumed, linked.user_id, d.created_at,
+		COALESCE(u.reading_trial_used, FALSE), COALESCE(u.name,''), COALESCE(u.avatar_url,'')
 		FROM device_experiences d
-		LEFT JOIN app_users u ON u.id=d.user_id
+		LEFT JOIN LATERAL (
+			SELECT COALESCE(
+				d.user_id,
+				(SELECT ud.user_id FROM user_devices ud
+					WHERE lower(ud.device_id)=lower(d.device_id)
+					ORDER BY ud.created_at DESC, ud.user_id DESC LIMIT 1),
+				(SELECT r.user_id FROM readings r
+					WHERE r.user_id IS NOT NULL AND COALESCE(r.device_id,'')<>'' AND lower(r.device_id)=lower(d.device_id)
+					ORDER BY r.id DESC LIMIT 1)
+			) AS user_id
+		) linked ON true
+		LEFT JOIN app_users u ON u.id=linked.user_id
 		ORDER BY d.created_at DESC LIMIT 200`)
 	if err != nil {
 		return err
@@ -443,17 +497,24 @@ func (a *App) adminListOnboarding(w http.ResponseWriter, r *http.Request) error 
 	defer rows.Close()
 	list := []map[string]any{}
 	for rows.Next() {
-		var device string
+		var device, name, avatar string
 		var guideDone, consumed, trialUsed bool
 		var userID sql.NullInt64
 		var created time.Time
-		if err := rows.Scan(&device, &guideDone, &consumed, &userID, &created, &trialUsed); err != nil {
+		if err := rows.Scan(&device, &guideDone, &consumed, &userID, &created, &trialUsed, &name, &avatar); err != nil {
 			return err
 		}
-		list = append(list, map[string]any{
+		item := map[string]any{
 			"device_id": device, "guide_completed": guideDone, "device_trial_consumed": consumed,
 			"user_id": nullInt(userID), "reading_trial_used": trialUsed, "created_at": created,
-		})
+			"nickname": name, "name": name,
+		}
+		if userID.Valid {
+			item["avatar_url"] = profileAvatarURL(r, avatar)
+		} else {
+			item["avatar_url"] = nil
+		}
+		list = append(list, item)
 	}
 	if err := rows.Err(); err != nil {
 		return err

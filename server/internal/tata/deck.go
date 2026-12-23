@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"math/big"
+	"strings"
 )
 
 type position struct {
@@ -47,12 +48,31 @@ func deck() []cardDef {
 }
 
 func cardByName(name string) (cardDef, bool) {
+	name = strings.TrimSpace(name)
+	if strings.HasSuffix(name, "一") {
+		ace := strings.TrimSuffix(name, "一") + "王牌"
+		if card, ok := cardByExactName(ace); ok {
+			return card, true
+		}
+	}
+	return cardByExactName(name)
+}
+
+func cardByExactName(name string) (cardDef, bool) {
 	for _, card := range deck() {
 		if card.Name == name {
 			return card, true
 		}
 	}
 	return cardDef{}, false
+}
+
+func cardByID(id int) (cardDef, bool) {
+	all := deck()
+	if id < 0 || id >= len(all) || all[id].ID != id {
+		return cardDef{}, false
+	}
+	return all[id], true
 }
 
 func knownCardName(name string) bool {

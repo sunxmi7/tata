@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -104,4 +105,67 @@ func TestAdminUpload(t *testing.T) {
 	if !strings.Contains(msg, "上传目录不正确") {
 		t.Fatalf("bad folder: %s", msg)
 	}
+}
+
+func TestAppAvatarUploadSkipsSizeLimit(t *testing.T) {
+	store, ts := newMergeServer(t)
+	token, _ := registerUser(t, ts, store, "avatar-size")
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	big := bytes.Repeat([]byte("a"), uploadMaxBytes+1)
+
+	url, msg := uploadMultipart(t, ts, token, "/api/app/v1/uploads", "photo.jpg", big)
+	if msg != "" || !strings.Contains(url, "/uploads/misc/") || !strings.HasSuffix(url, ".jpg") {
+		t.Fatalf("avatar upload: url=%s msg=%s", url, msg)
+	}
+	explicit, msg := uploadMultipart(t, ts, token, "/api/app/v1/uploads?folder=misc", "photo.jpg", big)
+	if msg != "" || !strings.Contains(explicit, "/uploads/misc/") {
+		t.Fatalf("explicit misc: url=%s msg=%s", explicit, msg)
+	}
+	if _, msg = uploadMultipart(t, ts, token, "/api/app/v1/uploads?folder=feedback", "shot.jpg", big); !strings.Contains(msg, "图片过大") {
+		t.Fatalf("feedback limit: %s", msg)
+	}
+	if _, msg = uploadMultipart(t, ts, admin.access, "/api/admin/v1/uploads", "banner.jpg", big); !strings.Contains(msg, "图片过大") {
+		t.Fatalf("admin misc limit: %s", msg)
+	}
+}
+
+func uploadMultipart(t *testing.T, ts *httptest.Server, token, path, filename string, body []byte) (string, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	part, err := w.CreateFormFile("file", filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, ts.URL+path, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var env struct {
+		Code    int            `json:"code"`
+		Message string         `json:"message"`
+		Data    map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Code != 0 {
+		return "", env.Message
+	}
+	url, _ := env.Data["url"].(string)
+	return url, ""
 }

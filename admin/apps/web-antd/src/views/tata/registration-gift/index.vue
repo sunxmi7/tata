@@ -9,6 +9,8 @@ import { Table } from 'ant-design-vue';
 
 import { listRegistrationGifts } from '#/api/tata';
 
+import { formatChinaTime } from '../format-china-time';
+
 const rows = ref<RegistrationGift[]>([]);
 
 onMounted(async () => {
@@ -37,6 +39,24 @@ onMounted(async () => {
       row-key="user_id"
       :pagination="{ pageSize: 20 }"
       :locale="{ emptyText: '还没有注册赠送记录' }"
-    />
+    >
+      <template #bodyCell="{ column, record }">
+        <template v-if="column.dataIndex === 'registered_at'">
+          {{ formatChinaTime(record.registered_at) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'granted_at'">
+          {{ formatChinaTime(record.granted_at) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'usable_at'">
+          {{ formatChinaTime(record.usable_at) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'expires_at'">
+          {{ formatChinaTime(record.expires_at) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'used_at'">
+          {{ formatChinaTime(record.used_at) }}
+        </template>
+      </template>
+    </Table>
   </Page>
 </template>

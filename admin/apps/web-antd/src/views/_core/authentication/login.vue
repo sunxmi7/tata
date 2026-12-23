@@ -53,7 +53,6 @@ const formSchema = computed((): VbenFormSchema[] => {
             );
             if (findUser) {
               form.setValues({
-                password: findUser.value === 'readonly' ? 'readonly123' : 'admin123',
                 username: findUser.value,
               });
             }

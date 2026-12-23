@@ -407,13 +407,47 @@ function cropImage(file: File, aspectRatio: string | undefined) {
   });
 }
 
+function uploadPreviewURL(file?: UploadFile) {
+  const response = file?.response as { url?: string } | undefined;
+  return file?.url || response?.url || '';
+}
+
+/** 卡片缩略图只读 url / thumbUrl。上传成功后的地址在 response.url，要补到这两处。 */
+function withUploadPreview(file: UploadFile): UploadFile {
+  const url = uploadPreviewURL(file);
+  if (!url || (file.url === url && file.thumbUrl)) {
+    return file;
+  }
+  return { ...file, thumbUrl: file.thumbUrl || url, url: file.url || url };
+}
+
+function mergeUploadPreview(
+  current: UploadProps['fileList'],
+  incoming: UploadFile[],
+) {
+  const previous = new Map((current || []).map((file) => [file.uid, file]));
+  return incoming.map((file) => {
+    const prev = previous.get(file.uid);
+    const url = uploadPreviewURL(file) || uploadPreviewURL(prev);
+    if (!url) {
+      return file;
+    }
+    return {
+      ...prev,
+      ...file,
+      thumbUrl: file.thumbUrl || prev?.thumbUrl || url,
+      url: file.url || prev?.url || url,
+    };
+  });
+}
+
 /**
  * 带预览功能的上传组件
  */
 const withPreviewUpload = () => {
   return defineComponent({
     name: Upload.name,
-    emits: ['update:modelValue'],
+    emits: ['update:fileList', 'update:modelValue'],
     setup(
       props: any,
       { attrs, slots, emit }: { attrs: any; emit: any; slots: any },
@@ -421,9 +455,12 @@ const withPreviewUpload = () => {
       const previewVisible = ref<boolean>(false);
       const placeholder = attrs?.placeholder || $t('ui.placeholder.upload');
       const listType = attrs?.listType || attrs?.['list-type'] || 'text';
-      const fileList = ref<UploadProps['fileList']>(
-        attrs?.fileList || attrs?.['file-list'] || [],
-      );
+      // 表单把 Upload 绑在 fileList 上，不走 modelValue。只读 modelValue 时，打开编辑框看不到已有图片。
+      const boundFileList = () => {
+        const list = attrs.fileList ?? attrs['file-list'] ?? attrs.modelValue;
+        return Array.isArray(list) ? list : [];
+      };
+      const fileList = ref<UploadProps['fileList']>(boundFileList());
 
       const maxSize = computed(() => attrs?.maxSize ?? attrs?.['max-size']);
       const aspectRatio = computed(
@@ -466,13 +503,12 @@ const withPreviewUpload = () => {
         } catch (error) {
           console.error(error);
         }
-        fileList.value = event.fileList.filter(
-          (file) => file.status !== 'removed',
-        );
-        emit(
-          'update:modelValue',
-          event.fileList?.length ? fileList.value : undefined,
-        );
+        fileList.value = event.fileList
+          .filter((file) => file.status !== 'removed')
+          .map((file) => withUploadPreview(file));
+        const payload = fileList.value?.length ? fileList.value : undefined;
+        emit('update:fileList', payload);
+        emit('update:modelValue', payload);
       };
 
       const handlePreview = async (file: UploadFile) => {
@@ -554,6 +590,7 @@ const withPreviewUpload = () => {
             }
 
             attrs.onDragSort?.(oldIndex, newIndex);
+            emit('update:fileList', fileList.value);
             emit('update:modelValue', fileList.value);
           },
         });
@@ -561,13 +598,11 @@ const withPreviewUpload = () => {
         sortableInstance.value = await initializeSortable();
       }
 
-      // 监听表单值变化
-      watch(
-        () => attrs.modelValue,
-        (res) => {
-          fileList.value = res;
-        },
-      );
+      // 监听表单值变化。fileList 是表单实际绑定的字段。
+      // 表单回写会深拷贝，File 和还没写上的缩略图会丢，这里把 url 补回去。
+      watch(boundFileList, (list) => {
+        fileList.value = mergeUploadPreview(fileList.value, list);
+      });
 
       onMounted(initSortable);
       onUnmounted(() => {

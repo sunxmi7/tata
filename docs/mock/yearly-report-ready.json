@@ -57,7 +57,8 @@
         "card_id": 0,
         "name": "愚者",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 2,
@@ -65,7 +66,8 @@
         "card_id": 1,
         "name": "魔术师",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 3,
@@ -73,7 +75,8 @@
         "card_id": 3,
         "name": "女皇",
         "orientation": "reversed",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 4,
@@ -81,7 +84,8 @@
         "card_id": 4,
         "name": "皇帝",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 5,
@@ -89,7 +93,8 @@
         "card_id": 6,
         "name": "恋人",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 6,
@@ -97,7 +102,8 @@
         "card_id": 8,
         "name": "力量",
         "orientation": "reversed",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 7,
@@ -105,7 +111,8 @@
         "card_id": 9,
         "name": "隐者",
         "orientation": "reversed",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 8,
@@ -113,7 +120,8 @@
         "card_id": 13,
         "name": "死神",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 9,
@@ -121,7 +129,8 @@
         "card_id": 16,
         "name": "星星",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 10,
@@ -129,7 +138,8 @@
         "card_id": 7,
         "name": "战车",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "稳中有进，累积将带来更大的突破。"
       },
       {
         "position": 11,
@@ -137,7 +147,8 @@
         "card_id": 19,
         "name": "太阳",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 12,
@@ -145,7 +156,8 @@
         "card_id": 18,
         "name": "月亮",
         "orientation": "reversed",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       }
     ],
     "house_cards": [
@@ -155,7 +167,8 @@
         "card_id": 0,
         "name": "愚者",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 2,
@@ -163,7 +176,8 @@
         "card_id": 1,
         "name": "魔术师",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 3,
@@ -171,7 +185,8 @@
         "card_id": 3,
         "name": "女皇",
         "orientation": "reversed",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 4,
@@ -179,7 +194,8 @@
         "card_id": 4,
         "name": "皇帝",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 5,
@@ -187,7 +203,8 @@
         "card_id": 6,
         "name": "恋人",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 6,
@@ -195,7 +212,8 @@
         "card_id": 8,
         "name": "力量",
         "orientation": "reversed",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 7,
@@ -203,7 +221,8 @@
         "card_id": 9,
         "name": "隐者",
         "orientation": "reversed",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 8,
@@ -211,7 +230,8 @@
         "card_id": 13,
         "name": "死神",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 9,
@@ -219,7 +239,8 @@
         "card_id": 16,
         "name": "星星",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 10,
@@ -227,7 +248,8 @@
         "card_id": 7,
         "name": "战车",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "稳中有进，累积将带来更大的突破。"
       },
       {
         "position": 11,
@@ -235,7 +257,8 @@
         "card_id": 19,
         "name": "太阳",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       },
       {
         "position": 12,
@@ -243,7 +266,8 @@
         "card_id": 18,
         "name": "月亮",
         "orientation": "reversed",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。"
       }
     ],
     "domain_cards": [
@@ -253,7 +277,10 @@
         "card_id": 17,
         "name": "审判",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "name_en": "SPRING",
+        "months": "1–3月",
+        "summary": "年初适合定下一个能开始的方向。"
       },
       {
         "position": 2,
@@ -261,7 +288,10 @@
         "card_id": 10,
         "name": "命运之轮",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "name_en": "SUMMER",
+        "months": "4–6月",
+        "summary": "这一季宜把力气用在已经开始的事上。"
       },
       {
         "position": 3,
@@ -269,7 +299,10 @@
         "card_id": 14,
         "name": "节制",
         "orientation": "reversed",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "name_en": "AUTUMN",
+        "months": "7–9月",
+        "summary": "这一季适合看看成果，并做必要调整。"
       },
       {
         "position": 4,
@@ -277,7 +310,10 @@
         "card_id": 21,
         "name": "世界",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "name_en": "WINTER",
+        "months": "10–12月",
+        "summary": "年末适合收束，把这一年慢慢放稳。"
       }
     ],
     "season_cards": [
@@ -287,7 +323,10 @@
         "card_id": 17,
         "name": "审判",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "name_en": "SPRING",
+        "months": "1–3月",
+        "summary": "年初适合定下一个能开始的方向。"
       },
       {
         "position": 2,
@@ -295,7 +334,10 @@
         "card_id": 10,
         "name": "命运之轮",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "name_en": "SUMMER",
+        "months": "4–6月",
+        "summary": "这一季宜把力气用在已经开始的事上。"
       },
       {
         "position": 3,
@@ -303,7 +345,10 @@
         "card_id": 14,
         "name": "节制",
         "orientation": "reversed",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "name_en": "AUTUMN",
+        "months": "7–9月",
+        "summary": "这一季适合看看成果，并做必要调整。"
       },
       {
         "position": 4,
@@ -311,18 +356,126 @@
         "card_id": 21,
         "name": "世界",
         "orientation": "upright",
-        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png"
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "name_en": "WINTER",
+        "months": "10–12月",
+        "summary": "年末适合收束，把这一年慢慢放稳。"
       }
     ],
-    "report": "按已固定的十二宫与四季牌面解读如下。\n\n### 十二宫总览\n自我宫的愚者正位，提示这一年适合带着好奇开启新阶段，不必先把自己定死在旧身份上。财富宫魔术师正位，强调资源需要主动组合，而不是被动等待。沟通宫女皇逆位，提醒表达与滋养可能失衡：要么说得太少，要么付出过度。家庭宫皇帝正位，适合把生活根基整理得更有秩序。创造宫恋人正位，创作与选择都会更有温度。日常宫力量逆位，提示身体与节奏容易被硬撑透支。伴侣宫隐者逆位，关系里可能回避深入沟通。深层宫死神正位，支持必要的告别与换挡。远行宫星星正位，视野与希望感会回来。事业宫战车正位，方向一旦明确就适合推进。社群宫太阳正位，合作与曝光会带来正反馈。潜意识宫月亮逆位，适合把模糊不安摊开看清。\n\n### 四季节奏\n春·审判正位：适合复盘旧决定，带着更清醒的自我重新出发。夏·命运之轮正位：机会窗口会打开，关键是接得住变化。秋·节制逆位：节奏容易失控，需要主动刹车与调配。冬·世界正位：适合收束成果、完成阶段性闭环。\n\n### 总评与行动建议\n2026 对你更像「选择—验证—收束」的一年：先允许自己重新定位，再用小步行动检验，最后在年末形成可交付的结果。关系与事业都不要只停在感觉层，把期待、边界和下一周能做的一步写下来。每月用一次认真提问校准方向，会比频繁空转更有效。",
+    "report": "{\"theme_title\":\"在变化中，找到平衡\",\"theme_body\":\"这一年，你将在观察与等待中，走向更清晰的选择。\",\"keywords\":[\"平衡\",\"成长\",\"新生\"],\"houses\":[{\"position\":1,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":2,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":3,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":4,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":5,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":6,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":7,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":8,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":9,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":10,\"summary\":\"稳中有进，累积将带来更大的突破。\"},{\"position\":11,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":12,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"}],\"seasons\":[{\"position\":1,\"summary\":\"年初适合定下一个能开始的方向。\"},{\"position\":2,\"summary\":\"这一季宜把力气用在已经开始的事上。\"},{\"position\":3,\"summary\":\"这一季适合看看成果，并做必要调整。\"},{\"position\":4,\"summary\":\"年末适合收束，把这一年慢慢放稳。\"}],\"advice\":[\"把模糊的判断写成下一步能做的事。\",\"先看清这一季的节奏，再决定投入多少。\"],\"letter\":[\"这一年，你走过许多旅程，也更了解自己。\",\"愿你在变化中保持笃定，在日常中积蓄力量。\"],\"share_summary\":\"这一年你在变化里慢慢看清自己，也更知道下一步该把力气放在哪里。\",\"share_blessing\":\"在整理与沉淀中，你重新找回了内在的秩序。\",\"energy\":{\"card_id\":0,\"keywords\":[\"希望\",\"疗愈\",\"指引\"]}}",
     "report_status": "ready",
     "fail_reason": null,
     "generated_at": "2026-11-25T12:10:00+08:00",
     "steps": [
-      { "key": "profile", "title": "填写基本信息", "done": true, "required": 0, "drawn": 0 },
-      { "key": "rhythm", "title": "抽取十二宫牌阵", "done": true, "required": 12, "drawn": 12 },
-      { "key": "domains", "title": "抽取四季牌阵", "done": true, "required": 4, "drawn": 4 },
-      { "key": "generate", "title": "生成年度报告", "done": true, "required": 0, "drawn": 0 }
-    ]
+      {
+        "key": "rhythm",
+        "title": "抽取十二宫牌阵",
+        "done": true,
+        "required": 12,
+        "drawn": 12
+      },
+      {
+        "key": "domains",
+        "title": "抽取四季牌阵",
+        "done": true,
+        "required": 4,
+        "drawn": 4
+      },
+      {
+        "key": "generate",
+        "title": "生成年度报告",
+        "done": true
+      }
+    ],
+    "intro": {
+      "pages": [
+        {
+          "key": "seal",
+          "kicker": "2026 · ANNUAL TAROT",
+          "title": "新的一年，\n从一张牌开始",
+          "subtitle": "用塔罗，看这一年的前行方向",
+          "chip": "这一年，你想先看清什么？"
+        },
+        {
+          "key": "contents",
+          "kicker": "2026 · WHAT YOU GET",
+          "title": "这份报告，\n会带给你什么",
+          "subtitle": "看见趋势，也看见自己的选择",
+          "items": [
+            {
+              "title": "年度主题",
+              "body": "理解这一年的关注重点与成长方向"
+            },
+            {
+              "title": "领域启示",
+              "body": "从关系、事业与自我等角度获得启发"
+            },
+            {
+              "title": "节奏变化",
+              "body": "留意值得把握与调整的阶段"
+            },
+            {
+              "title": "行动建议",
+              "body": "把牌面的启示，转化为具体的下一步"
+            }
+          ],
+          "footnote": "以塔罗为启发，为自己的选择保留空间"
+        },
+        {
+          "key": "flow",
+          "kicker": "2026 · ANNUAL TAROT",
+          "title": "年度报告解锁流程",
+          "subtitle": "三步，开启专属于你的年度探索",
+          "steps": [
+            {
+              "index": "01",
+              "title": "抽取十二宫牌阵",
+              "body": "用 12 张牌看全年主题与十二领域"
+            },
+            {
+              "index": "02",
+              "title": "抽取四季牌阵",
+              "body": "用 4 张牌看春夏秋冬的节奏变化"
+            },
+            {
+              "index": "03",
+              "title": "生成年度报告",
+              "body": "获得年度总览、趋势解读与行动建议"
+            }
+          ],
+          "footnote": "解锁成功后，按三步生成你的年度报告"
+        }
+      ]
+    },
+    "theme_title": "在变化中，找到平衡",
+    "theme_body": "这一年，你将在观察与等待中，走向更清晰的选择。",
+    "keywords": [
+      "平衡",
+      "成长",
+      "新生"
+    ],
+    "advice": [
+      "把模糊的判断写成下一步能做的事。",
+      "先看清这一季的节奏，再决定投入多少。"
+    ],
+    "letter": {
+      "paragraphs": [
+        "这一年，你走过许多旅程，也更了解自己。",
+        "愿你在变化中保持笃定，在日常中积蓄力量。"
+      ],
+      "sign": "TATA · 2026"
+    },
+    "share_summary": "这一年你在变化里慢慢看清自己，也更知道下一步该把力气放在哪里。",
+    "share_blessing": "在整理与沉淀中，你重新找回了内在的秩序。",
+    "energy": {
+      "card_id": 0,
+      "name": "愚者",
+      "orientation": "upright",
+      "keywords": [
+        "希望",
+        "疗愈",
+        "指引"
+      ]
+    }
   }
 }

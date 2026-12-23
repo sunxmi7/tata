@@ -10,6 +10,7 @@ import { Button, Drawer, Table, message } from 'ant-design-vue';
 import { getReadingUsages, listReadings, retryReading } from '#/api/tata';
 
 import { hasTataWrite } from '../access';
+import { formatChinaTime } from '../format-china-time';
 
 const rows = ref<ReadingRow[]>([]);
 const open = ref(false);
@@ -59,10 +60,7 @@ function userText(row: ReadingRow) {
   return '未登录';
 }
 function createdText(value: unknown) {
-  if (!value) return '—';
-  const d = new Date(String(value));
-  if (Number.isNaN(d.getTime())) return String(value);
-  return d.toLocaleString('zh-CN', { hour12: false });
+  return formatChinaTime(value);
 }
 function priceText(
   value: number | null | undefined,

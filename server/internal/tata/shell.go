@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	mrand "math/rand"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -22,7 +23,7 @@ const (
 	shellContentMax   = 500
 	redeemReason      = "redeem"
 	notifDefaultTime  = "08:00"
-	uploadMaxBytes    = 5 << 20
+	uploadMaxBytes    = 10 << 20
 	uploadNamePattern = 32
 )
 
@@ -69,7 +70,7 @@ func (a *App) appExploreTopics(w http.ResponseWriter, r *http.Request) error {
 		item.Spreads = append(item.Spreads, map[string]any{
 			"id": id, "name": T(r.Context(), name), "card_count": count,
 			"short_sentence": T(r.Context(), short), "description": T(r.Context(), desc),
-			"positions": json.RawMessage(positions), "quick_questions": json.RawMessage(questions),
+			"positions": localizeJSONFields(r.Context(), json.RawMessage(positions), "name", "meaning"), "quick_questions": localizeJSONStrings(r.Context(), sampleQuickQuestions(questions, 4)),
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -97,6 +98,24 @@ func (a *App) appExploreTopics(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// sampleQuickQuestions shows four questions from the spread bank on each request.
+// Shorter banks are returned whole, in their stored order.
+func sampleQuickQuestions(raw string, n int) json.RawMessage {
+	var items []json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &items); err != nil || n <= 0 || len(items) <= n {
+		if json.Valid([]byte(raw)) {
+			return json.RawMessage(raw)
+		}
+		return json.RawMessage(`[]`)
+	}
+	mrand.Shuffle(len(items), func(i, j int) { items[i], items[j] = items[j], items[i] })
+	b, err := json.Marshal(items[:n])
+	if err != nil {
+		return json.RawMessage(raw)
+	}
+	return b
+}
+
 func (a *App) appRedeem(w http.ResponseWriter, r *http.Request) error {
 	uid, err := a.appActor(r)
 	if err != nil {
@@ -121,7 +140,7 @@ func (a *App) appRedeem(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		writeOK(w, map[string]any{
-			"code": rawCode, "kind": "invite", "benefit_name": "邀请奖励", "amount": inviteRewardAmount,
+			"code": rawCode, "kind": "invite", "benefit_name": "邀请奖励", "amount": a.inviteRewardAmount(),
 			"unit": "count", "display_label": T(r.Context(), "次"),
 			"invite_remaining": remaining,
 		})
@@ -138,6 +157,19 @@ func (a *App) appRedeem(w http.ResponseWriter, r *http.Request) error {
 	defer tx.Rollback(r.Context())
 	if err := lockGrantUser(r.Context(), tx, uid); err != nil {
 		return err
+	}
+	member, err := hasActiveMembership(r.Context(), tx, uid)
+	if err != nil {
+		return err
+	}
+	if member {
+		review, rerr := isReviewUser(r.Context(), tx, uid)
+		if rerr != nil {
+			return rerr
+		}
+		if !review {
+			return biz("会员结束后可使用兑换码")
+		}
 	}
 	var codeID int64
 	var kind, benefit, skuCode, addon string
@@ -198,6 +230,23 @@ func (a *App) appRedeem(w http.ResponseWriter, r *http.Request) error {
 		if lid != nil {
 			ledgerID = *lid
 		}
+	} else if kind == redeemKindTrial {
+		if amount <= 0 {
+			return biz("兑换码无效")
+		}
+		end := now.Add(trialMembershipDuration)
+		if err := insertTrialMembership(r.Context(), tx, uid, now, end); err != nil {
+			return err
+		}
+		id, err := creditRedeemQuota(r.Context(), tx, uid, amount, codeID)
+		if err != nil {
+			return err
+		}
+		ledgerID = id
+		out["amount"] = amount
+		out["unit"] = "quota"
+		out["kind"] = redeemKindTrial
+		out["expires_at"] = end
 	} else {
 		if kind != redeemKindBare || amount <= 0 {
 			return biz("兑换码无效")
@@ -307,18 +356,23 @@ func (a *App) appUploads(w http.ResponseWriter, r *http.Request) error {
 	if uid == 0 {
 		return biz("登录后才能上传")
 	}
-	return a.writeUpload(w, r)
+	return a.writeUpload(w, r, true)
 }
 
 func (a *App) adminUploads(w http.ResponseWriter, r *http.Request) error {
 	if _, err := a.adminActor(r, true); err != nil {
 		return err
 	}
-	return a.writeUpload(w, r)
+	return a.writeUpload(w, r, false)
 }
 
-func (a *App) writeUpload(w http.ResponseWriter, r *http.Request) error {
-	filename, contentType, data, err := readUpload(r)
+func (a *App) writeUpload(w http.ResponseWriter, r *http.Request, app bool) error {
+	// 头像走 App 上传且 folder 缺省或 misc，不设大小上限。其余目录和管理端仍是 10MB。
+	maxBytes := uploadMaxBytes
+	if app && avatarUploadQuery(r) {
+		maxBytes = 0
+	}
+	filename, contentType, data, err := readUpload(r, maxBytes)
 	if err != nil {
 		return err
 	}
@@ -329,14 +383,14 @@ func (a *App) writeUpload(w http.ResponseWriter, r *http.Request) error {
 	if len(data) == 0 {
 		return biz("请选择图片")
 	}
-	if len(data) > uploadMaxBytes {
-		return biz("图片过大")
-	}
-	name, err := randomHex(16)
+	folder, err := parseUploadFolder(r)
 	if err != nil {
 		return err
 	}
-	folder, err := parseUploadFolder(r)
+	if (folder != "misc" || !app) && len(data) > uploadMaxBytes {
+		return biz("图片过大")
+	}
+	name, err := randomHex(16)
 	if err != nil {
 		return err
 	}
@@ -367,6 +421,13 @@ func (a *App) serveUpload(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if protectedCardAssetPath("/uploads/" + name) {
+		if !cardAssetAuthorized(r, name) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Cache-Control", "private, max-age=300")
+	}
 	http.ServeFile(w, r, filepath.Join(a.uploadDir(), filepath.FromSlash(name)))
 }
 
@@ -374,10 +435,19 @@ func (a *App) uploadDir() string {
 	return a.Upload.localDir()
 }
 
-func readUpload(r *http.Request) (filename, contentType string, data []byte, err error) {
+func avatarUploadQuery(r *http.Request) bool {
+	raw := strings.TrimSpace(r.URL.Query().Get("folder"))
+	return raw == "" || raw == "misc"
+}
+
+func readUpload(r *http.Request, maxBytes int) (filename, contentType string, data []byte, err error) {
 	ct := r.Header.Get("Content-Type")
 	if strings.HasPrefix(ct, "multipart/form-data") {
-		if err := r.ParseMultipartForm(uploadMaxBytes); err != nil {
+		mem := int64(uploadMaxBytes)
+		if maxBytes <= 0 {
+			mem = 32 << 20
+		}
+		if err := r.ParseMultipartForm(mem); err != nil {
 			return "", "", nil, biz("文件过大或格式不正确")
 		}
 		f, hdr, err := r.FormFile("file")
@@ -385,7 +455,12 @@ func readUpload(r *http.Request) (filename, contentType string, data []byte, err
 			return "", "", nil, biz("请选择图片")
 		}
 		defer f.Close()
-		raw, err := io.ReadAll(io.LimitReader(f, uploadMaxBytes+1))
+		var raw []byte
+		if maxBytes <= 0 {
+			raw, err = io.ReadAll(f)
+		} else {
+			raw, err = io.ReadAll(io.LimitReader(f, int64(maxBytes)+1))
+		}
 		if err != nil {
 			return "", "", nil, biz("读取图片失败")
 		}
@@ -513,6 +588,14 @@ func forwardedFirst(v string) string {
 	return v
 }
 
+// assetPublicBase 是图片的公网根，例如 https://prod.tarot.himoou.com。
+// 反代若把 Host 改成 127.0.0.1，请求地址不能拿来给浏览器当图片地址。
+var assetPublicBase string
+
+func SetAssetPublicBase(base string) {
+	assetPublicBase = strings.TrimRight(strings.TrimSpace(base), "/")
+}
+
 func requestBaseURL(r *http.Request) string {
 	scheme := "http"
 	host := ""
@@ -534,14 +617,58 @@ func requestBaseURL(r *http.Request) string {
 	return scheme + "://" + host
 }
 
+func isLoopbackHost(host string) bool {
+	switch strings.ToLower(strings.TrimSpace(host)) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	default:
+		return false
+	}
+}
+
+func assetBaseURL(r *http.Request) string {
+	base := requestBaseURL(r)
+	if assetPublicBase == "" {
+		return base
+	}
+	u, err := url.Parse(base)
+	if err != nil || !isLoopbackHost(u.Hostname()) {
+		return base
+	}
+	return assetPublicBase
+}
+
+func rewriteLoopbackAsset(raw string) string {
+	if assetPublicBase == "" {
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || !isLoopbackHost(u.Hostname()) {
+		return raw
+	}
+	base, err := url.Parse(assetPublicBase)
+	if err != nil || base.Host == "" {
+		return raw
+	}
+	u.Scheme = base.Scheme
+	u.Host = base.Host
+	return u.String()
+}
+
 // absoluteAssetURL 把 /uploads/... 拼成当前请求的完整地址；已经是 http(s) 的 CDN 地址原样返回。
+// 库里如果已经存了 http://127.0.0.1/...，且配置了公网根，读出来时改写成公网地址。
+// 牌背和牌面再附上短时签名。
 func absoluteAssetURL(r *http.Request, raw string) string {
+	return signCardAssetURL(joinAssetURL(r, raw))
+}
+
+func joinAssetURL(r *http.Request, raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
 	}
 	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
-		return raw
+		return rewriteLoopbackAsset(raw)
 	}
 	if r == nil {
 		return raw
@@ -549,7 +676,7 @@ func absoluteAssetURL(r *http.Request, raw string) string {
 	if !strings.HasPrefix(raw, "/") {
 		raw = "/" + raw
 	}
-	return requestBaseURL(r) + raw
+	return assetBaseURL(r) + raw
 }
 
 func absoluteAssetAny(r *http.Request, v any) any {
@@ -788,6 +915,104 @@ func firstImageURL(single string, images []string) (string, error) {
 		}
 	}
 	return picked, nil
+}
+
+func optionalPageName(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	if utf8.RuneCountInString(raw) > 128 || strings.Contains(raw, "://") || strings.HasPrefix(strings.ToLower(raw), "http") {
+		return biz("页面名不正确")
+	}
+	for _, r := range raw {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_' || r == '-' || r == '.' || r == '/':
+		default:
+			return biz("页面名不正确")
+		}
+	}
+	return nil
+}
+
+func optionalCampaignCopy(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if utf8.RuneCountInString(raw) > 200 {
+		return "", biz("文案过长")
+	}
+	return raw, nil
+}
+
+type campaignJump struct {
+	jumpType    string
+	webURL      string
+	iosPage     string
+	androidPage string
+}
+
+func normalizeCampaignJump(jumpType, web, iosPage, androidPage string) (campaignJump, error) {
+	jumpType = strings.TrimSpace(jumpType)
+	if jumpType == "" {
+		jumpType = "web_link"
+	}
+	if jumpType != "web_link" && jumpType != "app_page" {
+		return campaignJump{}, biz("跳转类型不正确")
+	}
+	if jumpType == "web_link" {
+		web = strings.TrimSpace(web)
+		if err := optionalLinkURL(web); err != nil {
+			return campaignJump{}, err
+		}
+		return campaignJump{jumpType: jumpType, webURL: web}, nil
+	}
+	iosPage = strings.TrimSpace(iosPage)
+	androidPage = strings.TrimSpace(androidPage)
+	if err := optionalPageName(iosPage); err != nil {
+		return campaignJump{}, err
+	}
+	if err := optionalPageName(androidPage); err != nil {
+		return campaignJump{}, err
+	}
+	return campaignJump{jumpType: jumpType, iosPage: iosPage, androidPage: androidPage}, nil
+}
+
+func normalizePlacement(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "home_popup", nil
+	}
+	if raw != "home_popup" && raw != "participation_slot" {
+		return "", biz("活动类型不正确")
+	}
+	return raw, nil
+}
+
+func appJumpFields(jump campaignJump) map[string]any {
+	out := map[string]any{
+		"jump_type": jump.jumpType, "web_url": nil, "ios_page": nil, "android_page": nil,
+	}
+	if jump.jumpType == "app_page" {
+		out["ios_page"] = emptyAsNil(jump.iosPage)
+		out["android_page"] = emptyAsNil(jump.androidPage)
+		return out
+	}
+	out["web_url"] = emptyAsNil(jump.webURL)
+	return out
+}
+
+func optionalLinkURL(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	if utf8.RuneCountInString(raw) > 1024 {
+		return biz("跳转链接过长")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return biz("跳转链接不正确")
+	}
+	return nil
 }
 
 func optionalAssetURL(raw string) error {

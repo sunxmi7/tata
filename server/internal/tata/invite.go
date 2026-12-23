@@ -11,9 +11,25 @@ import (
 )
 
 const (
-	inviteRewardAmount = 3
-	inviteMaxPeople    = 5
+	// DefaultInviteRewardAmount 配置 invite.rewardAmount 缺失或小于等于 0 时的次数。
+	DefaultInviteRewardAmount = 3
+	// DefaultInviteMaxPeople 配置 invite.maxPeople 缺失或小于等于 0 时的人数上限。
+	DefaultInviteMaxPeople = 5
 )
+
+func (a *App) inviteRewardAmount() int {
+	if a != nil && a.InviteRewardAmount > 0 {
+		return a.InviteRewardAmount
+	}
+	return DefaultInviteRewardAmount
+}
+
+func (a *App) inviteMaxPeople() int {
+	if a != nil && a.InviteMaxPeople > 0 {
+		return a.InviteMaxPeople
+	}
+	return DefaultInviteMaxPeople
+}
 
 func (a *App) appGetInvites(w http.ResponseWriter, r *http.Request) error {
 	uid, err := a.requireAppUser(r)
@@ -37,10 +53,10 @@ func (a *App) appGetInvites(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	writeOK(w, map[string]any{
-		"code": code, "link": "/invite/" + code, "reward_amount": inviteRewardAmount, "reward_unit": "count",
-		"invited_count": invited, "max_invites": inviteMaxPeople,
-		"invite_remaining": remaining, "can_invite": invited < inviteMaxPeople,
-		"amount_label": inviteAmountLabel(r, inviteRewardAmount),
+		"code": code, "link": "/invite/" + code, "reward_amount": a.inviteRewardAmount(), "reward_unit": "count",
+		"invited_count": invited, "max_invites": a.inviteMaxPeople(),
+		"invite_remaining": remaining, "can_invite": invited < a.inviteMaxPeople(),
+		"amount_label": inviteAmountLabel(r, a.inviteRewardAmount()),
 	})
 	return nil
 }
@@ -180,12 +196,13 @@ func (a *App) applyInvite(ctx context.Context, inviteeID int64, code, source str
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM invite_rewards WHERE inviter_id=$1`, inviterID).Scan(&invited); err != nil {
 		return err
 	}
-	if invited >= inviteMaxPeople {
+	if invited >= a.inviteMaxPeople() {
 		return biz("邀请人数已达上限")
 	}
+	reward := a.inviteRewardAmount()
 	var relationshipID int64
 	err = tx.QueryRow(ctx, `INSERT INTO invite_rewards(inviter_id, invitee_id, invite_code, invitee_name, invitee_avatar, amount, source)
-		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, inviterID, inviteeID, publicID, strings.TrimSpace(name), strings.TrimSpace(avatar), inviteRewardAmount, normalizeInviteSource(source)).Scan(&relationshipID)
+		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, inviterID, inviteeID, publicID, strings.TrimSpace(name), strings.TrimSpace(avatar), reward, normalizeInviteSource(source)).Scan(&relationshipID)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(strings.ToLower(err.Error()), "duplicate") {
 			return biz("已经绑定过邀请人")
@@ -198,10 +215,10 @@ func (a *App) applyInvite(ctx context.Context, inviteeID int64, code, source str
 		role string
 	}{{inviterID, "inviter"}, {inviteeID, "invitee"}} {
 		if _, err := tx.Exec(ctx, `INSERT INTO invite_grants(user_id, relationship_id, role, total, remaining, expires_at)
-			VALUES ($1,$2,$3,$4,$4,$5)`, side.id, relationshipID, side.role, inviteRewardAmount, expires); err != nil {
+			VALUES ($1,$2,$3,$4,$4,$5)`, side.id, relationshipID, side.role, reward, expires); err != nil {
 			return err
 		}
-		if err := creditInviteRemaining(ctx, tx, side.id, inviteRewardAmount); err != nil {
+		if err := creditInviteRemaining(ctx, tx, side.id, reward); err != nil {
 			return err
 		}
 	}

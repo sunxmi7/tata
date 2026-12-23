@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -76,6 +77,7 @@ func (c *WeChatClient) ExchangeCode(ctx context.Context, code string) (wechatPro
 	}
 	u, err := url.Parse(c.tokenURL)
 	if err != nil {
+		log.Printf("wechat token url: %v", err)
 		return wechatProfile{}, fmt.Errorf("wechat token url: %w", err)
 	}
 	q := u.Query()
@@ -86,15 +88,21 @@ func (c *WeChatClient) ExchangeCode(ctx context.Context, code string) (wechatPro
 	u.RawQuery = q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
+		logWeChatNetErr("token request", err)
 		return wechatProfile{}, err
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		logWeChatNetErr("token request", err)
 		return wechatProfile{}, biz("微信授权失败")
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		log.Printf("wechat token status=%d", resp.StatusCode)
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
+		log.Printf("wechat token read: status=%d err=%v", resp.StatusCode, err)
 		return wechatProfile{}, biz("微信授权失败")
 	}
 	var out struct {
@@ -106,9 +114,11 @@ func (c *WeChatClient) ExchangeCode(ctx context.Context, code string) (wechatPro
 		ErrMsg      string          `json:"errmsg"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
+		log.Printf("wechat token json: status=%d bytes=%d", resp.StatusCode, len(body))
 		return wechatProfile{}, biz("微信授权失败")
 	}
 	if code := wechatErrCode(out.ErrCode); code != 0 {
+		log.Printf("wechat token errcode=%d errmsg=%s", code, strings.TrimSpace(out.ErrMsg))
 		switch code {
 		case 40029, 40163:
 			return wechatProfile{}, biz("微信授权码无效")
@@ -122,6 +132,7 @@ func (c *WeChatClient) ExchangeCode(ctx context.Context, code string) (wechatPro
 		id = strings.TrimSpace(out.OpenID)
 	}
 	if id == "" {
+		log.Printf("wechat token missing identity status=%d", resp.StatusCode)
 		return wechatProfile{}, biz("微信授权失败")
 	}
 	prof := wechatProfile{ID: id}
@@ -153,7 +164,7 @@ func (c *WeChatClient) userInfo(ctx context.Context, accessToken, openID, scope 
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		log.Printf("wechat userinfo request: %v", err)
+		logWeChatNetErr("userinfo request", err)
 		return "", ""
 	}
 	defer resp.Body.Close()
@@ -177,6 +188,23 @@ func (c *WeChatClient) userInfo(ctx context.Context, accessToken, openID, scope 
 		return "", ""
 	}
 	return strings.TrimSpace(out.Nickname), strings.TrimSpace(out.HeadImgURL)
+}
+
+// logWeChatNetErr 只记底层网络错误。*url.Error 的字符串里带完整请求 URL，里面有 secret、code、access_token。
+func logWeChatNetErr(op string, err error) {
+	if err == nil {
+		return
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		if ue.Err != nil {
+			log.Printf("wechat %s: %v", op, ue.Err)
+			return
+		}
+		log.Printf("wechat %s: request failed", op)
+		return
+	}
+	log.Printf("wechat %s: %v", op, err)
 }
 
 func wechatErrCode(raw json.RawMessage) int {
@@ -209,6 +237,7 @@ type wechatAuthBody struct {
 	InviteCode   string `json:"invite_code"`
 	InviteSource string `json:"invite_source"`
 	DeviceID     string `json:"device_id"`
+	Platform     string `json:"platform"`
 	Nickname     string `json:"nickname"`
 	AvatarURL    string `json:"avatar_url"`
 	HeadImgURL   string `json:"headimgurl"`

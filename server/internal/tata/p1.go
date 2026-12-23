@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -22,9 +23,7 @@ const (
 	redeemEmptyTitle  = "暂无兑换记录"
 	redeemPendingNote = "记录字段待产品确认。成功权益以实际到账结果为准。"
 
-	participationEmptyTitle  = "暂无参与记录"
-	participationPendingNote = "列表字段与空状态待产品确认。此处不展示伪造记录。"
-	rewardEmptyTitle         = "暂无奖励记录"
+	rewardEmptyTitle = "暂无奖励记录"
 
 	helpSearchEmptyTitle = "暂时没有找到相关问题"
 	helpSearchEmptyHint  = "换个关键词，或向我们反馈"
@@ -86,23 +85,28 @@ func (a *App) appRedeemRecords(w http.ResponseWriter, r *http.Request) error {
 
 func (a *App) appCampaigns(w http.ResponseWriter, r *http.Request) error {
 	now := time.Now()
-	rows, err := a.Store.Query(r.Context(), `SELECT campaign_id, title, subtitle, badge, status, COALESCE(image_url,'')
-		FROM campaigns WHERE enabled=true
-		AND (start_at IS NULL OR start_at<=$1)
-		AND (end_at IS NULL OR end_at>$1)
-		ORDER BY sort_order, campaign_id`, now)
+	rows, err := a.Store.Query(r.Context(), `SELECT campaign_id, title, subtitle, badge, status, enabled, start_at, end_at, COALESCE(image_url,''),
+		jump_type, COALESCE(web_url,''), COALESCE(ios_page,''), COALESCE(android_page,'')
+		FROM campaigns WHERE placement='participation_slot' AND campaign_id<>'friend_invite'
+		ORDER BY sort_order, campaign_id`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	items := []map[string]any{}
 	for rows.Next() {
-		var id, title, subtitle, badge, status, imageURL string
-		if err := rows.Scan(&id, &title, &subtitle, &badge, &status, &imageURL); err != nil {
+		var id, title, subtitle, badge, status, imageURL, jumpType, webURL, iosPage, androidPage string
+		var enabled bool
+		var startAt, endAt sql.NullTime
+		if err := rows.Scan(&id, &title, &subtitle, &badge, &status, &enabled, &startAt, &endAt, &imageURL, &jumpType, &webURL, &iosPage, &androidPage); err != nil {
 			return err
 		}
-		card := campaignCard(r, id, title, subtitle, badge, status)
+		card := campaignCard(r, id, title, subtitle, badge, status, enabled, startAt, endAt, now)
+		card["placement"] = "participation_slot"
 		card["image_url"] = emptyAsNil(absoluteAssetURL(r, imageURL))
+		for k, v := range appJumpFields(campaignJump{jumpType: jumpType, webURL: webURL, iosPage: iosPage, androidPage: androidPage}) {
+			card[k] = v
+		}
 		items = append(items, card)
 	}
 	if err := rows.Err(); err != nil {
@@ -116,13 +120,28 @@ func (a *App) appCampaigns(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func campaignCard(r *http.Request, id, title, subtitle, badge, status string) map[string]any {
+func campaignOpen(enabled bool, status string, startAt, endAt sql.NullTime, now time.Time) bool {
+	if !enabled || status != "ongoing" {
+		return false
+	}
+	if startAt.Valid && now.Before(startAt.Time) {
+		return false
+	}
+	if endAt.Valid && !now.Before(endAt.Time) {
+		return false
+	}
+	return true
+}
+
+func campaignCard(r *http.Request, id, title, subtitle, badge, status string, enabled bool, startAt, endAt sql.NullTime, now time.Time) map[string]any {
 	entry := campaignEntryOpen
 	entryEnabled := true
-	if status == "ended" {
-		badge = campaignBadgeEnded
+	if !campaignOpen(enabled, status, startAt, endAt, now) {
 		entry = campaignEntryEnded
 		entryEnabled = false
+		if strings.TrimSpace(badge) == "" {
+			badge = campaignBadgeEnded
+		}
 	}
 	return map[string]any{
 		"id": id, "title": title, "subtitle": subtitle, "status": status,
@@ -132,47 +151,39 @@ func campaignCard(r *http.Request, id, title, subtitle, badge, status string) ma
 
 func (a *App) appCampaign(w http.ResponseWriter, r *http.Request) error {
 	id := strings.TrimSpace(r.PathValue("id"))
-	if !validContentID(id) {
+	if id == "friend_invite" || !validContentID(id) {
 		return biz("活动不存在")
 	}
-	var title, subtitle, detailTitle, detailBody, detailStatus, status, imageURL string
+	var title, subtitle, detailTitle, detailBody, detailStatus, status, imageURL, jumpType, webURL, iosPage, androidPage string
+	var method, condition, rewardText, validityText string
 	var enabled bool
 	var startAt, endAt sql.NullTime
-	err := a.Store.QueryRow(r.Context(), `SELECT title, subtitle, detail_title, detail_body, detail_status, status, enabled, start_at, end_at, COALESCE(image_url,'')
-		FROM campaigns WHERE campaign_id=$1`, id).Scan(&title, &subtitle, &detailTitle, &detailBody, &detailStatus, &status, &enabled, &startAt, &endAt, &imageURL)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && !enabled) {
+	err := a.Store.QueryRow(r.Context(), `SELECT title, subtitle, detail_title, detail_body, detail_status, status, enabled, start_at, end_at, COALESCE(image_url,''),
+		jump_type, COALESCE(web_url,''), COALESCE(ios_page,''), COALESCE(android_page,''),
+		COALESCE(participation_method,''), COALESCE(participation_condition,''), COALESCE(reward_text,''), COALESCE(validity_text,'')
+		FROM campaigns WHERE campaign_id=$1`, id).Scan(&title, &subtitle, &detailTitle, &detailBody, &detailStatus, &status, &enabled, &startAt, &endAt, &imageURL, &jumpType, &webURL, &iosPage, &androidPage, &method, &condition, &rewardText, &validityText)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !campaignOpen(enabled, status, startAt, endAt, time.Now())) {
 		return biz("活动不存在")
 	}
 	if err != nil {
 		return err
 	}
-	now := time.Now()
-	if startAt.Valid && now.Before(startAt.Time) {
-		return biz("活动不存在")
-	}
-	if endAt.Valid && !now.Before(endAt.Time) {
-		return biz("活动不存在")
-	}
-	writeOK(w, map[string]any{
+	body := map[string]any{
 		"id": id, "title": detailTitle, "list_title": title, "subtitle": subtitle,
 		"status": status, "body": detailBody, "body_status": detailStatus,
-		"detail_delivered": detailStatus == "ready",
-		"image_url":        emptyAsNil(absoluteAssetURL(r, imageURL)),
-		"start_at":         nullTime(startAt),
-		"end_at":           nullTime(endAt),
-	})
-	return nil
-}
-
-func (a *App) appCampaignParticipations(w http.ResponseWriter, r *http.Request) error {
-	uid, err := a.appActor(r)
-	if err != nil {
-		return err
+		"detail_delivered":        detailStatus == "ready",
+		"image_url":               emptyAsNil(absoluteAssetURL(r, imageURL)),
+		"start_at":                nullTime(startAt),
+		"end_at":                  nullTime(endAt),
+		"participation_method":    emptyAsNil(method),
+		"participation_condition": emptyAsNil(condition),
+		"reward_text":             emptyAsNil(rewardText),
+		"validity_text":           emptyAsNil(validityText),
 	}
-	if uid == 0 {
-		return biz("登录后才能查看参与记录")
+	for k, v := range appJumpFields(campaignJump{jumpType: jumpType, webURL: webURL, iosPage: iosPage, androidPage: androidPage}) {
+		body[k] = v
 	}
-	writeOK(w, placeholderList(r, participationEmptyTitle, participationPendingNote))
+	writeOK(w, body)
 	return nil
 }
 
@@ -184,34 +195,8 @@ func (a *App) appCampaignRewards(w http.ResponseWriter, r *http.Request) error {
 	if uid == 0 {
 		return biz("登录后才能查看奖励记录")
 	}
-	rows, err := a.Store.Query(r.Context(), `SELECT id, invitee_name, invitee_avatar, amount, created_at
-		FROM invite_rewards WHERE inviter_id=$1 ORDER BY id DESC LIMIT 100`, uid)
+	items, err := a.campaignRewardItems(r, uid)
 	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	items := []map[string]any{}
-	for rows.Next() {
-		var id int64
-		var name, avatar string
-		var amount int
-		var created sql.NullTime
-		if err := rows.Scan(&id, &name, &avatar, &amount, &created); err != nil {
-			return err
-		}
-		var at any
-		if created.Valid {
-			at = created.Time
-		}
-		items = append(items, map[string]any{
-			"id": id, "kind": "friend_invite", "title": inviteRewardTitle(r, name),
-			"friend_name": inviteFriendName(name),
-			"avatar_url":  emptyAsNil(absoluteAssetURL(r, avatar)),
-			"amount":      amount, "unit": "count", "amount_label": inviteAmountLabel(r, amount),
-			"created_at": at,
-		})
-	}
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	writeOK(w, map[string]any{
@@ -221,11 +206,103 @@ func (a *App) appCampaignRewards(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func placeholderList(r *http.Request, emptyTitle, note string) map[string]any {
-	return map[string]any{
-		"items": []map[string]any{}, "empty_title": T(r.Context(), emptyTitle),
-		"placeholder_note": T(r.Context(), note), "fields_confirmed": false,
+type rewardRow struct {
+	at   time.Time
+	item map[string]any
+}
+
+func (a *App) campaignRewardItems(r *http.Request, uid int64) ([]map[string]any, error) {
+	rows := []rewardRow{}
+	inviteRows, err := a.Store.Query(r.Context(), `SELECT id, invitee_name, invitee_avatar, amount, created_at
+		FROM invite_rewards WHERE inviter_id=$1`, uid)
+	if err != nil {
+		return nil, err
 	}
+	defer inviteRows.Close()
+	for inviteRows.Next() {
+		var id int64
+		var name, avatar string
+		var amount int
+		var created sql.NullTime
+		if err := inviteRows.Scan(&id, &name, &avatar, &amount, &created); err != nil {
+			return nil, err
+		}
+		at := time.Time{}
+		var atOut any
+		if created.Valid {
+			at = created.Time
+			atOut = created.Time
+		}
+		rows = append(rows, rewardRow{at: at, item: map[string]any{
+			"id": id, "kind": "friend_invite", "title": inviteRewardTitle(r, name),
+			"friend_name": inviteFriendName(name),
+			"avatar_url":  emptyAsNil(absoluteAssetURL(r, avatar)),
+			"amount":      amount, "unit": "count", "amount_label": inviteAmountLabel(r, amount),
+			"created_at": atOut,
+		}})
+	}
+	if err := inviteRows.Err(); err != nil {
+		return nil, err
+	}
+	var giftTotal int
+	var granted sql.NullTime
+	err = a.Store.QueryRow(r.Context(), `SELECT total, granted_at FROM registration_gifts
+		WHERE user_id=$1 AND granted_at IS NOT NULL AND reward_blocked=false AND total>0`, uid).Scan(&giftTotal, &granted)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if err == nil {
+		rows = append(rows, rewardRow{at: granted.Time, item: map[string]any{
+			"id": uid, "kind": "newbie", "title": T(r.Context(), "新人体验"),
+			"friend_name": nil, "avatar_url": nil,
+			"amount": giftTotal, "unit": "count", "amount_label": inviteAmountLabel(r, giftTotal),
+			"created_at": granted.Time,
+		}})
+	}
+	redeemRows, err := a.Store.Query(r.Context(), `SELECT r.id, c.benefit_name, c.amount, r.created_at
+		FROM redeem_redemptions r JOIN redeem_codes c ON c.id=r.code_id
+		WHERE r.user_id=$1 AND c.kind='quota'`, uid)
+	if err != nil {
+		return nil, err
+	}
+	defer redeemRows.Close()
+	for redeemRows.Next() {
+		var id int64
+		var name string
+		var amount int
+		var created sql.NullTime
+		if err := redeemRows.Scan(&id, &name, &amount, &created); err != nil {
+			return nil, err
+		}
+		title := strings.TrimSpace(name)
+		if title == "" {
+			title = T(r.Context(), "活动奖励")
+		}
+		at := time.Time{}
+		var atOut any
+		if created.Valid {
+			at = created.Time
+			atOut = created.Time
+		}
+		rows = append(rows, rewardRow{at: at, item: map[string]any{
+			"id": id, "kind": "campaign", "title": title,
+			"friend_name": nil, "avatar_url": nil,
+			"amount": amount, "unit": "count", "amount_label": inviteAmountLabel(r, amount),
+			"created_at": atOut,
+		}})
+	}
+	if err := redeemRows.Err(); err != nil {
+		return nil, err
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].at.After(rows[j].at) })
+	if len(rows) > 100 {
+		rows = rows[:100]
+	}
+	items := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, row.item)
+	}
+	return items, nil
 }
 
 func (a *App) appHelpCategories(w http.ResponseWriter, r *http.Request) error {

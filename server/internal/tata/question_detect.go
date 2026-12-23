@@ -1,9 +1,11 @@
 package tata
 
 import (
+	"context"
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 type questionKind string
@@ -152,6 +154,32 @@ func isSpecificQuestion(q string) bool {
 			return true
 		}
 	}
+	return isDirectedAsk(q)
+}
+
+// isDirectedAsk treats a question as specific when it already names the ask,
+// matching the preset bank and the explore quick-question bank.
+// A bare topic or a short fortune phrase stays broad: "工作", "最近事业运势", "最近运势如何".
+func isDirectedAsk(q string) bool {
+	n := utf8.RuneCountInString(q)
+	if n >= 6 && containsAny(q,
+		"什么", "哪些", "哪个", "哪种", "哪里", "哪儿", "哪一", "哪方面",
+		"为什么", "为何", "是否", "是不是", "有没有",
+	) {
+		return true
+	}
+	// 怎么/怎样/如何 also cover 怎么样. Length keeps "最近运势如何" broad.
+	// 无论如何 is not an interrogative.
+	if n >= 8 && containsAny(strings.ReplaceAll(q, "无论如何", ""), "怎么", "怎样", "如何") {
+		return true
+	}
+	if n >= 8 && strings.Contains(q, "还是") && !strings.Contains(q, "还是不是") {
+		return true
+	}
+	trimmed := strings.TrimRight(q, "？?！!。．.、 ")
+	if utf8.RuneCountInString(trimmed) >= 8 && (strings.HasSuffix(trimmed, "吗") || strings.HasSuffix(trimmed, "麼") || strings.HasSuffix(trimmed, "么")) {
+		return true
+	}
 	return false
 }
 
@@ -186,6 +214,27 @@ func detectScenes(q string) []string {
 func detectTimeScope(q string) string {
 	m := reTimeScope.FindString(q)
 	return strings.TrimSpace(m)
+}
+
+func localizedDetectText(ctx context.Context, det questionDetectResult) string {
+	return localizeServerText(ctx, det.DetectText)
+}
+
+// presetsForLanguage drops preset rewrites that have no catalog line for this App language.
+// A missing translation must not leak the Chinese preset into a non-Chinese screen.
+func presetsForLanguage(ctx context.Context, presets []presetRow) []presetRow {
+	lang := AppLanguageFromContext(ctx)
+	if lang == defaultAppLanguage || len(presets) == 0 {
+		return presets
+	}
+	out := make([]presetRow, 0, len(presets))
+	for _, item := range presets {
+		if catalogGet(lang, item.body) == "" {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 func detectQuestion(raw string) questionDetectResult {
@@ -229,6 +278,20 @@ func sceneTitle(scene string) string {
 	return scene
 }
 
+// acceptExploreQuestion keeps only gibberish and incomprehensible input.
+// A readable explore question is not judged as too broad.
+func acceptExploreQuestion(det questionDetectResult) questionDetectResult {
+	if det.Kind == questionInvalid {
+		return det
+	}
+	det.Kind = questionSpecific
+	det.Scenes = nil
+	det.TimeScope = ""
+	det.Locked = true
+	det.DetectText = "这个问题可以用来解读。"
+	return det
+}
+
 // exploreThemeToScene maps explore theme_key onto preset_questions.scene.
 // Moment themes (yes_or_no / either_or) have no 六类 scene lock.
 func exploreThemeToScene(themeKey string) string {
@@ -261,6 +324,41 @@ func applyExploreThemeLock(det questionDetectResult, themeKey string) questionDe
 		det.DetectText = broadDetectText(det)
 	}
 	return det
+}
+
+// questionNeedsModel reports whether the local lexicon is too weak to trust.
+// Obvious invalid input and a single clear theme-plus-intent stay local.
+func questionNeedsModel(q string, det questionDetectResult, intent string) bool {
+	if det.Kind == questionInvalid || det.Locked {
+		return false
+	}
+	if len(det.Scenes) > 1 || intentFromBarePronoun(q, intent) || sceneIsGenericOnly(q, det.Scenes) {
+		return true
+	}
+	if det.Kind == questionSpecific && intent == "" {
+		return true
+	}
+	if det.Kind == questionBroad && len(det.Scenes) == 0 {
+		return true
+	}
+	return false
+}
+
+func sceneIsGenericOnly(q string, scenes []string) bool {
+	if len(scenes) != 1 {
+		return false
+	}
+	return len(matchSceneKeywords(q, scenePrimaryKeywords)) == 0
+}
+
+func intentFromBarePronoun(q, intent string) bool {
+	if intent != "I13A" {
+		return false
+	}
+	if len(matchSceneKeywords(q, scenePrimaryKeywords)) > 0 {
+		return false
+	}
+	return containsAny(q, "他", "她")
 }
 
 // sceneUncertain reports whether local lexicon could not pin a single theme.

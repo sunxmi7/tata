@@ -21,6 +21,16 @@ func TestPresetQuestionsAndCardThumbs(t *testing.T) {
 	if data["more_per_page"] != float64(5) {
 		t.Fatalf("more_per_page %#v", data["more_per_page"])
 	}
+	display, _ := data["display"].([]any)
+	if len(display) != 4 {
+		t.Fatalf("display %d", len(display))
+	}
+	for _, raw := range display {
+		row, _ := raw.(map[string]any)
+		if strings.TrimSpace(fmt.Sprint(row["body"])) == "" {
+			t.Fatalf("empty display item: %#v", row)
+		}
+	}
 	first, _ := featured[0].(map[string]any)
 	if first["body"] != "最近的我，最需要关注什么？" {
 		t.Fatalf("first featured: %#v", first)

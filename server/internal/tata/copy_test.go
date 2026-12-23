@@ -21,7 +21,7 @@ func TestAdminCopyConfigurable(t *testing.T) {
 		_, _ = store.Exec(context.Background(), `DELETE FROM deck_faces WHERE deck_code='rider-waite' AND card_id IN (0,1)`)
 		_ = store.seedCards(context.Background())
 		_, _ = store.Exec(context.Background(), `UPDATE help_articles SET body='待确认', body_status='pending' WHERE article_id='how_to_start'`)
-		_, _ = store.Exec(context.Background(), `UPDATE campaigns SET detail_body='详情页不在本次交付范围。奖励、条件与有效期以活动配置为准。', detail_status='pending', enabled=true WHERE campaign_id='friend_invite'`)
+		_, _ = store.Exec(context.Background(), `UPDATE campaigns SET detail_body='详情页不在本次交付范围。不预写未确认的会员时长或领取门槛。', detail_status='pending', enabled=true, status='ongoing' WHERE campaign_id='membership_benefit'`)
 	})
 
 	var yearID int64
@@ -200,9 +200,9 @@ func TestAdminCopyConfigurable(t *testing.T) {
 	}
 
 	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/campaigns", map[string]any{
-		"campaign_id": "friend_invite", "detail_body": "邀请一位朋友即可查看进度。",
+		"campaign_id": "membership_benefit", "detail_body": "邀请一位朋友即可查看进度。",
 	})
-	detail := listOne(t, ts, token, "/api/app/v1/campaigns/friend_invite")
+	detail := listOne(t, ts, token, "/api/app/v1/campaigns/membership_benefit")
 	if detail["body_status"] != "ready" || detail["detail_delivered"] != true || detail["body"] != "邀请一位朋友即可查看进度。" {
 		t.Fatalf("campaign copy: %#v", detail)
 	}
@@ -241,7 +241,7 @@ func TestDeckCatalogConfigurable(t *testing.T) {
 		t.Fatalf("seed deck: %#v", pref)
 	}
 	item := avail[0].(map[string]any)
-	if item["name"] != "莱德韦特" || item["thumbnail"] != absAsset(ts, defaultCardThumbnailPath) || item["available"] != true {
+	if item["name"] != "莱德韦特" || item["thumbnail"] != absAsset(ts, defaultCardThumbnailPath) || item["back_url"] != absAsset(ts, defaultCardThumbnailPath) || item["available"] != true {
 		t.Fatalf("seed preview: %#v", item)
 	}
 	if item["description"] != "" {
@@ -259,12 +259,37 @@ func TestDeckCatalogConfigurable(t *testing.T) {
 	if items, _ := catalog["items"].([]any); len(items) != 1 {
 		t.Fatalf("admin decks: %#v", catalog)
 	}
+	if _, err := store.Exec(t.Context(), `UPDATE decks SET back_url='https://cdn.example.test/rw-back.png' WHERE code='rider-waite'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Exec(t.Context(), `INSERT INTO deck_faces(deck_code, card_id, image_url) VALUES ('rider-waite', 0, 'https://cdn.example.test/rw-fool.png')
+		ON CONFLICT (deck_code, card_id) DO UPDATE SET image_url=EXCLUDED.image_url`); err != nil {
+		t.Fatal(err)
+	}
+	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/decks", map[string]any{
+		"code": "plain-deck", "name": "未配牌面", "enabled": true,
+	})
+	pref = listOne(t, ts, token, "/api/app/v1/deck-preference")
+	plain := copyDeckByCode(pref["available"], "plain-deck")
+	if plain["back_url"] != "https://cdn.example.test/rw-back.png" || plain["thumbnail"] != "https://cdn.example.test/rw-back.png" {
+		t.Fatalf("empty deck uses rider-waite back: %#v", plain)
+	}
+	cardsView := listOne(t, ts, token, "/api/app/v1/cards?deck=plain-deck")
+	for _, raw := range cardsView["items"].([]any) {
+		row := raw.(map[string]any)
+		if row["card_name"] == "愚者" {
+			if row["card_thumbnail"] != "https://cdn.example.test/rw-fool.png" {
+				t.Fatalf("empty deck face should follow rider-waite: %#v", row["card_thumbnail"])
+			}
+		}
+	}
+
 	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/decks", map[string]any{
 		"code": "test-deck", "name": "测试牌面", "enabled": true,
 	})
 	must(t, ts, token, http.MethodPut, "/api/app/v1/deck-preference", map[string]any{"code": "test-deck"})
 	pref = listOne(t, ts, token, "/api/app/v1/deck-preference")
-	if pref["code"] != "test-deck" || len(pref["available"].([]any)) != 2 {
+	if pref["code"] != "test-deck" || len(pref["available"].([]any)) != 3 {
 		t.Fatalf("switched: %#v", pref)
 	}
 
@@ -284,8 +309,8 @@ func TestDeckCatalogConfigurable(t *testing.T) {
 		row := raw.(map[string]any)
 		if row["code"] == "test-deck" {
 			found = true
-			if row["thumbnail"] != "https://cdn.example.test/deck-cover.png" || row["cover_url"] != "https://cdn.example.test/deck-cover.png" {
-				t.Fatalf("deck cover: %#v", row)
+			if row["thumbnail"] != "https://cdn.example.test/deck-back.png" || row["cover_url"] != "https://cdn.example.test/deck-back.png" {
+				t.Fatalf("deck layout uses back: %#v", row)
 			}
 			if row["back_url"] != "https://cdn.example.test/deck-back.png" {
 				t.Fatalf("deck back: %#v", row)
@@ -312,7 +337,27 @@ func TestDeckCatalogConfigurable(t *testing.T) {
 	if adminRow["face_count"].(float64) != 2 {
 		t.Fatalf("admin face_count: %#v", adminRow)
 	}
-	cardsView := listOne(t, ts, token, "/api/app/v1/cards?deck=test-deck")
+	if adminRow["unlock_required"] != false {
+		t.Fatalf("new deck is free: %#v", adminRow["unlock_required"])
+	}
+	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/decks", map[string]any{
+		"code": "test-deck", "unlock_required": true,
+	})
+	locked := copyDeckByCode(listOne(t, ts, admin.access, "/api/admin/v1/copy/decks")["items"], "test-deck")
+	if locked["unlock_required"] != true {
+		t.Fatalf("unlock flag: %#v", locked["unlock_required"])
+	}
+	lockedPref := listOne(t, ts, token, "/api/app/v1/deck-preference")
+	for _, raw := range lockedPref["available"].([]any) {
+		row := raw.(map[string]any)
+		if row["code"] == "test-deck" && (row["available"] != false || row["access"] != "locked") {
+			t.Fatalf("paid deck mark: %#v", row)
+		}
+	}
+	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/decks", map[string]any{
+		"code": "test-deck", "unlock_required": false,
+	})
+	cardsView = listOne(t, ts, token, "/api/app/v1/cards?deck=test-deck")
 	deckMeta, _ := cardsView["deck"].(map[string]any)
 	if deckMeta["back_url"] != "https://cdn.example.test/deck-back.png" || deckMeta["uploaded_count"].(float64) != 2 {
 		t.Fatalf("app cards deck meta: %#v", deckMeta)
@@ -335,6 +380,9 @@ func TestDeckCatalogConfigurable(t *testing.T) {
 		t.Fatalf("too many tags: %s", msg)
 	}
 
+	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/decks", map[string]any{
+		"code": "plain-deck", "enabled": false,
+	})
 	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/decks", map[string]any{
 		"code": "rider-waite", "enabled": false,
 	})
@@ -408,4 +456,90 @@ func TestDefaultCardThumbnailFile(t *testing.T) {
 	if string(buf[:4]) != "\x89PNG" {
 		t.Fatalf("not png: %x", buf)
 	}
+}
+
+func TestHistoryKeepsDrawDeck(t *testing.T) {
+	store, app, ts := newMergeApp(t)
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	token, _ := registerUser(t, ts, store, "deckfreeze"+fmt.Sprint(time.Now().UnixNano()))
+	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/decks", map[string]any{
+		"code": "test-deck", "name": "测试牌面", "enabled": true,
+		"faces": []map[string]any{{"card_id": 0, "image_url": "https://cdn.example.test/old-fool.png"}},
+	})
+	must(t, ts, token, http.MethodPut, "/api/app/v1/deck-preference", map[string]any{"code": "test-deck"})
+
+	spreadID := ensureTimeFlow(t, store)
+	var count int
+	if err := store.QueryRow(t.Context(), `SELECT card_count FROM spreads WHERE id=$1`, spreadID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"愚者", "魔术师", "女祭司", "女皇", "皇帝", "教皇", "恋人", "战车", "力量", "隐者"}
+	if count < 1 || count > len(names) {
+		t.Fatalf("spread size: %d", count)
+	}
+	hand := make([]drawnCard, count)
+	for i := range count {
+		hand[i] = drawnCard{Name: names[i], Orientation: "upright"}
+	}
+	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "换牌组后牌面还在吗", "type": "normal"})
+	rid := asID(reading["id"])
+	must(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/spread", rid), map[string]any{"spread_id": spreadID, "draw_mode": "normal"})
+	if err := app.acceptClientCards(t.Context(), rid, spreadID, hand); err != nil {
+		t.Fatal(err)
+	}
+	var saved string
+	if err := store.QueryRow(t.Context(), `SELECT deck_code FROM readings WHERE id=$1`, rid).Scan(&saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved != "test-deck" {
+		t.Fatalf("frozen deck: %s", saved)
+	}
+
+	must(t, ts, token, http.MethodPut, "/api/app/v1/deck-preference", map[string]any{"code": "rider-waite"})
+	if _, err := store.Exec(t.Context(), `INSERT INTO deck_faces(deck_code, card_id, image_url) VALUES ('rider-waite', 0, 'https://cdn.example.test/current-fool.png')
+		ON CONFLICT (deck_code, card_id) DO UPDATE SET image_url=EXCLUDED.image_url`); err != nil {
+		t.Fatal(err)
+	}
+	view := listOne(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d", rid))
+	if view["deck_code"] != "test-deck" || view["card_thumbnail"] != "https://cdn.example.test/old-fool.png" {
+		t.Fatalf("detail face followed the new deck: %#v %#v", view["deck_code"], view["card_thumbnail"])
+	}
+	msgs, _ := view["messages"].([]any)
+	image := ""
+	for _, raw := range msgs {
+		msg := raw.(map[string]any)
+		if msg["kind"] != "cards" {
+			continue
+		}
+		cards, _ := msg["cards"].([]any)
+		if len(cards) > 0 {
+			image = fmt.Sprint(cards[0].(map[string]any)["image"])
+		}
+	}
+	if image != "https://cdn.example.test/old-fool.png" {
+		t.Fatalf("detail cards image: %s", image)
+	}
+	page := listOne(t, ts, token, "/api/app/v1/readings?limit=10")
+	hist, _ := page["items"].([]any)
+	if len(hist) == 0 || hist[0].(map[string]any)["card_thumbnail"] != "https://cdn.example.test/old-fool.png" {
+		t.Fatalf("history face: %#v", hist)
+	}
+	day := time.Now().In(time.FixedZone("CST", 8*3600)).Format("2006-01-02")
+	if _, err := store.Exec(t.Context(), `UPDATE readings SET business_date=$2 WHERE id=$1`, rid, day); err != nil {
+		t.Fatal(err)
+	}
+	cal := listOne(t, ts, token, "/api/app/v1/calendar")
+	days, _ := cal["days"].([]any)
+	for _, raw := range days {
+		row := raw.(map[string]any)
+		if asID(row["id"]) != rid {
+			continue
+		}
+		thumbs, _ := row["card_thumbnails"].([]any)
+		if len(thumbs) == 0 || thumbs[0] != "https://cdn.example.test/old-fool.png" {
+			t.Fatalf("calendar face: %#v", thumbs)
+		}
+		return
+	}
+	t.Fatal("calendar missing the reading")
 }

@@ -33,6 +33,13 @@ S2T = str.maketrans({
     "现": "現", "则": "則", "该": "該", "请": "請", "么": "麼", "们": "們", "这": "這",
     "里": "裡", "为": "為", "里": "裏", "冲": "沖", "复": "複", "只": "隻", "准": "準",
     "并": "並", "注": "註", "松": "鬆", "占": "佔",
+    "顿": "頓", "够": "夠", "护": "護", "维": "維", "显": "顯", "难": "難", "虑": "慮",
+    "满": "滿", "广": "廣", "围": "圍", "积": "積", "极": "極", "优": "優", "质": "質",
+    "决": "決", "划": "劃", "预": "預", "备": "備", "争": "爭", "执": "執", "强": "強",
+    "压": "壓", "负": "負", "担": "擔", "稳": "穩", "层": "層", "简": "簡", "约": "約",
+    "颜": "顏", "饰": "飾", "裤": "褲", "衬": "襯", "状": "狀",
+    "厌": "厭", "烦": "煩", "纠": "糾", "纳": "納", "惯": "慣", "触": "觸",
+    "议": "議", "宝": "寶", "实": "實",
 })
 
 # Explicit traditional for tarot / copy where char map is wrong or incomplete.
@@ -395,6 +402,10 @@ ERRORS = {
     "过期时间必须晚于现在": ("Expiry must be in the future", "有効期限は現在より後である必要があります", "만료 시간은 현재보다 이후여야 합니다"),
     "兑换码生成失败": ("Failed to generate redeem codes", "交換コードの生成に失敗しました", "교환 코드 생성에 실패했습니다"),
     "十二宫牌已固定": ("The 12 house cards are already fixed", "12ハウスのカードは確定済みです", "12하우스 카드가 이미 확정되었습니다"),
+    "十二宫必须提交 12 张牌": ("Submit all 12 house cards", "12ハウスは12枚まとめて提出してください", "12하우스는 카드 12장을 한 번에 제출하세요"),
+    "四季必须提交 4 张牌": ("Submit all 4 season cards", "四季は4枚まとめて提出してください", "사계절은 카드 4장을 한 번에 제출하세요"),
+    "牌位必须从 1 连续排列且不能重复": ("Positions must run from 1 with no duplicates", "位置は1から連続し、重複できません", "위치는 1부터 연속이어야 하며 중복될 수 없습니다"),
+    "已有抽牌进度，不能覆盖已保存的牌面": ("Saved cards are in progress and cannot be replaced", "保存済みの抽牌があるため上書きできません", "저장된 카드 진행이 있어 덮어쓸 수 없습니다"),
     "四季牌已固定": ("The season cards are already fixed", "四季のカードは確定済みです", "사계절 카드가 이미 확정되었습니다"),
     "公开 ID 生成失败": ("Failed to generate public ID", "公開IDの生成に失敗しました", "공개 ID 생성에 실패했습니다"),
     "出生时间格式应为 HH:MM": ("Birth time must be HH:MM", "出生時刻は HH:MM 形式です", "출생 시간은 HH:MM 형식이어야 합니다"),
@@ -610,6 +621,7 @@ ERRORS = {
     "请指定用户": ("Specify a user", "ユーザーを指定してください", "사용자를 지정하세요"),
     "请标明是否延续原问题": ("Say whether this continues the original question", "元の質問の継続かどうかを指定してください", "원래 질문을 이어가는지 표시하세요"),
     "请求字段不正确": ("Request fields are invalid", "リクエスト項目が正しくありません", "요청 필드가 올바르지 않습니다"),
+    "请设置是否已上线": ("Set whether the app is launched", "アプリが公開済みかどうかを設定してください", "앱 출시 여부를 설정하세요"),
     "请选择图片": ("Choose an image", "画像を選んでください", "이미지를 선택하세요"),
     "请选择塔罗师": ("Choose a tarotist", "タロティストを選んでください", "타로티스트를 선택하세요"),
     "读取图片失败": ("Failed to read the image", "画像の読み取りに失敗しました", "이미지를 읽지 못했습니다"),
@@ -708,6 +720,11 @@ ERRORS["会员单次额度须为正整数，或 null 表示未配置"] = (
 for zh, tri in ERRORS.items():
     add(zh, *tri)
 
+from ui_phrases import PHRASES
+
+for zh, tri in PHRASES.items():
+    add(zh, *tri)
+
 # zh-Hans identity for every msgid so missing keys still round-trip.
 zh_hans = {k: k for k in CATALOG}
 en = {k: v[0] for k, v in CATALOG.items()}
@@ -716,6 +733,13 @@ ko = {k: v[2] for k, v in CATALOG.items()}
 zh_hant = {k: trad(k) for k in CATALOG}
 # Prefer explicit traditional overrides already in trad().
 for k, v in TRAD_OVERRIDE.items():
+    if k in zh_hant:
+        zh_hant[k] = v
+
+# Full traditional forms for copy added after the character map.
+from phrase_hant import HANT
+
+for k, v in HANT.items():
     if k in zh_hant:
         zh_hant[k] = v
 

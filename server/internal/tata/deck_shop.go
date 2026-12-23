@@ -23,6 +23,7 @@ type deckProduct struct {
 	Note         string
 	Enabled      bool
 	Sort         int
+	AppStoreID   string
 }
 
 func validDeckProductKind(kind string) bool {
@@ -50,17 +51,31 @@ func (p deckProduct) codes() []string {
 }
 
 func (p deckProduct) public() map[string]any {
-	return map[string]any{
+	item := map[string]any{
 		"code": p.Code, "kind": p.Kind, "name": p.Name,
 		"price_amount_minor": p.Price, "currency": p.Currency,
 		"deck_codes": p.codes(), "covers_future": p.CoversFuture,
 		"deduct_owned": p.DeductOwned, "note": p.Note, "enabled": p.Enabled,
-		"ledger": "deck_price",
+		"app_store_product_id": emptyAsNil(p.AppStoreID),
+		"purchase_ready":       deckAppleReady(p),
+		"ledger":               "deck_price",
 	}
+	if p.Kind == "deck_year" {
+		item["included_with_sku"] = "sub_year"
+		item["purchase_ready"] = false
+	}
+	return item
+}
+
+func deckAppleReady(p deckProduct) bool {
+	if p.Kind == "deck_year" || p.Kind == "deck_addon" {
+		return false
+	}
+	return applePurchaseReady(p.Kind, p.Enabled, p.AppStoreID, sql.NullInt64{Int64: int64(p.Price), Valid: p.Price > 0}, sql.NullString{String: p.Currency, Valid: p.Currency != ""}, sql.NullInt64{}, p.codes())
 }
 
 func (s *Store) listDeckProducts(ctx context.Context, onlyEnabled bool) ([]deckProduct, error) {
-	q := `SELECT code, kind, display_name, COALESCE(price_amount_minor, 0), COALESCE(price_currency, 'CNY'), deck_codes, covers_future, deduct_owned, note, enabled, sort_order
+	q := `SELECT code, kind, display_name, COALESCE(price_amount_minor, 0), COALESCE(price_currency, 'CNY'), deck_codes, covers_future, deduct_owned, note, enabled, sort_order, COALESCE(app_store_product_id, '')
 		FROM iap_skus
 		WHERE kind IN ('deck_year','deck_bundle','deck_single','deck_addon')`
 	if onlyEnabled {
@@ -75,7 +90,7 @@ func (s *Store) listDeckProducts(ctx context.Context, onlyEnabled bool) ([]deckP
 	out := []deckProduct{}
 	for rows.Next() {
 		var p deckProduct
-		if err := rows.Scan(&p.Code, &p.Kind, &p.Name, &p.Price, &p.Currency, &p.DeckCodes, &p.CoversFuture, &p.DeductOwned, &p.Note, &p.Enabled, &p.Sort); err != nil {
+		if err := rows.Scan(&p.Code, &p.Kind, &p.Name, &p.Price, &p.Currency, &p.DeckCodes, &p.CoversFuture, &p.DeductOwned, &p.Note, &p.Enabled, &p.Sort, &p.AppStoreID); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -127,7 +142,177 @@ func (a *App) loadDeckUnlocks(ctx context.Context, uid int64) (deckUnlockState, 
 		}
 		state.codes[code] = true
 	}
-	return state, rows.Err()
+	if err := rows.Err(); err != nil {
+		return state, err
+	}
+	// 兑换和后台开通的年会员没有 * 这条解锁记录，仍按有效年卡放开需解锁的牌组。
+	year, err := hasActiveYearMembership(ctx, a.Store, uid)
+	if err != nil {
+		return state, err
+	}
+	if year {
+		state.year = true
+	}
+	return state, nil
+}
+
+func (a *App) deckPreferenceView(ctx context.Context, uid int64, r *http.Request) (map[string]any, error) {
+	code, _, custom, err := a.resolveUserDeck(ctx, uid, r)
+	if err != nil {
+		return nil, err
+	}
+	decks, err := a.Store.listDecks(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	if len(decks) == 0 {
+		decks = []deckRow{{Code: "rider-waite", Name: "莱德韦特", Enabled: true}}
+	}
+	available := publicDeckList(r, decks, a.riderWaiteBack(ctx))
+	rows, err := a.loadDeckRightRows(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	pendingKind, pendingExp, err := loadPendingUpgrade(ctx, a.Store, uid)
+	if err != nil {
+		return nil, err
+	}
+	var yearEnds sql.NullTime
+	yearActive := false
+	if row, ok := rows[deckYearUnlockCode]; ok && row.usable {
+		yearActive = true
+		yearEnds = row.ends
+	}
+	bundleOwned := false
+	for _, row := range rows {
+		if row.usable && row.source == "deck_bundle" {
+			bundleOwned = true
+			break
+		}
+	}
+	for i, item := range available {
+		deckCode, _ := item["code"].(string)
+		required, _ := item["unlock_required"].(bool)
+		access := "included"
+		var ends any
+		usable := !required
+		if row, ok := rows[deckCode]; ok && row.usable {
+			usable = true
+			access = deckAccessLabel(row.source)
+			if row.ends.Valid {
+				ends = row.ends.Time
+			}
+		} else if required && yearActive {
+			usable = true
+			access = "year_card"
+			if yearEnds.Valid {
+				ends = yearEnds.Time
+			}
+		}
+		if !usable {
+			access = "locked"
+		}
+		item["available"] = usable
+		item["access"] = access
+		if ends != nil {
+			item["access_ends_at"] = ends
+		}
+		available[i] = item
+	}
+	return map[string]any{
+		"code": code, "available": available, "custom_deck": custom,
+		"bundle_owned": bundleOwned,
+		"year_pass": map[string]any{
+			"active":             yearActive,
+			"expires_at":         nullTime(yearEnds),
+			"pending":            pendingKind == "year",
+			"pending_sku_kind":   pendingKind,
+			"pending_expires_at": nullTime(pendingExp),
+		},
+	}, nil
+}
+
+type deckRightRow struct {
+	source string
+	ends   sql.NullTime
+	usable bool
+}
+
+func deckAccessLabel(source string) string {
+	switch source {
+	case "deck_bundle":
+		return "bundle"
+	case "deck_single":
+		return "single"
+	case "year_subscription", "deck_year":
+		return "year_card"
+	case "deck_addon":
+		return "addon"
+	default:
+		return source
+	}
+}
+
+func (a *App) loadDeckRightRows(ctx context.Context, uid int64) (map[string]deckRightRow, error) {
+	out := map[string]deckRightRow{}
+	if uid <= 0 {
+		return out, nil
+	}
+	rows, err := a.Store.Query(ctx, `SELECT deck_code, source, ends_at FROM user_deck_unlocks WHERE user_id=$1`, uid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	now := time.Now()
+	for rows.Next() {
+		var code, source string
+		var ends sql.NullTime
+		if err := rows.Scan(&code, &source, &ends); err != nil {
+			return nil, err
+		}
+		usable := !ends.Valid || ends.Time.After(now)
+		out[code] = deckRightRow{source: source, ends: ends, usable: usable}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := overlayYearMembership(ctx, a.Store, uid, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// overlayYearMembership opens the year deck pass from a live year subscription.
+// The * unlock row is written on store purchases. Redeem and admin grants used
+// to skip it, so those year members still saw the paid decks as locked.
+func overlayYearMembership(ctx context.Context, q rowQuery, uid int64, rows map[string]deckRightRow) error {
+	kind, exp, _, ok, err := loadActiveMembership(ctx, q, uid)
+	if err != nil || !ok || kind != "year" {
+		return err
+	}
+	cur, exists := rows[deckYearUnlockCode]
+	if exists && cur.usable && (!cur.ends.Valid || !cur.ends.Time.Before(exp)) {
+		return nil
+	}
+	rows[deckYearUnlockCode] = deckRightRow{
+		source: "year_subscription",
+		ends:   sql.NullTime{Time: exp, Valid: true},
+		usable: true,
+	}
+	return nil
+}
+
+func (a *App) accountBoughtBundle(ctx context.Context, uid int64) (bool, error) {
+	if uid <= 0 {
+		return false, nil
+	}
+	var n int
+	err := a.Store.QueryRow(ctx, `SELECT count(*) FROM user_deck_unlocks
+		WHERE user_id=$1 AND source='deck_bundle'`, uid).Scan(&n)
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 func (st deckUnlockState) allows(code string, required bool) bool {
@@ -151,9 +336,17 @@ func (a *App) appDeckShop(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	bundleOwned, err := a.accountBoughtBundle(r.Context(), uid)
+	if err != nil {
+		return err
+	}
 	items := make([]map[string]any, 0, len(products))
 	for _, p := range products {
-		items = append(items, p.public())
+		item := p.public()
+		if p.Kind == "deck_bundle" {
+			item["owned"] = bundleOwned
+		}
+		items = append(items, item)
 	}
 	shopDecks := []map[string]any{}
 	var defaultDeck map[string]any
@@ -172,6 +365,7 @@ func (a *App) appDeckShop(w http.ResponseWriter, r *http.Request) error {
 	writeOK(w, map[string]any{
 		"ledger": "deck_price", "currency": "CNY",
 		"products": items, "decks": shopDecks, "default_deck": defaultDeck,
+		"bundle_owned": bundleOwned,
 	})
 	return nil
 }

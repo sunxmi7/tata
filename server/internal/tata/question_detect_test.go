@@ -1,6 +1,7 @@
 package tata
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -19,9 +20,12 @@ func TestDetectQuestionKinds(t *testing.T) {
 		{"他现在对我是什么感觉？", questionSpecific},
 		{"这次考试能顺利通过吗？", questionSpecific},
 		{"我接下来三个月会有新的工作机会吗？", questionSpecific},
+		{"接下来三个月，我的财务状况会有什么变化？", questionSpecific},
+		{"我最近的学习状态怎么样？", questionSpecific},
+		{"我最近的工作怎么样？", questionSpecific},
 		{"工作", questionBroad},
-		{"我最近的工作怎么样？", questionBroad},
 		{"我想问11月份的运势", questionBroad},
+		{"最近运势如何", questionBroad},
 		{"我和男朋友最近总吵架，还要不要继续", questionSpecific},
 	}
 	for _, tc := range cases {
@@ -52,10 +56,76 @@ func TestDetectQuestionKinds(t *testing.T) {
 	if exploreThemeToScene("career") != "career" || exploreThemeToScene("yes_or_no") != "" {
 		t.Fatalf("explore theme mapping")
 	}
+	intent, structure, dual := inferIntentStructure("接下来三个月，我的财务状况会有什么变化？")
+	if intent != "I04A" || structure != "S02" || dual {
+		t.Fatalf("finance trend intent: %s %s dual=%v", intent, structure, dual)
+	}
+	step, stepStructure, _ := inferIntentStructure("如果我主动迈出一步，事情会有什么变化？")
+	if step != "I04A" || stepStructure != "S02" {
+		t.Fatalf("change without 接下来: %s %s", step, stepStructure)
+	}
+}
+
+func TestQuestionBanksAreSpecific(t *testing.T) {
+	for _, item := range loadSeedContent().Questions {
+		if !isSpecificQuestion(item.Body) {
+			t.Errorf("preset %s should be specific: %s", item.QuestionID, item.Body)
+		}
+	}
+	for _, spread := range prdExploreSpreads() {
+		for _, q := range splitQuestions(spread.Questions) {
+			if !isSpecificQuestion(q) {
+				t.Errorf("%s/%s should be specific: %s", spread.Key, spread.Name, q)
+			}
+		}
+	}
+	for _, q := range []string{"工作", "我想问11月份的运势", "最近事业运势", "最近运势如何", "最近怎么样"} {
+		if isSpecificQuestion(q) {
+			t.Errorf("%s should stay broad", q)
+		}
+	}
+}
+
+func withoutDetectBinding(t *testing.T, store *Store) {
+	t.Helper()
+	if _, err := store.Exec(t.Context(), `DELETE FROM bindings WHERE task='detect'`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestQuestionNeedsModel(t *testing.T) {
+	needs := func(q string) bool {
+		det := detectQuestion(q)
+		intent := ""
+		if det.Kind == questionSpecific {
+			intent, _, _ = inferIntentStructure(det.Normalized)
+		}
+		return questionNeedsModel(det.Normalized, det, intent)
+	}
+	if needs("！！！") || needs("我应该接受这份工作吗？") || needs("要不要换工作") || needs("最近事业运势") {
+		t.Fatal("confident local judgments should stay local")
+	}
+	if !needs("我最近的工作怎么样？") || !needs("最近运势如何") || !needs("工作和感情怎么办") {
+		t.Fatal("uncertain questions should ask the model")
+	}
+}
+
+func TestParseAIDetect(t *testing.T) {
+	got, ok := parseAIDetect("```json\n{\"kind\":\"specific\",\"scene\":\"事业\",\"intent\":\"i04a\",\"reason\":\"可以问走向。\",\"rewrites\":[]}\n```")
+	if !ok || got.Kind != "specific" || got.Scene != "career" || got.Intent != "I04A" || got.Structure != "S02" {
+		t.Fatalf("%v %#v", ok, got)
+	}
+	if _, ok := parseAIDetect("需要修改"); ok {
+		t.Fatal("prose is not a detection result")
+	}
+	if _, ok := parseAIDetect(`{"kind":"maybe","scene":"career"}`); ok {
+		t.Fatal("unknown kind should be dropped")
+	}
 }
 
 func TestQuestionSuggestionsVaryByInput(t *testing.T) {
 	store, ts := newMergeServer(t)
+	withoutDetectBinding(t, store)
 
 	invalid := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{"question": "！！！"})
 	invalidMsgs := messageList(t, invalid)
@@ -114,7 +184,7 @@ func TestQuestionSuggestionsVaryByInput(t *testing.T) {
 
 	specific := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{"question": "我应该接受这份工作吗？"})
 	specificMsgs := messageList(t, specific)
-	if len(specificMsgs) != 1 || specificMsgs[0]["style"] != "detect" {
+	if len(specificMsgs) == 0 || specificMsgs[0]["style"] != "detect" {
 		t.Fatalf("specific messages: %#v", specificMsgs)
 	}
 	if text, _ := specificMsgs[0]["text"].(string); text != "你的问题已经足够具体，可以直接进入选阵占卜。" {
@@ -142,29 +212,41 @@ func TestQuestionSuggestionsVaryByInput(t *testing.T) {
 			t.Fatalf("love recommendations crossed into career: %v", loveRec)
 		}
 	}
-	// Yes/no career asks stay specific (no recommend chips); theme still resolves to career.
+	// Yes/no career asks stay specific, and still return career-only recommendations.
 	if careerYesNoKind := detectQuestion("最近的事业会顺利吗"); careerYesNoKind.Kind != questionSpecific || len(careerYesNoKind.Scenes) == 0 || careerYesNoKind.Scenes[0] != "career" {
 		t.Fatalf("career yes/no detect: %+v", careerYesNoKind)
 	}
-	if len(recommendTexts(t, careerYesNo)) != 0 {
-		t.Fatalf("specific career yes/no should not recommend: %#v", careerYesNo)
+	yesNoRec := recommendTexts(t, careerYesNo)
+	if len(yesNoRec) == 0 {
+		t.Fatalf("specific career yes/no should still recommend: %#v", careerYesNo)
+	}
+	for _, text := range yesNoRec {
+		if strings.Contains(text, "感情") || strings.Contains(text, "关系") || strings.Contains(text, "TA") {
+			t.Fatalf("specific career recommendations crossed into relationship: %v", yesNoRec)
+		}
 	}
 
-	// Explore theme_key locks recommendations to that scene even if wording looks like love.
+	// Explore only blocks gibberish. A readable question is accepted and not rewritten for being broad.
 	locked := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{
 		"question": "我和他最近怎么样？", "theme_key": "career",
 	})
-	lockedRec := recommendTexts(t, locked)
-	if len(lockedRec) == 0 {
-		t.Fatalf("theme-locked recommendations empty")
+	if len(recommendTexts(t, locked)) != 0 {
+		t.Fatalf("explore should not rewrite a readable question: %#v", locked)
 	}
-	if sameStringSlice(lockedRec, loveRec) {
-		t.Fatalf("theme_key=career should override love lexicon: %v", lockedRec)
+	if status := detectStatus(t, locked); status != string(questionSpecific) {
+		t.Fatalf("explore detect status: %s", status)
 	}
-	for _, text := range lockedRec {
-		if strings.Contains(text, "感情") || strings.Contains(text, "关系") || strings.Contains(text, "TA") {
-			t.Fatalf("theme_key=career must not recommend relationship lines: %v", lockedRec)
-		}
+	wide := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{
+		"question": "最近怎么样", "theme_key": "yes_or_no",
+	})
+	if status := detectStatus(t, wide); status != string(questionSpecific) {
+		t.Fatalf("explore should not mark a readable question broad: %s", status)
+	}
+	gibberish := create(t, ts, "", "/api/app/v1/question-suggestions", map[string]any{
+		"question": "！！！", "theme_key": "yes_or_no",
+	})
+	if status := detectStatus(t, gibberish); status != string(questionInvalid) {
+		t.Fatalf("explore gibberish status: %s", status)
 	}
 	if msg, _ := call(t, ts, "", http.MethodPost, "/api/app/v1/question-suggestions", map[string]any{
 		"question": "最近怎么样", "theme_key": "nope",
@@ -191,11 +273,78 @@ func TestQuestionSuggestionsVaryByInput(t *testing.T) {
 	}
 }
 
+func TestUncertainQuestionUsesDetectModel(t *testing.T) {
+	store, ts := newMergeServer(t)
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	vendor := create(t, ts, admin.access, "/api/admin/v1/vendors", map[string]any{
+		"name": "检测演示", "base_url": ts.URL + "/demo/openai/v1", "api_key": "demo", "models": []string{"demo"}, "enabled": true,
+	})
+	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/bindings/detect", map[string]any{"vendor_id": vendor["id"], "model": "demo"})
+	token, _ := registerUser(t, ts, store, "aidetect")
+
+	unsure := create(t, ts, token, "/api/app/v1/question-suggestions", map[string]any{"question": "我最近的工作怎么样？"})
+	if text := detectTextOf(t, unsure); text != "模型判断这句可以继续问。" || detectStatus(t, unsure) != string(questionSpecific) {
+		t.Fatalf("model detect: %#v", messageList(t, unsure))
+	}
+	rid := asID(unsure["reading_id"])
+	rec := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/recommend", rid), map[string]any{})
+	if rec["main_intent"] != "I04A" || rec["main_structure"] != "S02" || rec["match_status"] != matchStatusMatched || rec["model_called"] != true {
+		t.Fatalf("model intent should drive spread match: %#v", rec)
+	}
+	again := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/recommend", rid), map[string]any{})
+	if again["main_intent"] != "I04A" || again["model_called"] != true {
+		t.Fatalf("saved snapshot should reuse the model result: %#v", again)
+	}
+
+	broad := create(t, ts, token, "/api/app/v1/question-suggestions", map[string]any{"question": "最近运势如何"})
+	if detectStatus(t, broad) != string(questionBroad) {
+		t.Fatalf("broad status: %#v", messageList(t, broad))
+	}
+	found := false
+	for _, text := range recommendTexts(t, broad) {
+		if text == "接下来一个月我最该关注哪一件事？" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("model rewrites missing: %#v", recommendTexts(t, broad))
+	}
+
+	sure := create(t, ts, token, "/api/app/v1/question-suggestions", map[string]any{"question": "我应该接受这份工作吗？"})
+	if text := detectTextOf(t, sure); text != "你的问题已经足够具体，可以直接进入选阵占卜。" {
+		t.Fatalf("confident question should stay local: %s", text)
+	}
+}
+
+func detectTextOf(t *testing.T, payload map[string]any) string {
+	t.Helper()
+	for _, item := range messageList(t, payload) {
+		if item["style"] == "detect" {
+			text, _ := item["text"].(string)
+			return text
+		}
+	}
+	t.Fatalf("detect message missing: %#v", payload)
+	return ""
+}
+
 func TestParseRewriteSuggestions(t *testing.T) {
 	got := parseRewriteSuggestions("1. 最近工作还顺利吗？\n2. 我该不该换工作？\n- 这份工作还要坚持吗？\n杂音")
 	if len(got) != 3 || got[0].body != "最近工作还顺利吗？" || got[2].body != "这份工作还要坚持吗？" {
 		t.Fatalf("%#v", got)
 	}
+}
+
+func detectStatus(t *testing.T, payload map[string]any) string {
+	t.Helper()
+	for _, item := range messageList(t, payload) {
+		if item["style"] == "detect" {
+			status, _ := item["detection_status"].(string)
+			return status
+		}
+	}
+	t.Fatalf("detect message missing: %#v", payload)
+	return ""
 }
 
 func recommendTexts(t *testing.T, payload map[string]any) []string {

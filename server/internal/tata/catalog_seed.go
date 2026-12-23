@@ -151,34 +151,13 @@ func (s *Store) seedOrdinarySpreads(ctx context.Context) error {
 }
 
 func (s *Store) seedDeckShop(ctx context.Context) error {
-	decks := []struct {
-		code, name, tags string
-		sort             int
-	}{
-		{"star-realm", "星辰之境", `["经典"]`, 10},
-		{"moon-journey", "月影之旅", `["治愈"]`, 20},
-		{"forest-song", "林风之歌", `["自然"]`, 30},
-		{"secret-flower", "秘境之花", `["梦幻"]`, 40},
-	}
-	for _, d := range decks {
-		if _, err := s.Exec(ctx, `INSERT INTO decks(code, name, enabled, sort_order, tags, unlock_required)
-			VALUES ($1,$2,true,$3,$4,true)
-			ON CONFLICT (code) DO NOTHING`, d.code, d.name, d.sort, d.tags); err != nil {
-			return err
-		}
-	}
 	four := `["star-realm","moon-journey","forest-song","secret-flower"]`
 	products := []struct {
 		code, kind, name, codes, note string
 		price, sort                   int
 		future                        bool
 	}{
-		{"deck_year", "deck_year", "年度畅享", four, "会员有效期内，后续新上架的牌组免费使用。", 9800, 1, true},
-		{"deck_bundle_4", "deck_bundle", "四套打包", four, "单独购买过的牌组，再购买四套套餐不抵扣已购金额。", 1200, 2, false},
-		{"deck_single_star", "deck_single", "星辰之境", `["star-realm"]`, "", 660, 3, false},
-		{"deck_single_moon", "deck_single", "月影之旅", `["moon-journey"]`, "", 660, 4, false},
-		{"deck_single_forest", "deck_single", "林风之歌", `["forest-song"]`, "", 660, 5, false},
-		{"deck_single_flower", "deck_single", "秘境之花", `["secret-flower"]`, "", 660, 6, false},
+		{"deck_year", "deck_year", "年度畅享", four, "已包含在年卡中，不单独售卖。", 8800, 1, true},
 		{"deck_addon", "deck_addon", "后续牌组打包", `[]`, "后续新增的牌组，将按 ¥3.00 / 套打包售卖。", 300, 7, false},
 	}
 	for _, p := range products {
@@ -188,6 +167,19 @@ func (s *Store) seedDeckShop(ctx context.Context) error {
 			p.code, p.kind, p.name, p.price, p.codes, p.future, p.note, p.sort); err != nil {
 			return err
 		}
+	}
+	// Fill price only while it is still empty. A manual update must survive the next process start.
+	if _, err := s.Exec(ctx, `UPDATE iap_skus SET
+		price_amount_minor=COALESCE(price_amount_minor, 8800),
+		note=CASE WHEN btrim(COALESCE(note, ''))='' THEN '已包含在年卡中，不单独售卖。' ELSE note END,
+		updated_at=now()
+		WHERE code='deck_year'
+		  AND (price_amount_minor IS NULL OR btrim(COALESCE(note, ''))='')`); err != nil {
+		return err
+	}
+	if _, err := s.Exec(ctx, `UPDATE iap_skus SET app_store_product_id='tarot.himoou.member.year', updated_at=now()
+		WHERE code='deck_year' AND btrim(COALESCE(app_store_product_id, ''))=''`); err != nil {
+		return err
 	}
 	return nil
 }

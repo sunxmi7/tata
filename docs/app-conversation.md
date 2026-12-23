@@ -334,8 +334,7 @@ if type == "explore" && conversation_type == "theme":   # 或 conversation_label
 | `match_status`（recommend 回包；choices 不单独回此字段，但列表裁剪规则相同） | `spread-choices` 的 `spreads` | 角标 |
 |---|---|---|
 | `MATCHED` | **仅 2 条**：基础解读（1–3）+ 多维解读（≥4）各一，按适配排序；可带 `category` / `category_label` | 全页仅一条 `recommended=true` |
-| `CONFIG_INCOMPLETE` | 普通牌阵**完整目录** | 全部 `false`（不伪造缺区） |
-| `INPUT_NOT_MATCHABLE` / `NO_MATCH*` | 完整目录 | 全部 `false`（已无 `FALLBACK`） |
+| `CONFIG_INCOMPLETE` / `INPUT_NOT_MATCHABLE` / `NO_MATCH*` | **仍是 2 条**：命中的区保留，缺的区按问题在该区目录牌阵里稳定随机补一套（同一问题不变，不同问题会换） | 全页仍一条 `recommended=true` |
 
 - 普通占卜：上表 + `draw_modes`（常规/灵数）。其余牌阵入口是「更多牌阵」→ `GET /spreads`。
 - 探索：只返回该次 `theme_key` 的主题牌阵（创建未带则全部探索阵），同样带 `draw_modes`；不做双区裁剪。
@@ -450,8 +449,7 @@ App 分区请用组级 `category` / `title`（固定两组）。**不要**再依
 `POST /api/app/v1/readings/{id}/recommend`
 
 - `MATCHED`：`recommended_spreads` 长度 2，仅一条 `recommended=true`。
-- `CONFIG_INCOMPLETE`：0–1 条，全部 `recommended=false`。
-- `INPUT_NOT_MATCHABLE` / `NO_MATCH*`：空数组（无 `FALLBACK`）。
+- `CONFIG_INCOMPLETE` / `INPUT_NOT_MATCHABLE` / `NO_MATCH*`：`match_status` 仍是原因结论，但 `recommended_spreads` 仍为 2 条并且只有一条 `recommended=true`。缺的区按问题稳定随机补一套同区目录牌阵。
 - 另有 `detection_status`、`main_intent`、`main_structure`、`reason`、`mapping_status` 等字段，详见 `docs/openapi-app.yaml` 的 `DetectResult`。
 
 用户点中后：
@@ -734,15 +732,39 @@ App 分区请用组级 `category` / `title`（固定两组）。**不要**再依
 
 `POST /numerology` 任意 numbers（含空数组、校验失败）都会在 data 里带上 `status` / `continue` / `stage` / `draw_mode` / `reading`，不要因缺这些字段把 200 当成失败。若反复 `GET`→空 body `interpret` 且无 cards，会「当前状态不能生成解读」——灵数也要像普通一样交牌，或走可选 `/numerology`。
 
-## 额度与会员进度条（GET /quota）
+## 额度与会员能量卡（GET /quota）
 
 权威字段与 examples 见 `docs/openapi-app.yaml` → `GET /api/app/v1/quota`。本段是 App 对接摘要。
 
 必须登录。展示用读接口，**不**改变账本扣减 / 结转 / 失效写路径。
 
+### 会员能量卡
+
+已上线客户端继续读 `quota_remaining`、`quota_total`、`quota_percent`、`balance`。新会员能量卡读下面这些字段。
+
+| 卡片 | 字段 |
+|---|---|
+| 标题 | `membership.type_label`（月度会员 / 年度会员 / 三天体验） |
+| 有效期 | `membership.expires_at`，客户端格式化 |
+| 补充包按钮 | `can_buy_pack=true` 时展示 |
+| 本月能量 | `energy_level` + `energy_label` + `energy_moon` |
+| 角标 | `energy_tag`：偏低为「即将耗尽」，耗尽为「额度不足」，其余不展示 |
+| 本月补充能量 | `pack_quota > 0` 时展示 `+pack_quota`，为 0 时不展示这一行 |
+
+`energy_level` 由服务端按剩余比例计算：
+
+- `abundant`：大于 60%，满月，能量充沛
+- `sufficient`：25%–60%，上弦月，能量充足
+- `low`：大于 0 且低于 25%，残月，能量偏低
+- `exhausted`：剩余 0，新月，本月已耗尽
+
+`pack_quota` 是本周期已到账补充包额度合计。买过 20 再买 50，返回 70。新周期刷新后回到 0。
+
+购买补充包仍走 `GET /iap/skus?kind=quota_pack` 与现有支付链路，到账后重新拉 `GET /quota`。
+
 ### 非会员（`is_member=false`）
 
-- **不返回** `quota_remaining` / `quota_total` / `balance`。
+- **不返回** `quota_remaining` / `quota_total` / `quota_percent` / `balance`。
 - **必返** `daily_free_remaining`：非负整数；按业务日 `cycle` 与扣减记录计算。用完为 `0`，字段不能省略。
 - 邀请奖励、管理员赠送仍用 `invite_remaining`、`admin_grant_free_remaining`（另有 `invite_count` / `max_invites`），不要并进每日免费。
 
@@ -751,10 +773,11 @@ App 分区请用组级 `category` / `title`（固定两组）。**不要**再依
 - 同一快照返回：
   - `quota_remaining`：可用统一额度；用完为 `0`（不省略）。
   - `quota_total`：当前生效会员周期的进度总量；非负整数或 `null`。
+  - `quota_percent`：`quota_remaining / quota_total` 四舍五入后的整数，0–100。`100/150` 为 `67`。
   - `balance`：与 `quota_remaining` 同值。
 - 不返回 `daily_free_remaining`。
 - 当 `quota_total > 0` 时：`0 ≤ quota_remaining ≤ quota_total`。
-- `quota_total` 为 `null` 或 `0`：只显示余额，不画进度分母。
+- `quota_total` 为 `null` 或 `0`：`quota_percent` 为 `null`，只显示余额，不画进度分母。
 
 ### 总量与结转（与现网账本一致）
 
@@ -771,31 +794,31 @@ App 分区请用组级 `category` / `title`（固定两组）。**不要**再依
 补充包到账前 `100/150`：
 
 ```json
-{"code":0,"data":{"is_member":true,"quota_remaining":100,"quota_total":150,"balance":100,"can_buy_pack":true},"message":""}
+{"code":0,"data":{"is_member":true,"quota_remaining":100,"quota_total":150,"quota_percent":67,"balance":100,"can_buy_pack":true},"message":""}
 ```
 
 补充包到账后 `150/200`：
 
 ```json
-{"code":0,"data":{"is_member":true,"quota_remaining":150,"quota_total":200,"balance":150,"can_buy_pack":true},"message":""}
+{"code":0,"data":{"is_member":true,"quota_remaining":150,"quota_total":200,"quota_percent":75,"balance":150,"can_buy_pack":true},"message":""}
 ```
 
 用完为 0（字段保留）`0/150`：
 
 ```json
-{"code":0,"data":{"is_member":true,"quota_remaining":0,"quota_total":150,"balance":0,"can_buy_pack":true},"message":""}
+{"code":0,"data":{"is_member":true,"quota_remaining":0,"quota_total":150,"quota_percent":0,"balance":0,"can_buy_pack":true},"message":""}
 ```
 
 提前续费未生效（仍当前周期，例含补充包）`150/200`：
 
 ```json
-{"code":0,"data":{"is_member":true,"quota_remaining":150,"quota_total":200,"balance":150,"can_buy_pack":true},"message":""}
+{"code":0,"data":{"is_member":true,"quota_remaining":150,"quota_total":200,"quota_percent":75,"balance":150,"can_buy_pack":true},"message":""}
 ```
 
 新周期生效不结转 `150/150`：
 
 ```json
-{"code":0,"data":{"is_member":true,"quota_remaining":150,"quota_total":150,"balance":150,"can_buy_pack":true},"message":""}
+{"code":0,"data":{"is_member":true,"quota_remaining":150,"quota_total":150,"quota_percent":100,"balance":150,"can_buy_pack":true},"message":""}
 ```
 
 到期后非会员：

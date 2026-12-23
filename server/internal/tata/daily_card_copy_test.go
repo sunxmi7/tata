@@ -17,6 +17,23 @@ func TestDailyCardCopyMatchesDeck(t *testing.T) {
 	}
 }
 
+func TestCardByNameAcceptsAceAlias(t *testing.T) {
+	for _, suit := range []string{"权杖", "圣杯", "宝剑", "星币"} {
+		got, ok := cardByName(suit + "一")
+		if !ok || got.Name != suit+"王牌" {
+			t.Fatalf("%s一 -> %#v ok=%v", suit, got, ok)
+		}
+		official, ok := cardByName(suit + "王牌")
+		if !ok || official.ID != got.ID {
+			t.Fatalf("ace id %s %#v %#v", suit, got, official)
+		}
+	}
+	cards, err := normalizeDailyCards([]drawnCard{{Name: "宝剑一", Orientation: "reversed"}}, "今日")
+	if err != nil || len(cards) != 1 || cards[0].Name != "宝剑王牌" || cards[0].Orientation != "reversed" {
+		t.Fatalf("daily alias %#v %v", cards, err)
+	}
+}
+
 func TestDailyLibraryCopyUsesOrientation(t *testing.T) {
 	cfg := map[string]string{
 		cardYiKey("愚者"):                       "运营覆盖",

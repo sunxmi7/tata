@@ -121,9 +121,9 @@ PRD 第 25.8：免费用户可以单独买（mock ¥28.8，见第 5 节）。会
 - 种子 `unlock_yearly` 价格 2880 分。价未锁，这一轮不改这个数。
 - `POST /yearly-reports/{year}/unlock`：有效年卡直接解锁；否则若 SKU 有价，返回「请通过内购单独解锁」，本接口不完成解锁。
 - IAP 验单 `yearly_unlock` 会把当年 `unlocked` 写成 `purchase`。
-- `requireYearlyUnlocked` 和 `chargeYearlyGenerate` 仍要求 `hasActiveMembership`。非会员即使已经单买，填资料、抽牌、生成都会得到「请开通会员后继续」。
-- 任一有效会员（含月卡）可以跳过单独购买，生成时扣统一额度。年卡解锁本身不另扣，生成仍扣 `chargeMemberQuota`。
-- `GET /api/app/v1/iap/skus` 只对非会员隐藏补充包，不按会员身份隐藏 `yearly_unlock`。
+- `requireYearlyUnlocked` 只放行年卡，或已经购买/兑换的 `yearly_reports.unlocked`。月卡未购买不能填资料、抽牌、生成。
+- 只有年卡可以跳过单独购买。月卡和非会员购买 `yearly_unlock`。会员生成仍扣 `chargeMemberQuota`；非会员单买后生成不扣额度。
+- `GET /api/app/v1/iap/skus` 对非会员隐藏补充包，对年卡隐藏 `yearly_unlock`。月卡和非会员都能看到并购买。
 
 牌阵 12+4 已对齐，售卖规则没有。
 
@@ -218,7 +218,7 @@ Pixso 总览 `619:7`（2026-11-21 重读）。塔塔币购买分区还在。下�
 | 会员售价 | `iap_skus`，`month_subscription` / `year_subscription`，单位分 | 月卡 ¥39 / 30 天，年卡 ¥198 / 365 天 | 不解锁牌组，不按日刷新，不把 30×1 或 365×5 写成赠送次数 |
 | 额度补充包 | `iap_skus`，`quota_pack`。钱在价格，额度在 `quota_grant` | ¥20→50，¥60→160，¥100→300 | 不是次数，不是牌组。非会员不能入账。和会员赠送进同一个额度池 |
 | 普通占卜扣次 | `spreads.quota_cost`，单位是次数。`price_ledger=quota_count` | 1–5 张 5，6–7 张 8，凯尔特十字 10，生命之树空 | 不是人民币，不是塔塔币。旧字段 `charged` 不表示这个数 |
-| 年运单买 | `iap_skus`，`yearly_unlock` | ¥28.8 | 会员不走这一档。会员生成年运扣多少次仍空 |
+| 年运单买 | `iap_skus`，`yearly_unlock` | ¥28.8 | 年卡免费，不走这一档。月卡和非会员购买。 |
 | 追问上限 | 次数上限，还没有单价字段 | 每次解读最多 5 次 | 不是扣次单价 |
 | 牌组商品 | `iap_skus`，`deck_year` / `deck_bundle` / `deck_single` / `deck_addon`。到账写 `user_deck_unlocks` | 年度畅享 ¥98，四套 ¥12，单套 ¥6.60，后续 ¥3/套 | 不加额度，不开会员。已购单套不抵扣打包价 |
 

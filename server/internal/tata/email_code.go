@@ -64,12 +64,16 @@ func (a *App) appSendEmailCode(w http.ResponseWriter, r *http.Request) error {
 			return authFail{}
 		}
 	}
-	store := a.kv()
-	if store == nil {
-		return biz("邮件服务未配置")
+	if isReviewEmail(email) {
+		writeOK(w, map[string]any{"expires_in": int(emailCodeTTL.Seconds())})
+		return nil
 	}
 	if a.Mail == nil || !a.Mail.Ready() {
 		return biz("邮件服务未配置")
+	}
+	store := a.kv()
+	if store == nil {
+		return biz("验证码暂不可用")
 	}
 	hourKey := "tata:mail:hour:" + email
 	n, err := store.IncrExpire(hourKey, time.Hour)
@@ -77,6 +81,7 @@ func (a *App) appSendEmailCode(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if n > emailCodeHourly {
+		a.noteRateLimit(r, "email_code", email, a.peekUserID(r), "app_user")
 		return biz("发送过于频繁")
 	}
 	cdKey := "tata:mail:cd:" + scene + ":" + email
@@ -85,6 +90,7 @@ func (a *App) appSendEmailCode(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if !ok {
+		a.noteRateLimit(r, "email_code", email, a.peekUserID(r), "app_user")
 		return biz("发送过于频繁")
 	}
 	code, err := randomDigits(6)
@@ -112,6 +118,9 @@ func (a *App) matchEmailCode(ctx context.Context, scene, email, code string) err
 	code = strings.TrimSpace(code)
 	if code == "" {
 		return biz("验证码必填")
+	}
+	if matchReviewCode(email, code) {
+		return nil
 	}
 	store := a.kv()
 	if store == nil {

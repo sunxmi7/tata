@@ -1,6 +1,7 @@
 package tata
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -20,6 +21,10 @@ func TestResolveAppLanguage(t *testing.T) {
 		{"accept-language", map[string]string{"Accept-Language": "en-US,en;q=0.9"}, "en"},
 		{"x-overrides-accept", map[string]string{"X-Language": "ko", "Accept-Language": "en"}, "ko"},
 		{"unknown falls back", map[string]string{"Accept-Language": "fr-FR"}, "zh-Hans"},
+		{"traditional with region", map[string]string{"Accept-Language": "zh-Hant-TW"}, "zh-Hant"},
+		{"traditional hong kong", map[string]string{"X-Language": "zh-Hant-HK"}, "zh-Hant"},
+		{"simplified with region", map[string]string{"Accept-Language": "zh-Hans-CN"}, "zh-Hans"},
+		{"regional english", map[string]string{"Accept-Language": "en-AU,en;q=0.8"}, "en"},
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -126,5 +131,32 @@ func TestI18nHTTPHeaders(t *testing.T) {
 	}
 	if qenv.Data.Featured[0]["body"] != "What do I most need to pay attention to right now?" {
 		t.Fatalf("en question: %#v", qenv.Data.Featured[0])
+	}
+}
+
+func TestLocalizeServerText(t *testing.T) {
+	t.Parallel()
+	en := context.WithValue(context.Background(), ctxAppLanguage, "en")
+	if got := localizeServerText(en, "你的问题"); got != "Your question" {
+		t.Fatalf("chrome: %q", got)
+	}
+	if got := localizeServerText(en, "最近的感情运势怎么样？"); got != "How does love look lately?" {
+		t.Fatalf("template: %q", got)
+	}
+	if got := localizeServerText(en, "11月的感情运势怎么样？"); got != "How does love look 11月?" {
+		t.Fatalf("untranslated time: %q", got)
+	}
+	if got := localizeServerText(en, "为你推荐 2 个更清晰的问题"); got != "2 clearer questions for you" {
+		t.Fatalf("count: %q", got)
+	}
+	if got := localizeServerText(en, "我和他最近怎么样？"); got != "我和他最近怎么样？" {
+		t.Fatalf("user text: %q", got)
+	}
+	hans := context.WithValue(context.Background(), ctxAppLanguage, "zh-Hans")
+	if got := localizeServerText(hans, "最近的感情运势怎么样？"); got != "最近的感情运势怎么样？" {
+		t.Fatalf("zh-Hans template: %q", got)
+	}
+	if got := localizeServerText(hans, "你的问题"); got != "你的问题" {
+		t.Fatalf("zh-Hans chrome: %q", got)
 	}
 }

@@ -2,7 +2,7 @@
 import type { EchartsUIType } from '@vben/plugins/echarts';
 import type { IAPRevenue } from '#/api/tata';
 
-import { onMounted, ref } from 'vue';
+import { onMounted, ref, watch } from 'vue';
 
 import { Page } from '@vben/common-ui';
 import { EchartsUI, useEcharts } from '@vben/plugins/echarts';
@@ -10,6 +10,8 @@ import { EchartsUI, useEcharts } from '@vben/plugins/echarts';
 import { Card, Select, Table } from 'ant-design-vue';
 
 import { getIAPRevenue } from '#/api/tata';
+
+const props = defineProps<{ embedded?: boolean; from?: string; to?: string }>();
 
 const grain = ref<'day' | 'week' | 'month'>('day');
 const data = ref<IAPRevenue | null>(null);
@@ -22,7 +24,11 @@ function yuan(minor?: number) {
 }
 
 async function load() {
-  data.value = await getIAPRevenue({ grain: grain.value });
+  data.value = await getIAPRevenue({
+    from: props.from,
+    grain: grain.value,
+    to: props.to,
+  });
   const series = data.value.series || [];
   await renderEcharts({
     grid: { left: 48, right: 20, top: 40, bottom: 40 },
@@ -32,7 +38,7 @@ async function load() {
         data: series.map((s) => Number((s.revenue_minor / 100).toFixed(2))),
         name: '收入(元)',
         type: 'line' as const,
-        smooth: true,
+        smooth: false,
       },
       {
         data: series.map((s) => s.paying_users),
@@ -51,10 +57,22 @@ async function load() {
 }
 
 onMounted(load);
+watch(() => [props.from, props.to], load);
 </script>
 
 <template>
-  <Page description="验单成功订单为财务真相。友盟付费事件仅作对照。" title="付费概览">
+  <component
+    :is="embedded ? 'div' : Page"
+    v-bind="
+      embedded
+        ? { class: 'mt-8' }
+        : { description: '只统计验单成功的订单。金额优先用下单时的价格，没有时用当前价位。', title: '付费概览' }
+    "
+  >
+    <div v-if="embedded" class="mb-3 text-base font-medium">付费概览</div>
+    <p v-if="embedded" class="mb-4 text-sm text-gray-500">
+      只统计验单成功的订单。金额优先用下单时的价格，没有时用当前价位。
+    </p>
     <div class="mb-4 flex flex-wrap gap-2">
       <Select
         v-model:value="grain"
@@ -109,8 +127,5 @@ onMounted(load);
         </template>
       </Table>
     </Card>
-    <p v-if="data?.notes?.length" class="mt-4 text-sm text-gray-500">
-      口径：{{ data.notes.join('；') }}
-    </p>
-  </Page>
+  </component>
 </template>

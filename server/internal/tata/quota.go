@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -35,6 +36,12 @@ import (
 //
 // quota_settings.quota_cost is the member quota cost per charge. NULL means
 // do not invent an amount.
+// quota_settings.tokens_per_quota, when set, replaces that flat cost for
+// interpret, rewrite, detect (question detection / spread-match assist),
+// yearly generation (month members / paid unlock path still settle; active
+// year subscription yearly reports do not), and member follow-up. The amount
+// is ceil((input + output tokens) / tokens_per_quota), applied after the model
+// returns usage. A positive balance only authorizes the call.
 
 const (
 	chargeKeyPlay = "play"
@@ -113,6 +120,16 @@ func settleSharedQuota(ctx context.Context, tx Tx, opts chargeOpts) (quotaDecisi
 	if opts.UserID == 0 {
 		return quotaDecision{Status: quotaAnon, Message: paywallNeedLogin}, nil
 	}
+	if review, err := isReviewUser(ctx, tx, opts.UserID); err != nil {
+		return quotaDecision{}, err
+	} else if review {
+		if opts.ChargeKey == chargeKeyPlay {
+			if _, err := tx.Exec(ctx, `UPDATE readings SET quota_settled=true, updated_at=now() WHERE id=$1`, opts.ReadingID); err != nil {
+				return quotaDecision{}, err
+			}
+		}
+		return quotaDecision{Status: quotaCharged, Continue: true}, nil
+	}
 	// Interpret / spread settle must grant pending registration gifts itself.
 	// App GET /quota is display-only and must not be required before charging.
 	if err := ensureRegistrationGift(ctx, tx, opts.UserID); err != nil {
@@ -150,7 +167,7 @@ func settleSharedQuota(ctx context.Context, tx Tx, opts chargeOpts) (quotaDecisi
 		return quotaDecision{Status: quotaAlready, Entitlement: ent, Continue: true}, nil
 	}
 	if strings.HasPrefix(opts.ChargeKey, "followup:") {
-		return quotaDecision{Continue: true}, nil
+		return settleFollowupQuota(ctx, tx, opts)
 	}
 	if opts.AllowTrial && opts.ChargeKey == chargeKeyPlay && kind == "tarotist" {
 		var used bool
@@ -231,6 +248,16 @@ func chargeComplimentary(ctx context.Context, tx Tx, opts chargeOpts, blocked st
 }
 
 func chargeMemberQuota(ctx context.Context, tx Tx, opts chargeOpts) (quotaDecision, error) {
+	if review, err := isReviewUser(ctx, tx, opts.UserID); err != nil {
+		return quotaDecision{}, err
+	} else if review {
+		return quotaDecision{Status: quotaCharged, Continue: true}, nil
+	}
+	if on, err := tokenBillingOn(ctx, tx); err != nil {
+		return quotaDecision{}, err
+	} else if on && tokenAuthorizedKey(opts.ChargeKey) {
+		return authorizeMemberTokens(ctx, tx, opts)
+	}
 	cost, configured, err := loadPlayCost(ctx, tx, opts.ReadingID)
 	if err != nil {
 		return quotaDecision{}, err
@@ -369,7 +396,20 @@ func hasActiveMembership(ctx context.Context, q rowQuery, uid int64) (bool, erro
 	return ok, err
 }
 
+func hasActiveYearMembership(ctx context.Context, q rowQuery, uid int64) (bool, error) {
+	kind, _, _, ok, err := loadActiveMembership(ctx, q, uid)
+	if err != nil || !ok {
+		return false, err
+	}
+	return kind == "year", nil
+}
+
 func loadActiveMembership(ctx context.Context, q rowQuery, uid int64) (kind string, exp time.Time, auto sql.NullBool, ok bool, err error) {
+	if review, rerr := isReviewUser(ctx, q, uid); rerr != nil {
+		return "", time.Time{}, sql.NullBool{}, false, rerr
+	} else if review {
+		return "year", time.Now().Add(reviewMembershipTTL), sql.NullBool{Bool: false, Valid: true}, true, nil
+	}
 	err = q.QueryRow(ctx, `SELECT sku_kind, expires_at, auto_renew FROM subscriptions
 		WHERE user_id=$1 AND status='active' AND expires_at > now() AND merge_state NOT IN ('superseded','expired')
 		ORDER BY CASE sku_kind WHEN 'year' THEN 0 ELSE 1 END, expires_at DESC LIMIT 1`, uid).Scan(&kind, &exp, &auto)
@@ -411,16 +451,21 @@ func recordCharge(ctx context.Context, tx Tx, opts chargeOpts, ent string, amoun
 			return err
 		}
 	}
-	reward := ent == entReward
-	daily := ent == entDaily
-	if _, err := tx.Exec(ctx, `UPDATE readings SET
-		quota_settled=true,
-		reward_consumed = reward_consumed OR $2,
-		quota_consumed = quota_consumed OR $3,
-		quota_cycle = CASE WHEN $3 THEN $4 ELSE quota_cycle END,
-		updated_at=now()
-		WHERE id=$1`, opts.ReadingID, reward, daily, opts.Cycle); err != nil {
-		return err
+	// Only the play charge owns reading settlement flags. Rewrite / followup /
+	// yearly token debits share recordCharge but must not flip quota_settled, or
+	// POST /spread rejects the first draw_mode with「抽牌方式已锁定」.
+	if opts.ChargeKey == chargeKeyPlay {
+		reward := ent == entReward
+		daily := ent == entDaily
+		if _, err := tx.Exec(ctx, `UPDATE readings SET
+			quota_settled=true,
+			reward_consumed = reward_consumed OR $2,
+			quota_consumed = quota_consumed OR $3,
+			quota_cycle = CASE WHEN $3 THEN $4 ELSE quota_cycle END,
+			updated_at=now()
+			WHERE id=$1`, opts.ReadingID, reward, daily, opts.Cycle); err != nil {
+			return err
+		}
 	}
 	return markPaywallResumed(ctx, tx, opts.ReadingID, opts.ChargeKey)
 }
@@ -470,16 +515,62 @@ func loadDailyFreeCount(ctx context.Context, ex execer) (int, error) {
 	return loadPositiveSetting(ctx, ex, `SELECT daily_free_count FROM quota_settings WHERE id=1`, 1)
 }
 
+// loadSpendableFreeRemaining is the number App still reads as daily_free_remaining.
+// Daily free itself is retired. The field is the sum of counts a free user can
+// spend now: a usable registration gift, unexpired invite grants, and leftover
+// redeem free counts.
+func loadSpendableFreeRemaining(ctx context.Context, ex execer, uid int64) (int, error) {
+	if uid <= 0 {
+		return 0, nil
+	}
+	var gift int
+	err := ex.QueryRow(ctx, `SELECT remaining FROM registration_gifts
+		WHERE user_id=$1 AND granted_at IS NOT NULL AND usable_at<=now() AND expires_at>now() AND remaining>0`, uid).Scan(&gift)
+	if errors.Is(err, sql.ErrNoRows) {
+		gift = 0
+	} else if err != nil {
+		return 0, err
+	}
+	invite, err := inviteBalance(ctx, ex, uid)
+	if err != nil {
+		return 0, err
+	}
+	var admin int
+	err = ex.QueryRow(ctx, `SELECT admin_grant_remaining FROM rewards WHERE user_id=$1`, uid).Scan(&admin)
+	if errors.Is(err, sql.ErrNoRows) {
+		admin = 0
+	} else if err != nil {
+		return 0, err
+	}
+	if gift < 0 {
+		gift = 0
+	}
+	if invite < 0 {
+		invite = 0
+	}
+	if admin < 0 {
+		admin = 0
+	}
+	return gift + invite + admin, nil
+}
+
 // loadDailyFreeRemaining returns the non-negative leftover daily free plays for
 // the given business day. Merged accounts read daily_free_balance; others use
 // quota_settings.daily_free_count minus quota_use rows. Invite / admin grants
-// are not included.
+// are not included. App GET /quota no longer uses this number.
 func loadDailyFreeRemaining(ctx context.Context, ex execer, uid int64, cycle string) (int, error) {
 	if uid <= 0 || strings.TrimSpace(cycle) == "" {
 		return 0, nil
 	}
+	later, err := laterDeviceAccount(ctx, ex, uid)
+	if err != nil {
+		return 0, err
+	}
+	if later {
+		return 0, nil
+	}
 	var remaining int
-	err := ex.QueryRow(ctx, `SELECT remaining FROM daily_free_balance WHERE user_id=$1 AND cycle=$2`, uid, cycle).Scan(&remaining)
+	err = ex.QueryRow(ctx, `SELECT remaining FROM daily_free_balance WHERE user_id=$1 AND cycle=$2`, uid, cycle).Scan(&remaining)
 	if err == nil {
 		if remaining < 0 {
 			return 0, nil
@@ -617,15 +708,28 @@ func consumeOnboardExperience(ctx context.Context, tx Tx, uid, readingID int64) 
 	if err := tx.QueryRow(ctx, `SELECT reading_trial_used FROM app_users WHERE id=$1 FOR UPDATE`, uid).Scan(&used); err != nil {
 		return false, err
 	}
-	var deviceID string
-	err := tx.QueryRow(ctx, `SELECT device_id FROM device_experiences WHERE reading_id=$1 FOR UPDATE`, readingID).Scan(&deviceID)
-	if err == nil {
-		if _, err := tx.Exec(ctx, `UPDATE device_experiences SET consumed=TRUE, user_id=$1, consumed_at=COALESCE(consumed_at, now())
-			WHERE device_id=$2 AND consumed=FALSE`, uid, deviceID); err != nil {
+	deviceID, err := onboardDeviceForReading(ctx, tx, readingID)
+	if err != nil {
+		return false, err
+	}
+	if deviceID != "" {
+		tag, err := tx.Exec(ctx, `UPDATE device_experiences
+			SET consumed=TRUE, user_id=$1, reading_id=COALESCE(reading_id, $2), consumed_at=COALESCE(consumed_at, now())
+			WHERE lower(device_id)=lower($3)`, uid, readingID, deviceID)
+		if err != nil {
 			return false, err
 		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return false, err
+		if tag.RowsAffected() == 0 {
+			if _, err := tx.Exec(ctx, `INSERT INTO device_experiences(device_id, user_id, reading_id, consumed, consumed_at, guide_offered)
+				VALUES ($1,$2,$3,TRUE,now(),TRUE)
+				ON CONFLICT (device_id) DO UPDATE SET
+					consumed=TRUE,
+					user_id=EXCLUDED.user_id,
+					reading_id=COALESCE(device_experiences.reading_id, EXCLUDED.reading_id),
+					consumed_at=COALESCE(device_experiences.consumed_at, now())`, deviceID, uid, readingID); err != nil {
+				return false, err
+			}
+		}
 	}
 	if used {
 		return false, nil
@@ -635,6 +739,29 @@ func consumeOnboardExperience(ctx context.Context, tx Tx, uid, readingID int64) 
 		return false, err
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+func onboardDeviceForReading(ctx context.Context, tx Tx, readingID int64) (string, error) {
+	var deviceID string
+	err := tx.QueryRow(ctx, `SELECT device_id FROM device_experiences WHERE reading_id=$1 FOR UPDATE`, readingID).Scan(&deviceID)
+	if err == nil {
+		return canonicalDevice(deviceID), nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	var stored sql.NullString
+	err = tx.QueryRow(ctx, `SELECT device_id FROM readings WHERE id=$1`, readingID).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !stored.Valid {
+		return "", nil
+	}
+	return canonicalDevice(stored.String), nil
 }
 
 type lotDraw struct {
@@ -742,14 +869,21 @@ func rollDueSubscriptionOnStore(ctx context.Context, store *Store, uid int64) er
 }
 
 func rollDueSubscription(ctx context.Context, tx Tx, uid int64) error {
+	if err := creditDueAutoRenewals(ctx, tx, uid); err != nil {
+		return err
+	}
+	if rolled, err := rollQueuedSubscription(ctx, tx, uid); err != nil || rolled {
+		return err
+	}
 	var id int64
 	var pending time.Time
 	var quota sql.NullInt64
 	var orderID sql.NullInt64
-	err := tx.QueryRow(ctx, `SELECT id, pending_expires_at, pending_quota, pending_order_id
+	var pendingKind string
+	err := tx.QueryRow(ctx, `SELECT id, pending_expires_at, pending_quota, pending_order_id, pending_sku_kind
 		FROM subscriptions
 		WHERE user_id=$1 AND pending_expires_at IS NOT NULL AND expires_at <= now()
-		ORDER BY expires_at LIMIT 1 FOR UPDATE`, uid).Scan(&id, &pending, &quota, &orderID)
+		ORDER BY expires_at LIMIT 1 FOR UPDATE`, uid).Scan(&id, &pending, &quota, &orderID, &pendingKind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -765,6 +899,7 @@ func rollDueSubscription(ctx context.Context, tx Tx, uid int64) error {
 	_, err = tx.Exec(ctx, `UPDATE subscriptions
 		SET sku_kind=CASE WHEN pending_sku_kind<>'' THEN pending_sku_kind ELSE sku_kind END,
 			sku_id=(SELECT sku_id FROM iap_orders WHERE id=subscriptions.pending_order_id),
+			last_order_id=COALESCE(pending_order_id, last_order_id),
 			status='active', starts_at=expires_at, expires_at=$1,
 			pending_expires_at=NULL, pending_quota=NULL, pending_order_id=NULL, pending_sku_kind=''
 		WHERE id=$2`, pending, id)
@@ -784,8 +919,191 @@ func rollDueSubscription(ctx context.Context, tx Tx, uid int64) error {
 	if orderID.Valid && quota.Valid {
 		_, err = tx.Exec(ctx, `UPDATE iap_orders SET credit_status='credited', credited_quota=$1, updated_at=now()
 			WHERE id=$2 AND credit_status='deferred'`, quota.Int64, orderID.Int64)
+		if err != nil {
+			return err
+		}
 	}
-	return err
+	if pendingKind == "year" {
+		return syncYearDeckPass(ctx, tx, uid, pending)
+	}
+	return nil
+}
+
+// rollQueuedSubscription promotes the next parked period when the live term
+// has ended. Later purchases stay in line. Fully elapsed periods are dropped
+// without a second grant.
+func rollQueuedSubscription(ctx context.Context, tx Tx, uid int64) (bool, error) {
+	var id int64
+	var liveEnd time.Time
+	err := tx.QueryRow(ctx, `SELECT id, expires_at FROM subscriptions
+		WHERE user_id=$1 AND expires_at <= now()
+		  AND EXISTS (SELECT 1 FROM subscription_queue q WHERE q.subscription_id = subscriptions.id)
+		ORDER BY expires_at LIMIT 1 FOR UPDATE`, uid).Scan(&id, &liveEnd)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	now := time.Now().UTC()
+	for {
+		var qid int64
+		var kind string
+		var skuID, orderID, quota sql.NullInt64
+		var termEnd time.Time
+		err = tx.QueryRow(ctx, `SELECT id, sku_kind, sku_id, order_id, quota, expires_at
+			FROM subscription_queue WHERE subscription_id=$1
+			ORDER BY expires_at, id LIMIT 1 FOR UPDATE`, id).Scan(&qid, &kind, &skuID, &orderID, &quota, &termEnd)
+		if errors.Is(err, sql.ErrNoRows) {
+			_, err = tx.Exec(ctx, `UPDATE subscriptions
+				SET status='expired', pending_expires_at=NULL, pending_quota=NULL, pending_order_id=NULL, pending_sku_kind=''
+				WHERE id=$1`, id)
+			return true, err
+		}
+		if err != nil {
+			return false, err
+		}
+		if _, err = tx.Exec(ctx, `DELETE FROM subscription_queue WHERE id=$1`, qid); err != nil {
+			return false, err
+		}
+		if !termEnd.After(now) {
+			if orderID.Valid {
+				if _, err = tx.Exec(ctx, `UPDATE iap_orders SET credit_status='skipped_expired', updated_at=now()
+					WHERE id=$1 AND credit_status='deferred'`, orderID.Int64); err != nil {
+					return false, err
+				}
+			}
+			continue
+		}
+		if _, err = tx.Exec(ctx, `UPDATE subscriptions
+			SET sku_kind=$1,
+				sku_id=COALESCE($2, sku_id),
+				last_order_id=COALESCE($3, last_order_id),
+				status='active', starts_at=$4, expires_at=$5
+			WHERE id=$6`, kind, skuID, orderID, liveEnd, termEnd, id); err != nil {
+			return false, err
+		}
+		if err = syncQueuedHead(ctx, tx, id); err != nil {
+			return false, err
+		}
+		if quota.Valid && quota.Int64 > 0 {
+			var oid *int64
+			if orderID.Valid {
+				v := orderID.Int64
+				oid = &v
+			}
+			if _, err = creditQuota(ctx, tx, uid, int(quota.Int64), oid, "", "iap_period_refresh"); err != nil {
+				return false, err
+			}
+			if orderID.Valid {
+				if _, err = tx.Exec(ctx, `UPDATE iap_orders SET credit_status='credited', credited_quota=$1, updated_at=now()
+					WHERE id=$2 AND credit_status='deferred'`, quota.Int64, orderID.Int64); err != nil {
+					return false, err
+				}
+			}
+		}
+		if kind == "year" {
+			return true, syncYearDeckPass(ctx, tx, uid, termEnd)
+		}
+		return true, nil
+	}
+}
+
+// creditDueAutoRenewals grants an Apple auto-renewal whose purchase date has
+// arrived. Those orders are deferred and are not in the membership queue.
+// A period that already ended is skipped. Only the latest open period is credited.
+//
+// Collect first, then write. database/sql forbids Exec on the same connection
+// while a Rows cursor from Query is still open; writing inside rows.Next made
+// GET /quota return internal once any deferred period had already ended.
+func creditDueAutoRenewals(ctx context.Context, tx Tx, uid int64) error {
+	now := time.Now().UTC()
+	rows, err := tx.Query(ctx, `SELECT o.id, o.period_end, o.store_transaction_id, o.sku_kind,
+		COALESCE(sk.actual_quota, sk.quota_grant, 0)
+		FROM iap_orders o
+		LEFT JOIN iap_skus sk ON sk.code = o.sku_code
+		WHERE o.user_id=$1 AND o.credit_status='deferred'
+		  AND o.period_start IS NOT NULL AND o.period_start <= $2
+		  AND NOT EXISTS (SELECT 1 FROM subscription_queue q WHERE q.order_id = o.id)
+		ORDER BY o.period_start, o.id
+		FOR UPDATE OF o`, uid, now)
+	if err != nil {
+		return err
+	}
+	type dueRenewal struct {
+		id     int64
+		end    time.Time
+		txn    string
+		kind   string
+		grant  int
+		hasEnd bool
+	}
+	var expired []int64
+	var open []dueRenewal
+	for rows.Next() {
+		var item dueRenewal
+		var end sql.NullTime
+		var txn, kind sql.NullString
+		if err = rows.Scan(&item.id, &end, &txn, &kind, &item.grant); err != nil {
+			rows.Close()
+			return err
+		}
+		if end.Valid {
+			item.end = end.Time
+			item.hasEnd = true
+		}
+		if txn.Valid {
+			item.txn = txn.String
+		}
+		if kind.Valid {
+			item.kind = kind.String
+		}
+		if item.hasEnd && !item.end.After(now) {
+			expired = append(expired, item.id)
+			continue
+		}
+		open = append(open, item)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, id := range expired {
+		if _, err = tx.Exec(ctx, `UPDATE iap_orders SET credit_status='skipped_expired', updated_at=now()
+			WHERE id=$1 AND credit_status='deferred'`, id); err != nil {
+			return err
+		}
+	}
+	if len(open) == 0 {
+		return nil
+	}
+	for i, item := range open {
+		if i < len(open)-1 {
+			if _, err = tx.Exec(ctx, `UPDATE iap_orders SET credit_status='skipped_expired', updated_at=now()
+				WHERE id=$1 AND credit_status='deferred'`, item.id); err != nil {
+				return err
+			}
+			continue
+		}
+		if item.grant <= 0 {
+			_, err = tx.Exec(ctx, `UPDATE iap_orders SET credit_status='amount_unconfigured', updated_at=now()
+				WHERE id=$1 AND credit_status='deferred'`, item.id)
+			return err
+		}
+		oid := item.id
+		if _, err = creditQuota(ctx, tx, uid, item.grant, &oid, item.txn, "iap_period_refresh"); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE iap_orders SET credit_status='credited', credited_quota=$1, updated_at=now()
+			WHERE id=$2 AND credit_status='deferred'`, item.grant, item.id); err != nil {
+			return err
+		}
+		if item.kind == "year_subscription" && item.hasEnd {
+			return syncYearDeckPass(ctx, tx, uid, item.end)
+		}
+	}
+	return nil
 }
 
 func quotaLotSource(reason string) string {
@@ -916,6 +1234,7 @@ func loadQuotaBalance(ctx context.Context, q rowQuery, uid int64) (int, error) {
 //     (+ any post-refresh pack credits)", not a running sum of all history.
 //   - If there is no refresh lot (seeded / admin-only / pack-only windows),
 //     all still-unexpired lots count.
+//
 // Fully spent lots (remaining=0) in the current window still contribute their
 // total so a zero balance can render as 0/total. When there are no countable
 // lots (legacy balance-only accounts), total is nil so the client shows
@@ -959,6 +1278,169 @@ func loadQuotaProgress(ctx context.Context, q rowQuery, uid int64) (remaining in
 	return remaining, sumTotal, nil
 }
 
+const (
+	energyAbundant   = "abundant"
+	energySufficient = "sufficient"
+	energyLow        = "low"
+	energyExhausted  = "exhausted"
+)
+
+// energyLevel maps the remaining ratio onto the four member energy states.
+// The card uses this enum only. Remaining at 0 is exhausted even when the
+// total cannot be reconstructed. A positive balance with no total stays
+// sufficient, because the ratio is unknown. Boundaries: above 60% abundant,
+// 25% through 60% sufficient, above 0 and below 25% low.
+func energyLevel(remaining int, total any) string {
+	if remaining <= 0 {
+		return energyExhausted
+	}
+	n, ok := total.(int)
+	if !ok || n <= 0 {
+		return energySufficient
+	}
+	if remaining > n {
+		remaining = n
+	}
+	if remaining*100 > n*60 {
+		return energyAbundant
+	}
+	if remaining*100 >= n*25 {
+		return energySufficient
+	}
+	return energyLow
+}
+
+func energyCopy(level string) (label, moon, tag string) {
+	switch level {
+	case energyAbundant:
+		return "能量充沛", "full", ""
+	case energySufficient:
+		return "能量充足", "waxing", ""
+	case energyLow:
+		return "能量偏低", "waning", "即将耗尽"
+	default:
+		return "本月已耗尽", "new", "额度不足"
+	}
+}
+
+// loadPeriodPackQuota sums quota-pack credits in the current membership
+// window: paid pack lots, plus redeemed quota_pack codes. Admin grants and
+// membership gifts are excluded. The window starts at the latest period
+// refresh, or at the live membership start when no refresh lot exists.
+func loadPeriodPackQuota(ctx context.Context, q rowQuery, uid int64) (int, error) {
+	var cycleID sql.NullInt64
+	var cycleAt sql.NullTime
+	err := q.QueryRow(ctx, `
+		SELECT id, granted_at FROM quota_lots
+		WHERE user_id=$1 AND reason IN ('iap_period_refresh','iap_restore_period_refresh')
+		ORDER BY id DESC LIMIT 1`, uid).Scan(&cycleID, &cycleAt)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	var start time.Time
+	hasStart := cycleAt.Valid
+	if hasStart {
+		start = cycleAt.Time
+	} else {
+		err = q.QueryRow(ctx, `
+			SELECT starts_at FROM subscriptions
+			WHERE user_id=$1 AND status='active' AND expires_at > now()
+			ORDER BY expires_at DESC LIMIT 1`, uid).Scan(&start)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+		hasStart = err == nil
+	}
+
+	var packLots int
+	switch {
+	case cycleID.Valid:
+		err = q.QueryRow(ctx, `
+			SELECT COALESCE(SUM(total),0)::int FROM quota_lots
+			WHERE user_id=$1
+			  AND reason IN ('iap_quota_pack','iap_pack_grant','iap_restore_pack_grant')
+			  AND (expires_at IS NULL OR expires_at > now())
+			  AND id >= $2`, uid, cycleID.Int64).Scan(&packLots)
+	case hasStart:
+		err = q.QueryRow(ctx, `
+			SELECT COALESCE(SUM(total),0)::int FROM quota_lots
+			WHERE user_id=$1
+			  AND reason IN ('iap_quota_pack','iap_pack_grant','iap_restore_pack_grant')
+			  AND (expires_at IS NULL OR expires_at > now())
+			  AND granted_at >= $2`, uid, start).Scan(&packLots)
+	default:
+		err = q.QueryRow(ctx, `
+			SELECT COALESCE(SUM(total),0)::int FROM quota_lots
+			WHERE user_id=$1
+			  AND reason IN ('iap_quota_pack','iap_pack_grant','iap_restore_pack_grant')
+			  AND (expires_at IS NULL OR expires_at > now())`, uid).Scan(&packLots)
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	var redeemPacks int
+	if hasStart {
+		err = q.QueryRow(ctx, `
+			SELECT COALESCE(SUM(COALESCE(l.delta, NULLIF(c.amount, 0), 0)),0)::int
+			FROM redeem_redemptions r
+			JOIN redeem_codes c ON c.id = r.code_id
+			LEFT JOIN quota_ledger l ON l.id = r.quota_ledger_id
+			WHERE r.user_id=$1
+			  AND c.kind='quota_pack'
+			  AND r.created_at >= $2`, uid, start).Scan(&redeemPacks)
+	} else {
+		err = q.QueryRow(ctx, `
+			SELECT COALESCE(SUM(COALESCE(l.delta, NULLIF(c.amount, 0), 0)),0)::int
+			FROM redeem_redemptions r
+			JOIN redeem_codes c ON c.id = r.code_id
+			LEFT JOIN quota_ledger l ON l.id = r.quota_ledger_id
+			WHERE r.user_id=$1
+			  AND c.kind='quota_pack'`, uid).Scan(&redeemPacks)
+	}
+	if err != nil {
+		return 0, err
+	}
+	if packLots < 0 {
+		packLots = 0
+	}
+	if redeemPacks < 0 {
+		redeemPacks = 0
+	}
+	return packLots + redeemPacks, nil
+}
+
+func putEnergyCard(ctx context.Context, out map[string]any, remaining int, total any, packQuota int) {
+	level := energyLevel(remaining, total)
+	label, moon, tag := energyCopy(level)
+	out["energy_level"] = level
+	out["energy_label"] = T(ctx, label)
+	out["energy_moon"] = moon
+	if tag == "" {
+		out["energy_tag"] = nil
+	} else {
+		out["energy_tag"] = T(ctx, tag)
+	}
+	out["pack_quota"] = packQuota
+}
+
+// quotaPercent is the progress bar as a string such as "67%".
+// 100/150 rounds to 67. A missing or zero total returns nil so the client
+// shows the balance without a bar.
+func quotaPercent(remaining int, total any) any {
+	n, ok := total.(int)
+	if !ok || n <= 0 {
+		return nil
+	}
+	if remaining < 0 {
+		remaining = 0
+	}
+	if remaining > n {
+		remaining = n
+	}
+	return fmt.Sprintf("%d%%", (remaining*100+n/2)/n)
+}
+
 func loadPlayCost(ctx context.Context, ex execer, readingID int64) (int, bool, error) {
 	if readingID > 0 {
 		var cost sql.NullInt64
@@ -986,6 +1468,194 @@ func loadQuotaCost(ctx context.Context, ex execer) (int, bool, error) {
 		return 0, false, nil
 	}
 	return int(cost.Int64), true, nil
+}
+
+// quotaFromTokens is ceil((input + output) / per). A vendor that only reports
+// a total still counts. Zero tokens cost nothing.
+func quotaFromTokens(prompt, completion, total, per int) int {
+	if per <= 0 {
+		return 0
+	}
+	n := prompt + completion
+	if n <= 0 {
+		n = total
+	}
+	if n <= 0 {
+		return 0
+	}
+	return (n + per - 1) / per
+}
+
+func tokenBilledKind(kind string) bool {
+	switch kind {
+	case "interpret", "rewrite", "detect", "yearly", "followup":
+		return true
+	default:
+		return false
+	}
+}
+
+// detectChargeKey is the once-per-reading key for question-detect token debits.
+func detectChargeKey() string {
+	return "detect"
+}
+
+func tokenAuthorizedKey(key string) bool {
+	return key == chargeKeyPlay || strings.HasPrefix(key, "yearly:")
+}
+
+func tokenBillingOn(ctx context.Context, ex execer) (bool, error) {
+	_, on, err := loadTokensPerQuota(ctx, ex)
+	return on, err
+}
+
+// settleFollowupQuota keeps follow-up free until token billing is on.
+// Members then need a positive pool to start; the model usage charges afterwards.
+func settleFollowupQuota(ctx context.Context, tx Tx, opts chargeOpts) (quotaDecision, error) {
+	if review, err := isReviewUser(ctx, tx, opts.UserID); err != nil {
+		return quotaDecision{}, err
+	} else if review {
+		return quotaDecision{Continue: true}, nil
+	}
+	on, err := tokenBillingOn(ctx, tx)
+	if err != nil || !on {
+		return quotaDecision{Continue: true}, err
+	}
+	member, err := hasActiveMembership(ctx, tx, opts.UserID)
+	if err != nil || !member {
+		return quotaDecision{Continue: true}, err
+	}
+	if err := expireQuotaLots(ctx, tx, opts.UserID); err != nil {
+		return quotaDecision{}, err
+	}
+	bal, err := loadQuotaBalance(ctx, tx, opts.UserID)
+	if err != nil {
+		return quotaDecision{}, err
+	}
+	if bal <= 0 {
+		if err := upsertPaywall(ctx, tx, opts, paywallPending); err != nil {
+			return quotaDecision{}, err
+		}
+		return quotaDecision{Status: quotaPaywall, Message: paywallNeedQuota}, nil
+	}
+	return quotaDecision{Continue: true}, nil
+}
+
+// authorizeMemberTokens lets a member with a positive pool start the call
+// without spending the flat play cost. Usage settlement debits the token amount.
+func authorizeMemberTokens(ctx context.Context, tx Tx, opts chargeOpts) (quotaDecision, error) {
+	if err := expireQuotaLots(ctx, tx, opts.UserID); err != nil {
+		return quotaDecision{}, err
+	}
+	bal, err := loadQuotaBalance(ctx, tx, opts.UserID)
+	if err != nil {
+		return quotaDecision{}, err
+	}
+	if bal <= 0 {
+		if opts.PoolOnly {
+			if err := upsertPaywall(ctx, tx, opts, paywallPending); err != nil {
+				return quotaDecision{}, err
+			}
+			return quotaDecision{Status: quotaPaywall, Message: paywallNeedQuota}, nil
+		}
+		return chargeComplimentary(ctx, tx, opts, paywallNeedQuota)
+	}
+	if opts.ReadingID > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE readings SET quota_settled=true, updated_at=now() WHERE id=$1`, opts.ReadingID); err != nil {
+			return quotaDecision{}, err
+		}
+	}
+	return quotaDecision{Status: quotaDeferred, Continue: true}, nil
+}
+
+// settleTokenUsage debits a member pool from one finished model call.
+// The same charge key is spent at most once, so a retry does not bill again.
+// A short pool pays what is left; the text is already produced.
+// Yearly generation under an active year subscription is included in the
+// membership and is not settled here.
+func (a *App) settleTokenUsage(ctx context.Context, bill aiBill, prompt, completion, total int) {
+	if bill.UserID == 0 || bill.ChargeKey == "" || !tokenBilledKind(bill.Kind) {
+		return
+	}
+	if review, err := isReviewUser(ctx, a.Store, bill.UserID); err != nil {
+		log.Printf("token quota: %v", err)
+		return
+	} else if review {
+		return
+	}
+	per, on, err := loadTokensPerQuota(ctx, a.Store)
+	if err != nil || !on {
+		if err != nil {
+			log.Printf("token quota: %v", err)
+		}
+		return
+	}
+	member, err := hasActiveMembership(ctx, a.Store, bill.UserID)
+	if err != nil || !member {
+		if err != nil {
+			log.Printf("token quota: %v", err)
+		}
+		return
+	}
+	if bill.Kind == "yearly" {
+		yearSub, err := a.hasYearSubscription(ctx, bill.UserID)
+		if err != nil {
+			log.Printf("token quota: %v", err)
+			return
+		}
+		if yearSub {
+			return
+		}
+	}
+	cost := quotaFromTokens(prompt, completion, total, per)
+	if cost <= 0 {
+		return
+	}
+	tx, err := a.Store.Begin(ctx)
+	if err != nil {
+		log.Printf("token quota: %v", err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	var n int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM quota_charges WHERE reading_id=$1 AND charge_key=$2`, bill.ReadingID, bill.ChargeKey).Scan(&n); err != nil {
+		log.Printf("token quota: %v", err)
+		return
+	}
+	if n > 0 {
+		return
+	}
+	if err := expireQuotaLots(ctx, tx, bill.UserID); err != nil {
+		log.Printf("token quota: %v", err)
+		return
+	}
+	bal, err := loadQuotaBalance(ctx, tx, bill.UserID)
+	if err != nil {
+		log.Printf("token quota: %v", err)
+		return
+	}
+	if bal <= 0 {
+		return
+	}
+	if cost > bal {
+		cost = bal
+	}
+	_, spent, draws, err := spendQuota(ctx, tx, bill.UserID, cost)
+	if err != nil || !spent {
+		if err != nil {
+			log.Printf("token quota: %v", err)
+		}
+		return
+	}
+	if err := recordCharge(ctx, tx, chargeOpts{
+		UserID: bill.UserID, ReadingID: bill.ReadingID, ChargeKey: bill.ChargeKey, Cycle: cycleOf(time.Now()),
+	}, entQuota, cost, iapBucketQuota, "按 token 消耗会员额度", draws); err != nil {
+		log.Printf("token quota: %v", err)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		log.Printf("token quota: %v", err)
+	}
 }
 
 func loadTokensPerQuota(ctx context.Context, ex execer) (int, bool, error) {
@@ -1046,6 +1716,29 @@ func (a *App) finishRegistration(ctx context.Context, uid int64, created bool) e
 	return a.Store.ensureRegistrationGift(ctx, uid)
 }
 
+// laterDeviceAccount is true when this login is not the first account on its device.
+// The earliest account keeps daily free; a later WeChat or email login on the same phone does not.
+func laterDeviceAccount(ctx context.Context, ex execer, uid int64) (bool, error) {
+	if uid <= 0 {
+		return false, nil
+	}
+	var n int
+	err := ex.QueryRow(ctx, `
+		SELECT count(*) FROM user_devices ud
+		WHERE ud.user_id=$1 AND (
+			EXISTS (
+				SELECT 1 FROM user_devices o
+				WHERE lower(o.device_id)=lower(ud.device_id) AND o.user_id<>ud.user_id
+				  AND (o.created_at < ud.created_at OR (o.created_at=ud.created_at AND o.user_id<ud.user_id))
+			)
+			OR EXISTS (
+				SELECT 1 FROM identity_claims c
+				WHERE c.kind='device' AND lower(c.value)=lower(ud.device_id)
+			)
+		)`, uid).Scan(&n)
+	return n > 0, err
+}
+
 func rewardBlocked(ctx context.Context, ex execer, uid int64) (bool, error) {
 	if uid <= 0 {
 		return false, nil
@@ -1055,11 +1748,11 @@ func rewardBlocked(ctx context.Context, ex execer, uid int64) (bool, error) {
 		SELECT count(*) FROM (
 			SELECT 1 FROM user_devices ud
 			WHERE ud.user_id=$1 AND (
-				EXISTS (SELECT 1 FROM user_devices o WHERE o.device_id=ud.device_id AND o.user_id<>$1)
-				OR EXISTS (SELECT 1 FROM identity_claims c WHERE c.kind='device' AND c.value=ud.device_id)
+				EXISTS (SELECT 1 FROM user_devices o WHERE lower(o.device_id)=lower(ud.device_id) AND o.user_id<>$1)
+				OR EXISTS (SELECT 1 FROM identity_claims c WHERE c.kind='device' AND lower(c.value)=lower(ud.device_id))
 				OR EXISTS (
 					SELECT 1 FROM device_experiences d
-					WHERE lower(d.device_id)=ud.device_id AND d.user_id IS NOT NULL AND d.user_id<>$1
+					WHERE lower(d.device_id)=lower(ud.device_id) AND d.user_id IS NOT NULL AND d.user_id<>$1
 				)
 			)
 			UNION ALL
@@ -1078,6 +1771,10 @@ func rewardBlocked(ctx context.Context, ex execer, uid int64) (bool, error) {
 func (s *Store) noteRegistration(ctx context.Context, uid int64) error {
 	if uid <= 0 {
 		return nil
+	}
+	// 只有这次请求新建的账号会进到这里。老账号登录走 ensureRegistrationGift，不会被标成可领引导解读。
+	if _, err := s.Exec(ctx, `UPDATE app_users SET onboard_trial_eligible=TRUE WHERE id=$1`, uid); err != nil {
+		return err
 	}
 	if _, err := s.Exec(ctx, `INSERT INTO registration_gifts(user_id, registered_at) VALUES ($1, now()) ON CONFLICT (user_id) DO NOTHING`, uid); err != nil {
 		return err
@@ -1214,6 +1911,15 @@ func loadFollowupLimit(ctx context.Context, ex execer) (int, bool, error) {
 // enforceFollowupLimit caps new follow-up turns on a reading.
 // reading_messages only stores follow-ups; the original question is readings.question.
 func enforceFollowupLimit(ctx context.Context, ex execer, readingID, turn int64) error {
+	var uid int64
+	if err := ex.QueryRow(ctx, `SELECT COALESCE(user_id,0) FROM readings WHERE id=$1`, readingID).Scan(&uid); err != nil {
+		return err
+	}
+	if review, err := isReviewUser(ctx, ex, uid); err != nil {
+		return err
+	} else if review {
+		return nil
+	}
 	limit, ok, err := loadFollowupLimit(ctx, ex)
 	if err != nil || !ok {
 		return err
@@ -1294,6 +2000,11 @@ func playCover(ctx context.Context, tx Tx, opts chargeOpts) (string, error) {
 	}
 	if already {
 		return "done", nil
+	}
+	if review, err := isReviewUser(ctx, tx, opts.UserID); err != nil {
+		return "", err
+	} else if review {
+		return "now", nil
 	}
 	if err := ensureRegistrationGift(ctx, tx, opts.UserID); err != nil {
 		return "", err
@@ -1380,7 +2091,9 @@ func hasPlayCredit(ctx context.Context, tx Tx, opts chargeOpts) (bool, error) {
 }
 
 // chargeAtSpread bills a covered play after the spread is stored and before shuffle.
-// A short member pool stops here. A user with no entitlement is left for interpretation.
+// Ordinary readings wait until interpretation, except an active year member, who is
+// billed here. A short year-member pool stops here. Explore and other types keep
+// the previous cover check.
 func (a *App) chargeAtSpread(w http.ResponseWriter, r *http.Request, readingID int64) (bool, error) {
 	uid, err := a.appActor(r)
 	if err != nil {
@@ -1394,6 +2107,27 @@ func (a *App) chargeAtSpread(w http.ResponseWriter, r *http.Request, readingID i
 		return false, err
 	}
 	defer tx.Rollback(r.Context())
+	var readingType string
+	if err := tx.QueryRow(r.Context(), `SELECT type FROM readings WHERE id=$1`, readingID).Scan(&readingType); err != nil {
+		return false, err
+	}
+	if readingType == "normal" {
+		year, err := hasActiveYearMembership(r.Context(), tx, uid)
+		if err != nil {
+			return false, err
+		}
+		if !year {
+			// Keep a pending registration gift so interpretation can spend it
+			// without requiring App GET /quota first.
+			if err := ensureRegistrationGift(r.Context(), tx, uid); err != nil {
+				return false, err
+			}
+			if err := tx.Commit(r.Context()); err != nil {
+				return false, err
+			}
+			return false, nil
+		}
+	}
 	opts := chargeOpts{
 		UserID: uid, ReadingID: readingID, ChargeKey: chargeKeyPlay, Cycle: a.userCycle(r, uid),
 		AllowTrial: true, ResumeAction: resumeShuffle,
@@ -1594,7 +2328,7 @@ func (a *App) resumeOne(ctx context.Context, uid, readingID int64, key, action, 
 			}
 		}
 	case resumeDraw, resumeDaily:
-		if err := drawIfEmpty(ctx, tx, readingID, action); err != nil {
+		if err := drawIfEmpty(ctx, tx, readingID, action, a.readingDeckCode(ctx, uid)); err != nil {
 			return nil, err
 		}
 	case resumeFollowup:
@@ -1623,7 +2357,7 @@ func (a *App) resumeOne(ctx context.Context, uid, readingID int64, key, action, 
 	case resumeFollowup:
 		turn, err := followupTurn(key)
 		if err == nil && strings.TrimSpace(payload) != "" {
-			if _, err := a.answerFollowup(ctx, readingID, uid, turn, payload); err == nil {
+			if _, err := a.ensureFollowupJob(ctx, readingID, uid, turn, payload); err == nil {
 				generated = true
 			}
 		}
@@ -1649,7 +2383,7 @@ func followupTurn(key string) (int64, error) {
 	return turn, nil
 }
 
-func drawIfEmpty(ctx context.Context, tx Tx, readingID int64, action string) error {
+func drawIfEmpty(ctx context.Context, tx Tx, readingID int64, action, deckCode string) error {
 	var cards *string
 	var spreadID *int64
 	var status string
@@ -1684,7 +2418,10 @@ func drawIfEmpty(ctx context.Context, tx Tx, readingID int64, action string) err
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE readings SET cards=$1, status='CARDS_FIXED', updated_at=now() WHERE id=$2 AND (cards IS NULL OR cards='')`, mustJSON(drawn), readingID)
+	if strings.TrimSpace(deckCode) == "" {
+		deckCode = "rider-waite"
+	}
+	_, err = tx.Exec(ctx, `UPDATE readings SET cards=$1, status='CARDS_FIXED', deck_code=CASE WHEN deck_code<>'' THEN deck_code ELSE $2 END, updated_at=now() WHERE id=$3 AND (cards IS NULL OR cards='')`, mustJSON(drawn), deckCode, readingID)
 	return err
 }
 

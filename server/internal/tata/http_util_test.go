@@ -1,6 +1,7 @@
 package tata
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
@@ -25,6 +26,41 @@ func TestAccessTokenTTL(t *testing.T) {
 	}
 	if d := adminExp.Sub(now); d < time.Hour || d > 3*time.Hour {
 		t.Fatalf("admin access ttl: %v", d)
+	}
+}
+
+func TestSessionDropRejectsToken(t *testing.T) {
+	a := &App{JWTSecret: []byte("test-secret"), KV: newMemoryKV()}
+	tok, err := a.signAccess("app", 7, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodGet, "/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	sub, _, err := a.parseAccess(req, "app")
+	if err != nil || sub != 7 {
+		t.Fatalf("fresh token: %v sub=%d", err, sub)
+	}
+	a.dropSessions("app", 7)
+	if _, _, err := a.parseAccess(req, "app"); err == nil {
+		t.Fatal("revoked token still accepted")
+	}
+
+	legacy := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"aud": "app", "sub": float64(7), "role": "", "typ": "access",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	})
+	old, err := legacy.SignedString(a.JWTSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+old)
+	sub, _, err = a.parseAccess(req, "app")
+	if err != nil || sub != 7 {
+		t.Fatalf("legacy token: %v sub=%d", err, sub)
 	}
 }
 

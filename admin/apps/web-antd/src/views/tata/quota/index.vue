@@ -79,7 +79,7 @@ onMounted(load);
 
 <template>
   <Page
-    description="追问上限和会员单次额度改完立刻生效。每额度 token 数留空表示未启用，结算仍按会员单次额度。注册赠送间隔留空不自动发，填 0 表示注册完成马上发；赠送数量与有效天数只作用于之后新注册、或尚未发放的账号。白名单决定哪些 3 张及以内的普通占卜能用注册赠送和邀请权益。"
+    description="追问上限和会员单次额度改完立刻生效。每额度 token 数留空表示未启用，结算仍按会员单次额度；填写后，解读、改写、年运生成和会员追问按输入加输出 token 向上取整。注册赠送间隔留空不自动发，填 0 表示注册完成马上发；赠送数量与有效天数只作用于之后新注册、或尚未发放的账号。白名单决定哪些 3 张及以内的普通占卜能用注册赠送和邀请权益。"
     title="额度参数"
   >
     <Descriptions bordered :column="1">
@@ -107,7 +107,7 @@ onMounted(load);
             placeholder="未启用"
             style="width: 140px"
           />
-          <span class="text-muted-foreground text-xs">多少 token 折成 1 额度。留空未启用，结算仍按会员单次额度</span>
+          <span class="text-muted-foreground text-xs">多少 token 折成 1 额度。留空未启用；填写后按 token 向上取整扣</span>
         </div>
       </Descriptions.Item>
       <Descriptions.Item label="会员单次额度">

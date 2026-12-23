@@ -15,7 +15,7 @@
 ## 建议顺序
 
 - [ ] 1 登录注册（无依赖，最先测）
-- [ ] 2 首页（目录公开；额度/今日一牌要令牌）
+- [ ] 2 首页（目录公开；额度/今日一牌/时光胶囊要令牌）
 - [ ] 3 探索（目录公开；开局要令牌）
 - [ ] 4 抽牌（令牌；选阵要用牌阵 id）
 - [ ] 5 牌阵界面（跟抽牌同一条记录）
@@ -23,7 +23,7 @@
 - [ ] 7 日历记录（登录后抽过今日一牌）
 - [ ] 8 我的中心（登录令牌）
 - [ ] 9 账号（登录令牌；注销放到最后）
-- [ ] 10 塔塔币购买（登录）
+- [ ] 10 额度购买（登录）
 - [ ] 11 会员中心（登录）
 - [ ] 12 兑换码（登录）
 - [ ] 13 参与活动（列表/详情公开；参与记录/奖励记录要登录）
@@ -36,6 +36,7 @@
 - [ ] 20 我的小组件（同日历，复用今日一牌）
 - [ ] 21 语言（无独立接口）
 - [ ] 22 关于塔塔（无独立接口）
+- [ ] 23 时光胶囊（登录；次数独立于额度）
 
 ## 不是 bug 的预期
 
@@ -66,6 +67,7 @@
 - [ ] scene 乱填（含旧的 register），应「验证码场景不正确」
 - [ ] 邮箱格式不对，应「邮箱不正确」
 - [ ] 已有账号的邮箱也可以发 login 码，不会「邮箱已注册」
+- [ ] `review.enabled=true` 时，`demo@tata.local` 发码不依赖邮件，登录验证码 `123456`；该账号 `GET /quota` 为会员且额度充足，可走追问、年运和锁牌组
 
 ### 1.2 邮箱验证码登录（首次即创建账号）
 
@@ -141,6 +143,9 @@
 - [ ] `PUT /api/app/v1/deck-preference` body `{"code":"rider-waite"}`；未上架 code 应被拒绝
 - [ ] `POST /api/app/v1/daily` 不带令牌：应「登录后才能抽今日一牌」或 HTTP 401
 - [ ] `POST /api/app/v1/daily` 用登录令牌，body `{"target":"today"}`：首次成功或额度拦截；同一天再抽应 code=1 且 data.reused=true
+- [ ] `GET /api/app/v1/time-letters/summary` 不带令牌：HTTP 401
+- [ ] `GET /api/app/v1/time-letters/summary` 用登录令牌：`remaining` 0 到 3，`total=3`，`slots` 固定 3 格，`min_open_date` 为明天日历日
+- [ ] `GET /api/app/v1/quota` 不含时光胶囊次数
 
 ---
 
@@ -278,7 +283,7 @@
 
 - [ ] `GET /api/app/v1/profile`：有 public_id（6 位，第一次读会生成）、account_display（脱敏邮箱）；响应里没有 phone
 - [ ] `GET /api/app/v1/quota`
-- [ ] `GET /api/app/v1/iap/entitlements`：钻石两桶 + 展示名「塔塔币」
+- [ ] `GET /api/app/v1/iap/entitlements`：展示名是「额度」，单位是次数
 - [ ] `GET /api/app/v1/monthly-reports`：入口能打开
 - [ ] `GET /api/app/v1/yearly-reports/2026`：入口能打开，未解锁时 unlocked=false
 
@@ -376,12 +381,11 @@
 
 ## 13. 参与活动
 
-列表/详情公开。参与记录、奖励记录必须登录。
+列表/详情公开。奖励记录必须登录。没有参与记录接口。
 
-- [ ] `GET /api/app/v1/campaigns`：种子两条 friend_invite、membership_benefit；不带 token 也能过
-- [ ] `GET /api/app/v1/campaigns/friend_invite`：详情 detail_status=pending，不要期望完整规则
-- [ ] `GET /api/app/v1/campaigns/participations`：空列表 + 占位说明
-- [ ] `GET /api/app/v1/campaigns/rewards`：空列表 + 占位说明
+- [ ] `GET /api/app/v1/campaigns`：只返回当前参与活动位；不带 token 也能过
+- [ ] `GET /api/app/v1/campaigns/membership_benefit`：可打开时返回详情
+- [ ] `GET /api/app/v1/campaigns/rewards`：登录后返回好友邀请、新人体验、额度兑换码
 
 ---
 
@@ -519,9 +523,36 @@ JSON 示例（1×1 png）：
 
 ## 22. 关于塔塔
 
-无 App 接口。版本、协议、分享、检查更新走客户端和静态资源。本模块打勾表示「确认没有漏接口」，不用发 HTTP。
+版本、分享、检查更新走客户端和静态资源。协议走 `GET /legal`。联系我们走公开接口，不用登录。
 
+- [ ] `GET /api/app/v1/launch` 返回 `data.launched`；未配置时为 false
+- [ ] 管理端 `GET /api/admin/v1/app-launch` 返回 `data.launched` 与 `data.can_write`；要用管理端 token
+- [ ] 管理端 `PUT /api/admin/v1/app-launch` 写入 `launched` 后，App `GET /launch` 立即读到新值
+- [ ] `GET /api/app/v1/contact` 返回 `data.wechat_qr_url`；未配置时为 null
 - [ ] 契约里没有 /about、/version、/share
+
+---
+
+## 23. 时光胶囊
+
+必须登录。次数按账号终身 3 次，对应 3 个信箱位置。会员也不加次、不扣额度。开启日按用户时区日历日，零点换日。
+
+- [ ] 写下问题后 `PUT /api/app/v1/time-letters/draft`：该位置 `mailbox_status=draft`，`status_label=草稿`，返回问题，`remaining` 不变。`continue_action=question`
+- [ ] 草稿再带上三张牌和 `draft_step=seal`：`continue_action=seal`，返回牌面，仍不扣次
+- [ ] 只选日期、不写问题、不存草稿：三个位置仍是未寄出，`remaining` 不变
+- [ ] `POST /api/app/v1/time-letters` 日期为今天或过去：应「请选择明天或之后的日期」
+- [ ] `POST /api/app/v1/time-letters` 问题超过 200 字：失败
+- [ ] 抽完三张牌后 `POST /api/app/v1/time-letters`，body 含 `slot`、`open_date`、`question`、`cards`，可带 `note`、`stamp`：立刻扣 1 次，返回封存中。此时 `question`、`cards`、`letter` 均为 null。`sealed_date` 为当天寄出日期。`days_left` 为距离开启日的天数。没有 `GET /time-letters/{id}`
+- [ ] 提交 body 带 `spread_id`：应「请求字段不正确」
+- [ ] `GET /time-letters` 固定返回 3 个 `slots`。已寄出位置 `locked=true`，没有问题和牌面
+- [ ] 未到期 `POST .../open`：应「还不能拆开这封信」，响应无问题和来信
+- [ ] 把该信 `unlock_at` 改到当前时刻之前后，信箱 `can_open=true` 且仍无内容；`GET /time-letters/summary` 的 `openable_date` 为该开启日，`openable_slot` 为该位置；`POST .../open` 后有问题、三张牌、留言、邮票和 `letter`
+- [ ] 再 `POST .../open`：仍返回原文，不重写
+- [ ] `POST .../reply` 一次成功。再回一次应「这封信已经回过了」。回信不改变 `remaining`
+- [ ] 生成失败（可临时解绑 interpret）：提交仍成功，信箱保持封存中，`remaining` 已减 1。没有详情轮询，也没有 `POST .../seal`。重新绑定后回信箱，服务端继续写完，不重扣、不能重抽
+- [ ] 连续提交 3 封后，第 4 次 `POST /time-letters` 失败。已提交信件到期仍可拆
+- [ ] `GET /readings` 与 `GET /calendar` 不含这些信件
+- [ ] `GET /legal` 隐私政策写明时光胶囊的保存和送模范围
 
 ---
 

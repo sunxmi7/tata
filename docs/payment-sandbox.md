@@ -26,7 +26,7 @@
 | `bundleId` | 与客户端 Bundle ID 一致 |
 | `sharedSecret` / `excludeOldTransactions` | 旧 verifyReceipt 过渡（对齐 lumi）；主路径仍为 Server API |
 | `realVerify` | `true` 时 `app_store` 验单必须走 Server API；密钥未配齐时不会生效 |
-| `preferSandbox` | **沙箱联调改为 `true`**（优先 `api.storekit-sandbox.itunes.apple.com`） |
+| `preferSandbox` | 测试环境 `true`：优先沙箱，交易不存在再打正式。正式环境 `false`：只打 `api.storekit.itunes.apple.com`，不回落沙箱 |
 
 商品映射以 DB `iap_skus` 为准（**不搬** lumi `apple.iap.products` 列表示例）。
 
@@ -73,7 +73,7 @@
 ### iOS IAP
 
 1. App Store Connect 沙箱账号 + StoreKit 购买。  
-2. 服务端 `apple.iap.preferSandbox=true` 或客户端传 `environment=Sandbox`。  
+2. 服务端 `apple.iap.preferSandbox=true`。正式环境保持 `false`，只打正式地址。  
 3. `POST /iap/orders` → StoreKit → `POST /iap/apple/purchase`（带 `order_uuid` + `transaction_id`）。  
 4. 查 `GET /iap/entitlements`；同一 `transaction_id` 再验不双发。  
 5. ASN：在 Connect 配置通知 URL，可用 TEST / REFUND 验证可达与退款态。
@@ -81,11 +81,11 @@
 ### 支付宝
 
 1. 开放平台沙箱应用与买家账号；直接把 `alipay.gateway` 改为沙箱网关（勿再依赖 `useSandbox`）。  
-2. `POST /iap/alipay/prepay` 得 `order_str` → Android SDK。  
+2. `POST /iap/alipay/prepay` 得 `order_str` → Android SDK。预下单不会在支付宝创建交易。`gateway` 指向沙箱时，必须用支付宝沙箱版和沙箱买家账号付款；正式版支付宝不会在沙箱落交易，接着查单会看到交易不存在。  
 3. 以 notify 和/或 `POST /iap/alipay/query` 开通权益；伪造签名或改金额不得入账。  
 4. 管理端订单列表按 `channel=alipay` 可见；兑换记录仍在独立入口。
 
 ## 权威源
 
-- 会员/钻石：`GET /iap/entitlements`（余额与订阅表），**不是**订单列表。  
+- 会员额度：`GET /iap/entitlements`（余额与订阅表），**不是**订单列表。展示名是「额度」。  
 - 支付订单：`GET /admin/v1/iap/orders`（可按 `channel` 筛）；不含兑换码。

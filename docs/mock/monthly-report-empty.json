@@ -7,6 +7,8 @@
     "empty_title": "这个月还没有抽过牌",
     "exploration_count": 0,
     "companion_days": 0,
+    "theme_count": 0,
+    "focus": { "state": "empty", "text": "", "detail": "", "count": 0 },
     "focus_topics": [],
     "quote": "",
     "quote_status": "pending",

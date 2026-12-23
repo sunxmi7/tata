@@ -81,6 +81,9 @@ func TestBuildInterpretPromptExploreUsesTheme(t *testing.T) {
 	if !strings.Contains(out, "牌阵：单张是非牌阵") {
 		t.Fatalf("missing spread: %s", out)
 	}
+	if !strings.Contains(out, "不要写成确定事实") {
+		t.Fatalf("missing explore boundary: %s", out)
+	}
 	if !strings.Contains(out, "牌面：") {
 		t.Fatalf("missing cards: %s", out)
 	}
@@ -134,5 +137,15 @@ func TestFormatPositionsBlockLightweight(t *testing.T) {
 	}
 	if strings.Contains(daily, "当天整体状态") || strings.Contains(daily, "牌位（按抽牌顺序）") {
 		t.Fatalf("daily should not expand meaning: %s", daily)
+	}
+	if !strings.Contains(normal, "不要套用常见牌阵的默认位置") || !strings.Contains(normal, "不设固定字数") || strings.Contains(normal, "篇幅参考") {
+		t.Fatalf("normal prompt: %s", normal)
+	}
+	if strings.Contains(daily, "篇幅参考") || strings.Contains(daily, "不设固定字数") {
+		t.Fatalf("daily should not carry the multi-card length note: %s", daily)
+	}
+	tarotist := buildInterpretPrompt("tarotist", "他会回来吗？", "", "三牌", cards, nil)
+	if strings.Contains(tarotist, "篇幅参考") || strings.Contains(tarotist, "不要套用常见牌阵的默认位置") {
+		t.Fatalf("tarotist should stay outside the reading-pack hints: %s", tarotist)
 	}
 }

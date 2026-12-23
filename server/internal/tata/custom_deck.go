@@ -85,7 +85,7 @@ func (a *App) appCreateCustomDeck(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	face, back, backURL, err := a.normalizeCustomSources(r.Context(), req.FaceSource, req.BackSource, req.BackURL)
+	face, back, backURL, err := a.normalizeCustomSources(r.Context(), uid, req.FaceSource, req.BackSource, req.BackURL)
 	if err != nil {
 		return err
 	}
@@ -162,7 +162,7 @@ func (a *App) appPutCustomDeck(w http.ResponseWriter, r *http.Request) error {
 	if req.BackURL != nil {
 		backURL = strings.TrimSpace(*req.BackURL)
 	}
-	face, back, backURL, err = a.normalizeCustomSources(r.Context(), strPtr(face), strPtr(back), strPtr(backURL))
+	face, back, backURL, err = a.normalizeCustomSources(r.Context(), uid, strPtr(face), strPtr(back), strPtr(backURL))
 	if err != nil {
 		return err
 	}
@@ -241,7 +241,7 @@ func normalizeCustomDeckName(raw, fallback string) (string, error) {
 	return name, nil
 }
 
-func (a *App) normalizeCustomSources(ctx context.Context, face, back, backURL *string) (string, string, string, error) {
+func (a *App) normalizeCustomSources(ctx context.Context, uid int64, face, back, backURL *string) (string, string, string, error) {
 	fs := ""
 	if face != nil {
 		fs = strings.TrimSpace(*face)
@@ -252,13 +252,17 @@ func (a *App) normalizeCustomSources(ctx context.Context, face, back, backURL *s
 	}
 	url := ""
 	if backURL != nil {
-		url = strings.TrimSpace(*backURL)
+		url = canonicalStoredAsset(*backURL)
 	}
-	if err := a.validCustomSource(ctx, fs); err != nil {
+	if err := a.validCustomSource(ctx, uid, fs); err != nil {
 		return "", "", "", err
 	}
-	if err := a.validCustomSource(ctx, bs); err != nil {
-		return "", "", "", biz("牌背来源不正确")
+	if err := a.validCustomSource(ctx, uid, bs); err != nil {
+		var be *bizError
+		if errors.As(err, &be) && be.Error() == "牌面来源不正确" {
+			return "", "", "", biz("牌背来源不正确")
+		}
+		return "", "", "", err
 	}
 	if err := optionalAssetURL(url); err != nil {
 		return "", "", "", err
@@ -266,15 +270,24 @@ func (a *App) normalizeCustomSources(ctx context.Context, face, back, backURL *s
 	return fs, bs, url, nil
 }
 
-func (a *App) validCustomSource(ctx context.Context, source string) error {
+func (a *App) validCustomSource(ctx context.Context, uid int64, source string) error {
 	source = strings.TrimSpace(source)
 	if source == "" || source == customDeckUpload {
 		return nil
 	}
-	if _, ok, err := a.enabledDeck(ctx, source); err != nil {
+	d, ok, err := a.enabledDeck(ctx, source)
+	if err != nil {
 		return err
-	} else if !ok {
+	}
+	if !ok {
 		return biz("牌面来源不正确")
+	}
+	unlocks, err := a.loadDeckUnlocks(ctx, uid)
+	if err != nil {
+		return err
+	}
+	if !unlocks.allows(d.Code, d.UnlockRequired) {
+		return biz("这套牌组还未解锁")
 	}
 	return nil
 }
@@ -292,7 +305,7 @@ func (a *App) replaceCustomFaces(ctx context.Context, deckID int64, faces []cust
 			return biz("牌序号不正确")
 		}
 		seen[f.CardID] = true
-		if err := optionalAssetURL(strings.TrimSpace(f.ImageURL)); err != nil {
+		if err := optionalAssetURL(canonicalStoredAsset(f.ImageURL)); err != nil {
 			return err
 		}
 	}
@@ -300,7 +313,7 @@ func (a *App) replaceCustomFaces(ctx context.Context, deckID int64, faces []cust
 		return err
 	}
 	for _, f := range faces {
-		url := strings.TrimSpace(f.ImageURL)
+		url := canonicalStoredAsset(f.ImageURL)
 		if url == "" {
 			continue
 		}
@@ -367,18 +380,25 @@ func (a *App) customFaceItems(r *http.Request, d customDeckRow) ([]map[string]an
 		return nil, 0, err
 	}
 	officialFaces := map[int]string{}
+	useOfficial := false
 	if d.FaceSource != "" && d.FaceSource != customDeckUpload {
-		officialFaces, err = a.Store.loadDeckFaces(r.Context(), d.FaceSource)
-		if err != nil {
+		err := a.requireUnlockedDeck(r.Context(), d.UserID, d.FaceSource)
+		if err == nil {
+			officialFaces, err = a.Store.loadDeckFaces(r.Context(), d.FaceSource)
+			if err != nil {
+				return nil, 0, err
+			}
+			applyDeckFacesToCfg(cfg, cards, officialFaces)
+			useOfficial = true
+		} else if !errors.As(err, new(*bizError)) {
 			return nil, 0, err
 		}
-		applyDeckFacesToCfg(cfg, cards, officialFaces)
 	}
 	out := make([]map[string]any, 0, len(cards))
 	uploaded := 0
 	for _, c := range cards {
 		item := a.cardPublic(r, c, cfg)
-		item["name"] = T(r.Context(), c.Name)
+		item["name"] = localizeCardName(r.Context(), cfg, c.Name)
 		item["card_name"] = item["name"]
 		item["index_label"] = fmt.Sprintf("%02d", c.ID)
 		if d.FaceSource == customDeckUpload {
@@ -401,7 +421,7 @@ func (a *App) customFaceItems(r *http.Request, d customDeckRow) ([]map[string]an
 		}
 		out = append(out, item)
 	}
-	if d.FaceSource != customDeckUpload && d.FaceSource != "" && uploaded == 0 {
+	if useOfficial && uploaded == 0 {
 		uploaded = len(out)
 	}
 	return out, uploaded, nil
@@ -510,7 +530,7 @@ func (a *App) appListCards(w http.ResponseWriter, r *http.Request) error {
 	uploaded := 0
 	for _, c := range rows {
 		item := a.cardPublic(r, c, cfg)
-		item["name"] = T(r.Context(), c.Name)
+		item["name"] = localizeCardName(r.Context(), cfg, c.Name)
 		item["card_name"] = item["name"]
 		item["index_label"] = fmt.Sprintf("%02d", c.ID)
 		if u := strings.TrimSpace(facesMap[c.ID]); u != "" {
@@ -526,7 +546,7 @@ func (a *App) appListCards(w http.ResponseWriter, r *http.Request) error {
 		}
 		items = append(items, item)
 	}
-	pub := d.public(r)
+	pub := d.public(r, a.riderWaiteBack(r.Context()))
 	meta := map[string]any{
 		"code": deckCode, "name": pub["name"], "status": "saved", "in_use": false,
 		"face_source": deckCode, "uploaded_count": uploaded, "card_count": 78,

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"strings"
 
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/os/gcmd"
@@ -19,9 +20,45 @@ var Main = gcmd.Command{
 			return err
 		}
 		app := &tata.App{Store: store, JWTSecret: []byte("tata-demo-jwt-secret-change-me")}
+		signSecret := strings.TrimSpace(g.Cfg().MustGet(ctx, "upload.cardSignSecret").String())
+		if signSecret == "" {
+			signSecret = string(app.JWTSecret)
+		}
+		signTTL := g.Cfg().MustGet(ctx, "upload.cardSignTTL").Duration()
+		tata.SetCardAssetSigner([]byte(signSecret), signTTL)
+		app.InviteRewardAmount = g.Cfg().MustGet(ctx, "invite.rewardAmount").Int()
+		if app.InviteRewardAmount <= 0 {
+			app.InviteRewardAmount = tata.DefaultInviteRewardAmount
+		}
+		app.InviteMaxPeople = g.Cfg().MustGet(ctx, "invite.maxPeople").Int()
+		if app.InviteMaxPeople <= 0 {
+			app.InviteMaxPeople = tata.DefaultInviteMaxPeople
+		}
+		g.Log().Infof(ctx, "invite reward amount=%d max people=%d", app.InviteRewardAmount, app.InviteMaxPeople)
+		encSeeds, encErr := tata.ParseEncSeeds(g.Cfg().MustGet(ctx, "appEnc.keys").MapStrStr())
+		if encErr != nil {
+			g.Log().Warningf(ctx, "appEnc keys: %v", encErr)
+		}
+		app.Enc = &tata.EncConfig{
+			Enabled:        g.Cfg().MustGet(ctx, "appEnc.enabled").Bool(),
+			AllowPlaintext: g.Cfg().MustGet(ctx, "appEnc.allowPlaintext").Bool(),
+			DefaultKeyVer:  g.Cfg().MustGet(ctx, "appEnc.defaultKeyVer").Int(),
+			Seeds:          encSeeds,
+		}
+		if app.Enc.DefaultKeyVer <= 0 {
+			app.Enc.DefaultKeyVer = 1
+		}
+		if app.Enc.Enabled && app.Enc.HasAnyKey() {
+			g.Log().Infof(ctx, "appEnc enabled allowPlaintext=%v keys=%d", app.Enc.AllowPlaintext, len(app.Enc.Seeds))
+		} else if app.Enc.Enabled {
+			g.Log().Warning(ctx, "appEnc enabled but no valid keys; encryption inactive")
+			app.Enc.Enabled = false
+		}
+		tata.SetAssetPublicBase(g.Cfg().MustGet(ctx, "upload.publicBaseUrl").String())
 		app.Upload = tata.NewUploader(tata.UploadConfig{
-			Driver:   g.Cfg().MustGet(ctx, "upload.driver").String(),
-			LocalDir: g.Cfg().MustGet(ctx, "upload.localDir").String(),
+			Driver:      g.Cfg().MustGet(ctx, "upload.driver").String(),
+			LocalDir:    g.Cfg().MustGet(ctx, "upload.localDir").String(),
+			AccelPrefix: g.Cfg().MustGet(ctx, "upload.accelPrefix").String(),
 			OSS: tata.OSSConfig{
 				Endpoint:        g.Cfg().MustGet(ctx, "upload.oss.endpoint").String(),
 				Bucket:          g.Cfg().MustGet(ctx, "upload.oss.bucket").String(),
@@ -54,6 +91,19 @@ var Main = gcmd.Command{
 			g.Log().Info(ctx, "mail smtp enabled")
 		} else {
 			g.Log().Info(ctx, "mail smtp disabled (unconfigured); email codes will not send")
+		}
+		tata.SetReviewAccount(tata.ReviewAccount{
+			Enabled: g.Cfg().MustGet(ctx, "review.enabled").Bool(),
+			Email:   g.Cfg().MustGet(ctx, "review.email").String(),
+			Code:    g.Cfg().MustGet(ctx, "review.code").String(),
+		})
+		if err = store.EnsureReviewUser(ctx); err != nil {
+			return err
+		}
+		if g.Cfg().MustGet(ctx, "review.enabled").Bool() {
+			g.Log().Infof(ctx, "review account enabled email=%s", strings.ToLower(strings.TrimSpace(g.Cfg().MustGet(ctx, "review.email").String())))
+		} else {
+			g.Log().Info(ctx, "review account disabled")
 		}
 		app.WeChat = tata.NewWeChatClient(tata.WeChatConfig{
 			Enabled:   g.Cfg().MustGet(ctx, "wechat.enabled").Bool(),
@@ -130,14 +180,31 @@ var Main = gcmd.Command{
 			g.Log().Info(ctx, "getui push disabled (unconfigured); only in-app messages stored")
 		}
 		if _, err = g.Redis().Do(ctx, "PING"); err != nil {
-			app.KV = tata.MemoryKV()
-			g.Log().Warningf(ctx, "redis unavailable, generation lock and email codes stay in-process: %v", err)
+			g.Log().Warningf(ctx, "redis unavailable, email codes and login sessions are disabled: %v", err)
 		} else {
 			r := tata.RedisFromFrame()
 			app.Redis = r
 			app.KV = r
 			g.Log().Info(ctx, "redis lock enabled")
 		}
+		go func() {
+			n, berr := app.BackfillRegisterRegions(context.Background())
+			if berr != nil {
+				g.Log().Warningf(ctx, "region backfill: %v", berr)
+				return
+			}
+			g.Log().Infof(ctx, "region backfill resolved %d", n)
+		}()
+		go func() {
+			n, berr := app.ResumeYearlyJobs(context.Background())
+			if berr != nil {
+				g.Log().Warningf(ctx, "yearly job resume: %v", berr)
+				return
+			}
+			if n > 0 {
+				g.Log().Infof(ctx, "resumed %d yearly jobs", n)
+			}
+		}()
 		s := g.Server()
 		app.Bind(s)
 		g.Log().Info(ctx, "admin http://127.0.0.1:8080/admin  vben http://127.0.0.1:5666/")

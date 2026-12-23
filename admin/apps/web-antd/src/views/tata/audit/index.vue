@@ -5,10 +5,12 @@ import { onMounted, ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
 
-import { Button, Input, Space, Table, message } from 'ant-design-vue';
+import { Button, DatePicker, Input, Space, Table, message } from 'ant-design-vue';
+import dayjs from 'dayjs';
 
 import { downloadAdminCSV, listAudit } from '#/api/tata';
 
+import { formatChinaTime } from '../format-china-time';
 import { useTataLookups } from '../use-tata-lookups';
 
 const rows = ref<AuditRow[]>([]);
@@ -18,13 +20,17 @@ const pageSize = ref(20);
 const operatorId = ref('');
 const action = ref('');
 const objectType = ref('');
+const range = ref<[dayjs.Dayjs, dayjs.Dayjs] | undefined>(undefined);
 const { loadLookups, operatorLabel } = useTataLookups();
 
 function queryParams() {
+  const [from, to] = range.value ?? [];
   return {
     operator_id: operatorId.value.trim() || undefined,
     action: action.value.trim() || undefined,
     object_type: objectType.value.trim() || undefined,
+    from: from?.format('YYYY-MM-DD'),
+    to: to?.format('YYYY-MM-DD'),
     limit: pageSize.value,
     offset: (page.value - 1) * pageSize.value,
   };
@@ -45,7 +51,7 @@ async function exportCSV() {
     sp.set(k, String(v));
   });
   const qs = sp.toString();
-  await downloadAdminCSV(`/audit/export${qs ? `?${qs}` : ''}`, 'audit.csv');
+  await downloadAdminCSV(`/audit/export${qs ? `?${qs}&` : '?'}format=xlsx`, 'audit.xlsx');
   message.success('已导出');
 }
 
@@ -58,6 +64,7 @@ onMounted(load);
       <Input v-model:value="operatorId" placeholder="操作员 ID" style="max-width: 140px" />
       <Input v-model:value="action" placeholder="动作" style="max-width: 140px" />
       <Input v-model:value="objectType" placeholder="对象类型" style="max-width: 160px" />
+      <DatePicker.RangePicker v-model:value="range" />
       <Space>
         <Button
           type="primary"
@@ -70,7 +77,7 @@ onMounted(load);
         >
           查询
         </Button>
-        <Button @click="exportCSV">导出 CSV</Button>
+        <Button @click="exportCSV">导出 Excel</Button>
       </Space>
     </div>
     <Table
@@ -98,7 +105,10 @@ onMounted(load);
       :locale="{ emptyText: '暂无审计记录' }"
     >
       <template #bodyCell="{ column, record }">
-        <template v-if="column.dataIndex === 'operator_id'">
+        <template v-if="column.dataIndex === 'created_at'">
+          {{ formatChinaTime(record.created_at) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'operator_id'">
           {{ operatorLabel(record.operator_id) }}
         </template>
       </template>

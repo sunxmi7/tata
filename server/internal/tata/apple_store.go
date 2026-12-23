@@ -35,11 +35,11 @@ const (
 	iapStatusFailed   = "failed"
 	iapStatusRefunded = "refunded"
 
-	iapAuthorityAPI    = "app_store_api"
-	iapAuthorityLocal  = "local_legacy"
-	iapEnvSandbox      = "Sandbox"
-	iapEnvProduction   = "Production"
-	iapSourceCreate    = "create"
+	iapAuthorityAPI   = "app_store_api"
+	iapAuthorityLocal = "local_legacy"
+	iapEnvSandbox     = "Sandbox"
+	iapEnvProduction  = "Production"
+	iapSourceCreate   = "create"
 )
 
 // AppleIAPConfig 对应 config.yaml 的 apple.iap。勿提交真实密钥。
@@ -53,7 +53,7 @@ type AppleIAPConfig struct {
 	SharedSecret           string // 旧 verifyReceipt shared secret
 	ExcludeOldTransactions bool
 	RealVerify             bool // true 时 app_store 必须走 Server API
-	PreferSandbox          bool // 联调优先打 sandbox host；否则 production 失败再回落 sandbox
+	PreferSandbox          bool // true：沙箱优先，交易不存在再打正式。false：只打正式地址
 }
 
 type appleStoreTxn struct {
@@ -66,6 +66,8 @@ type appleStoreTxn struct {
 	ExpiresDate           *time.Time
 	RevocationDate        *time.Time
 	Type                  string
+	TransactionReason     string
+	AppAccountToken       string
 	RawPayload            map[string]any
 }
 
@@ -150,16 +152,15 @@ func (c *AppleStoreClient) GetTransaction(ctx context.Context, transactionID, en
 }
 
 func appleStoreHosts(hint string, preferSandbox bool) []string {
+	if !preferSandbox {
+		return []string{appleStoreProdBase}
+	}
 	hint = strings.TrimSpace(hint)
 	switch {
-	case strings.EqualFold(hint, iapEnvSandbox) || strings.EqualFold(hint, "sandbox"):
-		return []string{appleStoreSandboxBase, appleStoreProdBase}
 	case strings.EqualFold(hint, iapEnvProduction) || strings.EqualFold(hint, "production"):
 		return []string{appleStoreProdBase, appleStoreSandboxBase}
-	case preferSandbox:
-		return []string{appleStoreSandboxBase, appleStoreProdBase}
 	default:
-		return []string{appleStoreProdBase, appleStoreSandboxBase}
+		return []string{appleStoreSandboxBase, appleStoreProdBase}
 	}
 }
 
@@ -277,6 +278,8 @@ func decodeAppleSignedTransaction(jws string) (*appleStoreTxn, error) {
 	txn.BundleID = stringField(raw, "bundleId")
 	txn.Environment = stringField(raw, "environment")
 	txn.Type = stringField(raw, "type")
+	txn.TransactionReason = stringField(raw, "transactionReason")
+	txn.AppAccountToken = stringField(raw, "appAccountToken")
 	if ms, ok := int64Field(raw, "purchaseDate"); ok {
 		txn.PurchaseDate = time.UnixMilli(ms).UTC()
 	}

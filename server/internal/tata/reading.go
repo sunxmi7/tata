@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -191,6 +192,47 @@ func (a *App) adminRetry(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// adminTakedownReading 把一条占卜从 App 端下线，并在同一事务写入审计。
+// 下线复用 deleted_at，App 列表和详情已有的删除判断会把它挡住。
+func (a *App) adminTakedownReading(w http.ResponseWriter, r *http.Request) error {
+	act, err := a.adminActor(r, true)
+	if err != nil {
+		return err
+	}
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	tx, err := a.Store.Begin(r.Context())
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(r.Context())
+	var found int64
+	err = tx.QueryRow(r.Context(), `SELECT id FROM readings WHERE id=$1`, id).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return biz("记录不存在")
+	}
+	if err != nil {
+		return err
+	}
+	tag, err := tx.Exec(r.Context(), `UPDATE readings SET deleted_at=now(), updated_at=now() WHERE id=$1 AND deleted_at IS NULL`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return biz("记录已下线")
+	}
+	if err := writeAudit(r.Context(), tx.Exec, act.id, "takedown", "reading", fmtID(id), "", "operator"); err != nil {
+		return err
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		return err
+	}
+	writeOK(w, true)
+	return nil
+}
+
 func (a *App) adminLedger(w http.ResponseWriter, r *http.Request) error {
 	if _, err := a.adminActor(r, false); err != nil {
 		return err
@@ -252,22 +294,32 @@ func (a *App) appLogin(w http.ResponseWriter, r *http.Request) {
 		InviteCode   string `json:"invite_code"`
 		InviteSource string `json:"invite_source"`
 		DeviceID     string `json:"device_id"`
+		Platform     string `json:"platform"`
+	}
+	fail := func(account, msg string) {
+		a.recordAuth(r.Context(), "app_user", 0, "login_fail", account, msg)
+		log.Printf("login fail method=email trace=%s ip=%s reason=%s", traceFrom(r.Context()), ipFrom(r.Context()), msg)
+		writeErr(w, r, http.StatusOK, msg)
 	}
 	if err := decode(r, &req); err != nil {
-		writeErr(w, r, http.StatusOK, "请求字段不正确")
+		fail("", "请求字段不正确")
 		return
 	}
 	if req.Email == "" || req.Code == "" {
-		writeErr(w, r, http.StatusOK, "邮箱和验证码必填")
+		fail(normalizeEmail(req.Email), "邮箱和验证码必填")
 		return
 	}
 	email := normalizeEmail(req.Email)
 	if !validLoginEmail(email) {
-		writeErr(w, r, http.StatusOK, "邮箱不正确")
+		fail(email, "邮箱不正确")
+		return
+	}
+	if err := a.releaseReviewIdentity(r.Context(), email); err != nil {
+		fail(email, "邮箱登录失败")
 		return
 	}
 	if err := a.matchEmailCode(r.Context(), "login", email, req.Code); err != nil {
-		writeErr(w, r, http.StatusOK, err.Error())
+		fail(email, err.Error())
 		return
 	}
 	var id int64
@@ -276,44 +328,50 @@ func (a *App) appLogin(w http.ResponseWriter, r *http.Request) {
 	err := a.Store.QueryRow(r.Context(), `SELECT id, cancelled_at FROM app_users WHERE lower(email)=lower($1) AND merged_into IS NULL`, email).Scan(&id, &cancelled)
 	if errors.Is(err, sql.ErrNoRows) {
 		if a.claimed(r, "email", email) {
-			writeErr(w, r, http.StatusOK, "该邮箱已注销，不能重复注册")
+			fail(email, "该邮箱已注销，不能重复注册")
 			return
 		}
 		err = a.Store.QueryRow(r.Context(), `INSERT INTO app_users(email) VALUES ($1) RETURNING id`, email).Scan(&id)
 		if err != nil {
 			err = a.Store.QueryRow(r.Context(), `SELECT id, cancelled_at FROM app_users WHERE lower(email)=lower($1) AND merged_into IS NULL`, email).Scan(&id, &cancelled)
 			if err != nil {
-				writeErr(w, r, http.StatusOK, "邮箱登录失败")
+				fail(email, "邮箱登录失败")
 				return
 			}
 		} else {
 			created = true
 		}
 	} else if err != nil {
-		writeErr(w, r, http.StatusOK, "邮箱登录失败")
+		fail(email, "邮箱登录失败")
 		return
 	}
 	if cancelled != nil {
-		writeErr(w, r, http.StatusOK, "账号已注销")
+		fail(email, "账号已注销")
 		return
 	}
 	if err := a.rememberLoginDevice(r.Context(), id, req.DeviceID); err != nil {
-		writeErr(w, r, http.StatusOK, "注册赠送记录失败")
+		fail(email, "注册赠送记录失败")
 		return
 	}
 	if err := a.finishRegistration(r.Context(), id, created); err != nil {
-		writeErr(w, r, http.StatusOK, "注册赠送记录失败")
+		fail(email, "注册赠送记录失败")
 		return
 	}
 	a.captureRegisterIP(r, id, created)
+	a.captureRegisterPlatform(r, id, created, req.Platform)
 	a.ensureProfileDefaults(r.Context(), id)
 	a.consumeEmailCode(r.Context(), "login", email)
 	a.attachDeviceReadings(r.Context(), id, req.DeviceID)
 	a.attachDeviceProfileDraft(r.Context(), id, req.DeviceID)
 	a.applyDeviceForfeit(r.Context(), id, req.DeviceID)
 	a.bindInvite(r.Context(), id, req.DeviceID, req.InviteCode, req.InviteSource)
-	access, _ := a.signAccess("app", id, "")
+	access, err := a.issueAppAccess(r.Context(), id, "email")
+	if err != nil {
+		fail(email, "内部错误")
+		return
+	}
 	settled := a.settleQuestionStart(r, id)
+	a.recordAuth(r.Context(), "app_user", id, "login", fmtID(id), "email")
 	writeOK(w, map[string]any{"accessToken": access, "id": id, "login": "email", "reward_consumed": settled, "needs_confirm": false})
 }
 
@@ -503,13 +561,13 @@ func (a *App) appSpreads(w http.ResponseWriter, r *http.Request) error {
 			continue
 		}
 		grouped[zone] = append(grouped[zone], map[string]any{
-			"id": id, "name": T(r.Context(), name), "name_en": nameEN, "description": T(r.Context(), desc), "card_count": count,
+			"id": id, "name": localizedSpreadName(r.Context(), name, nameEN), "name_en": nameEN, "description": T(r.Context(), desc), "card_count": count,
 			"positions": localizeJSONFields(r.Context(), json.RawMessage(pos), "name", "meaning"),
 			"charged":   charged, "recommended": recommended, "thumbnail": absoluteAssetURL(r, deckPreviewURL(thumb)),
-			"theme_key": themeKey, "theme_title": themeTitle, "theme_subtitle": themeSub,
-			"short_sentence": short,
-			"depth_group":    depth, "depth_label": depthLabel(depth),
-			"category": zone, "category_label": zoneLabel,
+			"theme_key": themeKey, "theme_title": T(r.Context(), themeTitle), "theme_subtitle": T(r.Context(), themeSub),
+			"short_sentence": T(r.Context(), short),
+			"depth_group":    depth, "depth_label": T(r.Context(), depthLabel(depth)),
+			"category": zone, "category_label": T(r.Context(), zoneLabel),
 			"quota_cost": quotaCostValue(quota), "price_ledger": quotaLedger(quota),
 		})
 	}
@@ -526,7 +584,7 @@ func (a *App) appSpreads(w http.ResponseWriter, r *http.Request) error {
 			spreads = []map[string]any{}
 		}
 		groups = append(groups, map[string]any{
-			"category": zone.key, "category_label": zone.label, "title": zone.label,
+			"category": zone.key, "category_label": T(r.Context(), zone.label), "title": T(r.Context(), zone.label),
 			"spreads": spreads,
 		})
 	}
@@ -536,8 +594,19 @@ func (a *App) appSpreads(w http.ResponseWriter, r *http.Request) error {
 
 func (a *App) appBanners(w http.ResponseWriter, r *http.Request) error {
 	now := time.Now()
-	rows, err := a.Store.Query(r.Context(), `SELECT id, copy, start_at, end_at, priority, target, enabled, COALESCE(image_url,''), COALESCE(frequency,'every_enter')
-		FROM banners WHERE enabled=true AND start_at<=$1 AND end_at>$1 ORDER BY priority DESC, id DESC`, now)
+	rows, err := a.Store.Query(r.Context(), `SELECT b.id, b.copy, b.start_at, b.end_at, b.priority, b.target, b.enabled,
+		CASE WHEN b.campaign_id<>'' THEN COALESCE(c.image_url,'') ELSE COALESCE(b.image_url,'') END,
+		COALESCE(b.frequency,'every_enter'), COALESCE(b.daily_times,1), COALESCE(b.campaign_id,''),
+		COALESCE(b.button_zh_hant,''), COALESCE(b.button_en,''), COALESCE(b.button_ja,''), COALESCE(b.button_ko,''),
+		COALESCE(c.jump_type,''), COALESCE(c.web_url,''), COALESCE(c.ios_page,''), COALESCE(c.android_page,'')
+		FROM banners b
+		LEFT JOIN campaigns c ON c.campaign_id=b.campaign_id
+		WHERE b.enabled=true AND b.start_at<=$1 AND b.end_at>$1
+		AND (b.campaign_id='' OR (
+			c.placement='home_popup' AND c.enabled=true AND c.status='ongoing'
+			AND (c.start_at IS NULL OR c.start_at<=$1) AND (c.end_at IS NULL OR c.end_at>$1)
+		))
+		ORDER BY b.priority DESC, b.id DESC`, now)
 	if err != nil {
 		return err
 	}
@@ -586,6 +655,10 @@ func (a *App) appQuota(w http.ResponseWriter, r *http.Request) error {
 		if err := a.Store.ensureRegistrationGift(r.Context(), uid); err != nil {
 			return err
 		}
+		// Drop leftover quota once membership has ended, including a trial that just passed 72 hours.
+		if err := expireQuotaLots(r.Context(), a.Store, uid); err != nil {
+			return err
+		}
 		memberKind, memberExp, memberAuto, member, err = loadActiveMembership(r.Context(), a.Store, uid)
 		if err != nil {
 			return err
@@ -607,6 +680,17 @@ func (a *App) appQuota(w http.ResponseWriter, r *http.Request) error {
 	if followupReady {
 		followup = followupLimit
 	}
+	review := false
+	if uid > 0 {
+		review, err = isReviewUser(r.Context(), a.Store, uid)
+		if err != nil {
+			return err
+		}
+		if review {
+			subPrompt = false
+			followup = nil
+		}
+	}
 	out := map[string]any{
 		"cycle":                        cycle,
 		"is_member":                    member,
@@ -627,16 +711,13 @@ func (a *App) appQuota(w http.ResponseWriter, r *http.Request) error {
 		out["registration_gift"] = gift
 	}
 	if member {
-		label := "月度会员"
-		if memberKind == "year" {
-			label = "年度会员"
-		}
-		if qerr := expireQuotaLots(r.Context(), a.Store, uid); qerr != nil {
-			return qerr
-		}
+		label := membershipTypeLabel(memberKind)
 		quota, total, qerr := loadQuotaProgress(r.Context(), a.Store, uid)
 		if qerr != nil {
 			return qerr
+		}
+		if review {
+			quota, total = reviewQuotaSnapshot()
 		}
 		out["membership"] = map[string]any{
 			"sku_kind": memberKind, "status": "active", "expires_at": memberExp,
@@ -647,22 +728,30 @@ func (a *App) appQuota(w http.ResponseWriter, r *http.Request) error {
 		out["quota_remaining"] = quota
 		out["balance"] = quota
 		out["quota_total"] = total
+		out["quota_percent"] = quotaPercent(quota, total)
+		packQuota, perr := loadPeriodPackQuota(r.Context(), a.Store, uid)
+		if perr != nil {
+			return perr
+		}
+		// Energy card reads the level and this period's pack total.
+		// Numeric progress fields stay for older clients and other screens.
+		putEnergyCard(r.Context(), out, quota, total, packQuota)
 		out["priority"] = T(r.Context(), "会员统一额度")
 	} else {
 		var invited int
 		if uid > 0 {
 			_ = a.Store.QueryRow(r.Context(), `SELECT count(*) FROM invite_rewards WHERE inviter_id=$1`, uid).Scan(&invited)
 		}
-		dailyRemaining, derr := loadDailyFreeRemaining(r.Context(), a.Store, uid, cycle)
+		dailyRemaining, derr := loadSpendableFreeRemaining(r.Context(), a.Store, uid)
 		if derr != nil {
 			return derr
 		}
-		// Always emit the key as a JSON number (including 0). map[string]any
-		// has no omitempty, so exhausted days stay visible to App.
+		// App still reads this one field. It is the usable registration gift,
+		// invite balance, and leftover redeem counts added together.
 		out["daily_free_remaining"] = dailyRemaining
 		out["invite_remaining"] = inviteRemaining
 		out["invite_count"] = invited
-		out["max_invites"] = inviteMaxPeople
+		out["max_invites"] = a.inviteMaxPeople()
 		out["admin_grant_free_remaining"] = adminGrantRemaining
 		out["priority"] = T(r.Context(), "注册赠送 → 邀请奖励 → 兑换免费次数")
 	}
@@ -870,6 +959,9 @@ func (a *App) createNormal(ctx context.Context, uid int64, question, kind string
 			return nil, err
 		}
 	}
+	if onboard {
+		bindOnboardingReading(ctx, tx, uid, id, boundDevice)
+	}
 	if drawMode == "numerology" {
 		if err := storeNumerologyMap(ctx, tx, id); err != nil {
 			return nil, err
@@ -958,6 +1050,7 @@ func (a *App) prepareOnboard(ctx context.Context, tx Tx, uid int64, kind, device
 }
 
 func openOnboardReading(ctx context.Context, ex rowQuery, readingID, uid int64) (bool, error) {
+	// 只有新注册且资格还在的引导解读才跳过扣费。老账号换设备这条为 false，解读前改扣免费次数。
 	if readingID <= 0 || uid <= 0 {
 		return false, nil
 	}
@@ -1066,7 +1159,22 @@ func (a *App) appSelectSpread(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		if already {
-			return biz("抽牌方式已锁定")
+			// Heal drafts that were false-locked by rewrite/followup token billing
+			// marking quota_settled before any play charge existed.
+			var hasPlay, reward, daily bool
+			if err := a.Store.QueryRow(r.Context(), `SELECT
+				EXISTS(SELECT 1 FROM quota_charges WHERE reading_id=$1 AND charge_key=$2),
+				reward_consumed, quota_consumed
+				FROM readings WHERE id=$1`, id, chargeKeyPlay).Scan(&hasPlay, &reward, &daily); err != nil {
+				return err
+			}
+			if hasPlay || reward || daily {
+				return biz("抽牌方式已锁定")
+			}
+			if _, err := a.Store.Exec(r.Context(), `UPDATE readings SET quota_settled=false, updated_at=now()
+				WHERE id=$1 AND status='QUESTION_CREATED' AND deleted_at IS NULL`, id); err != nil {
+				return err
+			}
 		}
 	}
 	if kind == "normal" && resolved == "" && uid > 0 {
@@ -1149,7 +1257,8 @@ func (a *App) fixNumerologyCards(ctx context.Context, id int64, numbers []int, p
 	if err != nil {
 		return err
 	}
-	tag, err := a.Store.Exec(ctx, `UPDATE readings SET cards=$1, status='CARDS_FIXED', updated_at=now() WHERE id=$2 AND status IN ('SPREAD_SELECTED','SHUFFLING','CUTTING') AND deleted_at IS NULL`, mustJSON(cards), id)
+	deck := a.deckForReading(ctx, id)
+	tag, err := a.Store.Exec(ctx, `UPDATE readings SET cards=$1, deck_code=CASE WHEN deck_code<>'' THEN deck_code ELSE $2 END, status='CARDS_FIXED', updated_at=now() WHERE id=$3 AND status IN ('SPREAD_SELECTED','SHUFFLING','CUTTING') AND deleted_at IS NULL`, mustJSON(cards), deck, id)
 	if err != nil {
 		return err
 	}
@@ -1245,7 +1354,8 @@ func (a *App) appRedraw(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	cards = append(cards, added[0])
-	if _, err := a.Store.Exec(r.Context(), `UPDATE readings SET cards=$1, updated_at=now() WHERE id=$2 AND status='CARDS_FIXED' AND numerology_map=$3`, mustJSON(cards), id, mapRaw); err != nil {
+	deck := a.deckForReading(r.Context(), id)
+	if _, err := a.Store.Exec(r.Context(), `UPDATE readings SET cards=$1, deck_code=CASE WHEN deck_code<>'' THEN deck_code ELSE $2 END, updated_at=now() WHERE id=$3 AND status='CARDS_FIXED' AND numerology_map=$4`, mustJSON(cards), deck, id, mapRaw); err != nil {
 		return err
 	}
 	item, err := a.loadReadingAbs(r.Context(), r, id)
@@ -1299,11 +1409,12 @@ func (a *App) acceptClientCards(ctx context.Context, id, spreadID int64, cards [
 			cards[i].PositionName = positions[i].Name
 		}
 	}
-	tag, err := a.Store.Exec(ctx, `UPDATE readings SET spread_id=$1, spread_name=(SELECT name FROM spreads WHERE id=$1), cards=$2, status='CARDS_FIXED',
+	deck := a.deckForReading(ctx, id)
+	tag, err := a.Store.Exec(ctx, `UPDATE readings SET spread_id=$1, spread_name=(SELECT name FROM spreads WHERE id=$1), cards=$2, deck_code=CASE WHEN deck_code<>'' THEN deck_code ELSE $3 END, status='CARDS_FIXED',
 		spread_selection=CASE WHEN (SELECT recommended FROM spreads WHERE id=$1) THEN 'system_recommendation' ELSE 'manual_selection' END,
 		updated_at=now()
-		WHERE id=$3 AND status IN ('QUESTION_CREATED','SPREAD_SELECTED','SHUFFLING','CUTTING') AND deleted_at IS NULL`,
-		spreadID, mustJSON(cards), id)
+		WHERE id=$4 AND status IN ('QUESTION_CREATED','SPREAD_SELECTED','SHUFFLING','CUTTING') AND deleted_at IS NULL`,
+		spreadID, mustJSON(cards), deck, id)
 	if err != nil {
 		return err
 	}
@@ -1443,6 +1554,9 @@ func (a *App) appListReadings(w http.ResponseWriter, r *http.Request) error {
 	if err := a.fillThemeKeyFromSpread(r.Context(), items...); err != nil {
 		return err
 	}
+	if err := a.retargetHiddenSpreads(r.Context(), items...); err != nil {
+		return err
+	}
 	today := ""
 	if uid > 0 {
 		today = a.userCycle(r, uid)
@@ -1489,6 +1603,11 @@ func (a *App) appGetReading(w http.ResponseWriter, r *http.Request) error {
 	}
 	item, err := a.loadReadingAbs(r.Context(), r, id)
 	if err != nil {
+		return err
+	}
+	// History reopen only. Select and interpret keep the spread just submitted,
+	// so a custom quota on that spread is not replaced before billing.
+	if err := a.retargetHiddenSpreads(r.Context(), item); err != nil {
 		return err
 	}
 	if err := a.attachPendingRedraw(r.Context(), id, item); err != nil {
@@ -1542,7 +1661,7 @@ func (a *App) withPendingNumerologyGuide(r *http.Request, id int64, item map[str
 		LEFT JOIN spreads s ON s.id=r.spread_id WHERE r.id=$1`, id).Scan(&cardCount); err != nil || cardCount <= 0 {
 		return messages
 	}
-	return append(messages, numerologyGuide(cardCount))
+	return append(messages, numerologyGuide(r.Context(), cardCount))
 }
 
 func readingHasLockedCards(raw any) bool {
@@ -1585,8 +1704,21 @@ func (a *App) appDeleteReading(w http.ResponseWriter, r *http.Request) error {
 	if err := a.ownReading(r.Context(), id, uid, ""); err != nil {
 		return err
 	}
-	_, err = a.Store.Exec(r.Context(), `UPDATE readings SET deleted_at=now(), updated_at=now() WHERE id=$1 AND deleted_at IS NULL`, id)
+	tx, err := a.Store.Begin(r.Context())
 	if err != nil {
+		return err
+	}
+	defer tx.Rollback(r.Context())
+	tag, err := tx.Exec(r.Context(), `UPDATE readings SET deleted_at=now(), updated_at=now() WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL`, id, uid)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() > 0 {
+		if err := writeAudit(r.Context(), tx.Exec, uid, "delete", "reading", fmtID(id), "", "app_user"); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(r.Context()); err != nil {
 		return err
 	}
 	writeOK(w, true)
@@ -1747,8 +1879,9 @@ func (a *App) openDaily(w http.ResponseWriter, r *http.Request, stream bool) (id
 			return 0, target, drawDate, targetDate, nil, false, err
 		}
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE readings SET cards=$1, status='CARDS_FIXED', question=$2, business_date=$3, target_date=$4, updated_at=now() WHERE id=$5`,
-		mustJSON(cards), question, drawDate, targetDate, id); err != nil {
+	deck := a.readingDeckCode(r.Context(), uid)
+	if _, err := tx.Exec(r.Context(), `UPDATE readings SET cards=$1, status='CARDS_FIXED', question=$2, business_date=$3, target_date=$4, deck_code=CASE WHEN deck_code<>'' THEN deck_code ELSE $5 END, updated_at=now() WHERE id=$6`,
+		mustJSON(cards), question, drawDate, targetDate, deck, id); err != nil {
 		return 0, target, drawDate, targetDate, nil, false, err
 	}
 	if err := tx.Commit(r.Context()); err != nil {

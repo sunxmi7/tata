@@ -3,8 +3,70 @@ package tata
 import (
 	"fmt"
 	"net/http"
+	"sort"
+	"strings"
 	"testing"
 )
+
+func assertRandomFallbackPair(t *testing.T, items []any) {
+	t.Helper()
+	if len(items) != 2 {
+		t.Fatalf("want 2 fallback spreads: %#v", items)
+	}
+	first := items[0].(map[string]any)
+	second := items[1].(map[string]any)
+	if first["recommended"] != true || second["recommended"] != false {
+		t.Fatalf("fallback badge: %#v %#v", first, second)
+	}
+	basic, multi := false, false
+	for _, raw := range items {
+		count, _ := raw.(map[string]any)["card_count"].(float64)
+		switch {
+		case count >= 1 && count <= 3:
+			basic = true
+		case count >= 4:
+			multi = true
+		}
+	}
+	if !basic || !multi {
+		t.Fatalf("fallback should cover both zones: %#v", items)
+	}
+}
+
+func pairKey(items []any) string {
+	names := make([]string, 0, len(items))
+	for _, raw := range items {
+		name, _ := raw.(map[string]any)["name"].(string)
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return strings.Join(names, "|")
+}
+
+func TestFillUnmatchedZonesVariesByQuestion(t *testing.T) {
+	rows := make([]dbSpreadRow, 0, len(ordinarySpreadSeeds()))
+	for i, item := range ordinarySpreadSeeds() {
+		rows = append(rows, dbSpreadRow{ID: int64(i + 1), Name: item.Name, Count: item.Cards, Depth: item.Group})
+	}
+	empty := matchCandidate{}
+	basic, multi := fillUnmatchedZones(rows, empty, empty, "最近运势如何")
+	againBasic, againMulti := fillUnmatchedZones(rows, empty, empty, "最近运势如何")
+	if basic.row.ID != againBasic.row.ID || multi.row.ID != againMulti.row.ID {
+		t.Fatal("same question should be stable")
+	}
+	if !inReadingZone(basic.row.Count, zoneBasic) || !inReadingZone(multi.row.Count, zoneMulti) {
+		t.Fatalf("zones: %s %s", basic.row.Name, multi.row.Name)
+	}
+	otherBasic, otherMulti := fillUnmatchedZones(rows, empty, empty, "下周的整体运势")
+	if basic.row.ID == otherBasic.row.ID && multi.row.ID == otherMulti.row.ID {
+		t.Fatalf("different questions collapsed: %s / %s", basic.row.Name, multi.row.Name)
+	}
+	kept := matchCandidate{row: dbSpreadRow{ID: 99, Name: "六张关系牌阵", Count: 6, Depth: "advanced"}, zone: zoneMulti}
+	filled, stayed := fillUnmatchedZones(rows, empty, kept, "他对我是什么感觉")
+	if stayed.row.ID != 99 || !inReadingZone(filled.row.Count, zoneBasic) {
+		t.Fatalf("kept multi=%s filled basic=%s", stayed.row.Name, filled.row.Name)
+	}
+}
 
 func TestBuildQuestionMatchSnapshotHeuristics(t *testing.T) {
 	statusCases := []struct {
@@ -78,6 +140,93 @@ func TestSpreadMatchPicksByIntent(t *testing.T) {
 	}
 }
 
+func TestSpreadMatchPrefersListedSpreadOverAlias(t *testing.T) {
+	cfg := embeddedSpreadMatchConfig
+	snap := buildQuestionMatchSnapshot("接下来一个月，我的生活重心应该放在哪里？")
+	if snap.MainIntent != "I04A" || snap.MainStructure != "S02" {
+		t.Fatalf("snapshot: %#v", snap)
+	}
+	rows := []dbSpreadRow{
+		{ID: 1, Name: "时间流", Count: 3},
+		{ID: 9, Name: "过去·现在·未来", Count: 3, Depth: "quick"},
+		{ID: 8, Name: "简单十字牌阵", Count: 4, Depth: "advanced"},
+	}
+	best, status := cfg.match(snap, rows)
+	if status != matchStatusMatched || best.row.Name != "过去·现在·未来" {
+		t.Fatalf("alias won over catalog: status=%s name=%s", status, best.row.Name)
+	}
+	onlyAlias := []dbSpreadRow{{ID: 1, Name: "时间流", Count: 3}}
+	best, status = cfg.match(snap, onlyAlias)
+	if status != matchStatusMatched || best.row.Name != "时间流" {
+		t.Fatalf("sole alias: status=%s name=%s", status, best.row.Name)
+	}
+}
+
+func TestHistoryResumeRetargetsHiddenTimeFlow(t *testing.T) {
+	store, ts := newMergeServer(t)
+	token, _ := registerUser(t, ts, store, "hiddenspread")
+	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{
+		"question": "接下来一个月，我的生活重心应该放在哪里？", "type": "normal", "source": "preset",
+	})
+	rid := asID(reading["id"])
+	hidden := ensureTimeFlow(t, store)
+	var canon int64
+	if err := store.QueryRow(t.Context(), `SELECT id FROM spreads WHERE name='过去·现在·未来' AND theme_key='' AND depth_group<>'' AND enabled=true ORDER BY id LIMIT 1`).Scan(&canon); err != nil {
+		t.Fatal(err)
+	}
+	if hidden == canon {
+		t.Fatal("time flow and catalog spread collapsed")
+	}
+	selected := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/spread", rid), map[string]any{
+		"spread_id": hidden, "draw_mode": "normal",
+	})
+	if asID(selected["spread_id"]) != hidden {
+		t.Fatalf("select keeps the submitted spread, got %v", selected["spread_id"])
+	}
+	detail := listOne(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d", rid))
+	if asID(detail["spread_id"]) != canon {
+		t.Fatalf("detail spread_id=%v want %d", detail["spread_id"], canon)
+	}
+	var stored int64
+	if err := store.QueryRow(t.Context(), `SELECT spread_id FROM readings WHERE id=$1`, rid).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != canon {
+		t.Fatalf("stored spread_id=%d want %d", stored, canon)
+	}
+	found := false
+	for _, item := range appSpreadItems(t, ts, token) {
+		if asID(item["id"]) == canon {
+			found = true
+		}
+		if asID(item["id"]) == hidden {
+			t.Fatalf("alias leaked into GET /spreads: %#v", item)
+		}
+	}
+	if !found {
+		t.Fatal("catalog twin missing from GET /spreads")
+	}
+	if _, err := store.Exec(t.Context(), `UPDATE readings SET spread_id=$1, spread_name='时间流' WHERE id=$2`, hidden, rid); err != nil {
+		t.Fatal(err)
+	}
+	list := listOne(t, ts, token, "/api/app/v1/readings?limit=20")
+	items, _ := list["items"].([]any)
+	seen := false
+	for _, raw := range items {
+		row := raw.(map[string]any)
+		if asID(row["id"]) != rid {
+			continue
+		}
+		seen = true
+		if asID(row["spread_id"]) != canon {
+			t.Fatalf("list spread_id=%v", row["spread_id"])
+		}
+	}
+	if !seen {
+		t.Fatal("reading missing from history")
+	}
+}
+
 func TestMatchBothZonesRequiresBasicAndMulti(t *testing.T) {
 	cfg := embeddedSpreadMatchConfig
 	rows := []dbSpreadRow{
@@ -130,6 +279,7 @@ func TestSpreadMatchRejectsPendingRuntimeI11(t *testing.T) {
 
 func TestRecommendLocalMatchAPI(t *testing.T) {
 	store, ts := newMergeServer(t)
+	withoutDetectBinding(t, store)
 	token, _ := registerUser(t, ts, store, "spreadmatch")
 
 	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "我应该接受这份工作吗？", "type": "normal"})
@@ -155,14 +305,51 @@ func TestRecommendLocalMatchAPI(t *testing.T) {
 		t.Fatalf("reason: %#v", payload["reason"])
 	}
 
+	trend := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "接下来三个月，我的财务状况会有什么变化？", "type": "normal"})
+	trendRec := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/recommend", asID(trend["id"])), map[string]any{})
+	trendItems, _ := trendRec["recommended_spreads"].([]any)
+	if trendRec["match_status"] != matchStatusMatched || trendRec["main_intent"] != "I04A" || len(trendItems) != 2 {
+		t.Fatalf("finance trend recommend: %#v", trendRec)
+	}
+	trendBadge, trendOther := trendItems[0].(map[string]any), trendItems[1].(map[string]any)
+	if trendBadge["recommended"] != true || trendOther["recommended"] != false {
+		t.Fatalf("trend should badge one spread: %#v %#v", trendBadge, trendOther)
+	}
+	if trendBadge["category"] == trendOther["category"] {
+		t.Fatalf("trend zones should differ: %#v %#v", trendBadge, trendOther)
+	}
+
 	broad := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "最近运势如何", "type": "normal"})
 	broadRec := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/recommend", asID(broad["id"])), map[string]any{})
 	if broadRec["match_status"] != matchStatusInputNotMatchable {
 		t.Fatalf("broad should be INPUT_NOT_MATCHABLE: %#v", broadRec)
 	}
-	if items, _ := broadRec["recommended_spreads"].([]any); len(items) != 0 {
-		t.Fatalf("broad must not fabricate recommend: %#v", broadRec)
+	broadItems, _ := broadRec["recommended_spreads"].([]any)
+	assertRandomFallbackPair(t, broadItems)
+	again := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/recommend", asID(broad["id"])), map[string]any{})
+	againItems, _ := again["recommended_spreads"].([]any)
+	if pairKey(againItems) != pairKey(broadItems) {
+		t.Fatalf("same question should stay stable: %#v vs %#v", broadItems, againItems)
 	}
+
+	week := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "下周的整体运势", "type": "normal"})
+	weekRec := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/recommend", asID(week["id"])), map[string]any{})
+	if weekRec["match_status"] != matchStatusInputNotMatchable {
+		t.Fatalf("week fortune should stay broad: %#v", weekRec["match_status"])
+	}
+	weekItems, _ := weekRec["recommended_spreads"].([]any)
+	assertRandomFallbackPair(t, weekItems)
+	if pairKey(weekItems) == pairKey(broadItems) {
+		t.Fatalf("different questions collapsed to the same pair: %#v", weekItems)
+	}
+
+	untyped := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "我最近的工作怎么样？", "type": "normal"})
+	untypedRec := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/recommend", asID(untyped["id"])), map[string]any{})
+	if untypedRec["detection_status"] != detectionStatusSpecific || untypedRec["main_intent"] != "" {
+		t.Fatalf("keyword miss should not pretend I01: %#v", untypedRec)
+	}
+	untypedItems, _ := untypedRec["recommended_spreads"].([]any)
+	assertRandomFallbackPair(t, untypedItems)
 
 	invalid := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "????", "type": "normal"})
 	invalidRec := create(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/recommend", asID(invalid["id"])), map[string]any{})
@@ -172,21 +359,18 @@ func TestRecommendLocalMatchAPI(t *testing.T) {
 	_ = http.StatusOK
 }
 
-func TestSpreadChoicesBroadClearsRecommended(t *testing.T) {
+func TestSpreadChoicesBroadUsesFallbackPair(t *testing.T) {
 	store, ts := newMergeServer(t)
+	withoutDetectBinding(t, store)
 	token, _ := registerUser(t, ts, store, "choicesfallback")
-	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "最近运势如何", "type": "normal"})
+	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "下周的整体运势", "type": "normal"})
 	choices := listOne(t, ts, token, fmt.Sprintf("/api/app/v1/readings/%d/spread-choices", asID(reading["id"])))
 	msgs, _ := choices["messages"].([]any)
 	spreads, _ := msgs[0].(map[string]any)["spreads"].([]any)
-	if len(spreads) < 2 {
-		t.Fatalf("broad should keep full catalog for manual pick: %#v", spreads)
+	if len(spreads) != 2 {
+		t.Fatalf("broad choices should be the fallback pair: %#v", spreads)
 	}
-	for _, raw := range spreads {
-		if raw.(map[string]any)["recommended"] == true {
-			t.Fatalf("broad must not show 推荐牌阵 badge: %#v", spreads)
-		}
-	}
+	assertRandomFallbackPair(t, spreads)
 }
 
 func TestExploreSpreadChoicesUsesThemeSpreads(t *testing.T) {

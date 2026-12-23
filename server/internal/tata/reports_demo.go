@@ -1,6 +1,8 @@
 package tata
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -31,6 +33,26 @@ func reportsDemoMode(r *http.Request) string {
 	return ""
 }
 
+func localizeDemoMonthly(ctx context.Context, view map[string]any) map[string]any {
+	if view == nil {
+		return view
+	}
+	if title, _ := view["empty_title"].(string); title != "" {
+		view["empty_title"] = T(ctx, title)
+	}
+	if focus, ok := view["focus"].(map[string]any); ok {
+		for _, key := range []string{"text", "detail", "count_text"} {
+			if s, _ := focus[key].(string); s != "" {
+				focus[key] = localizeServerText(ctx, s)
+			}
+		}
+	}
+	if quote, _ := view["quote"].(string); quote != "" {
+		view["quote"] = quote
+	}
+	return view
+}
+
 func demoMonthlyReport(month, mode string, now time.Time) map[string]any {
 	if month == "" {
 		month = now.Format("2006-01")
@@ -59,20 +81,22 @@ func demoMonthlyReport(month, mode string, now time.Time) map[string]any {
 	if mode == "empty" {
 		return map[string]any{
 			"month": month, "status": "empty", "empty_title": "这个月还没有抽过牌",
-			"exploration_count": 0, "companion_days": 0, "focus_topics": []any{},
-			"quote": "", "quote_status": "pending", "saved": false, "saved_at": nil,
+			"exploration_count": 0, "companion_days": 0, "theme_count": 0,
+			"focus":        map[string]any{"state": "empty", "text": "", "detail": "", "count": 0},
+			"focus_topics": []any{},
+			"quote":        "", "quote_status": "pending", "saved": false, "saved_at": nil,
 			"months": months, "fields_confirmed": true, "content_invented": false,
 		}
 	}
 	return map[string]any{
 		"month": month, "status": "ready", "empty_title": "",
-		"exploration_count": 18, "companion_days": 12,
-		"focus_topics": []map[string]any{
-			{"title": "关系", "count": 7, "ratio": 0.39},
-			{"title": "职业方向", "count": 5, "ratio": 0.28},
-			{"title": "内心需求", "count": 4, "ratio": 0.22},
-			{"title": "身心关照", "count": 2, "ratio": 0.11},
+		"exploration_count": 18, "companion_days": 12, "theme_count": 4,
+		"focus": map[string]any{
+			"state": "focused", "text": "关系中的沟通",
+			"detail": "本月你多次围绕关系中的沟通进行探索。",
+			"count":  7, "count_text": "本月共7次相关探索",
 		},
+		"focus_topics":     []any{},
 		"quote":            "有连接，但现实推进不足——把期待说清楚，比反复猜测更有用。",
 		"quote_status":     "ready",
 		"saved":            true,
@@ -124,11 +148,12 @@ func demoYearlyReport(r *http.Request, year int, mode string) map[string]any {
 	}
 	base := map[string]any{
 		"year": year, "year_member_unlocks": true,
-		"unlock_price_minor": 2880, "unlock_price_currency": "CNY",
+		"unlock_price_minor": 1990, "unlock_price_currency": "CNY",
 		"content_status": "ready",
 		"theme":          bodies["theme"], "domain": bodies["domain"],
 		"rhythm": bodies["rhythm"], "action": bodies["action"],
 		"sections": sections, "fields_confirmed": true, "content_invented": false,
+		"intro": yearlyIntro(r.Context(), year),
 	}
 	if mode == "locked" {
 		base["unlocked"] = false
@@ -149,12 +174,38 @@ func demoYearlyReport(r *http.Request, year int, mode string) map[string]any {
 		base["fail_reason"] = nil
 		base["generated_at"] = nil
 		base["steps"] = []map[string]any{
-			{"key": "profile", "title": "填写基本信息", "done": false, "required": 0, "drawn": 0},
 			{"key": "rhythm", "title": "抽取十二宫牌阵", "done": false, "required": 12, "drawn": 0},
 			{"key": "domains", "title": "抽取四季牌阵", "done": false, "required": 4, "drawn": 0},
 			{"key": "generate", "title": "生成年度报告", "done": false, "required": 0, "drawn": 0},
 		}
+		base["theme_title"] = nil
+		base["theme_body"] = nil
+		base["keywords"] = nil
+		base["advice"] = nil
+		base["letter"] = nil
+		base["share_summary"] = nil
+		base["share_blessing"] = nil
+		base["energy"] = nil
 		return base
+	}
+	for i, card := range houses {
+		card["summary"] = "这一宫宜稳住节奏，再看下一步。"
+		if i == 9 {
+			card["summary"] = "稳中有进，累积将带来更大的突破。"
+		}
+	}
+	seasonCopy := []string{
+		"年初适合定下一个能开始的方向。",
+		"这一季宜把力气用在已经开始的事上。",
+		"这一季适合看看成果，并做必要调整。",
+		"年末适合收束，把这一年慢慢放稳。",
+	}
+	for i, card := range seasons {
+		if en, months, ok := seasonFace(card["position_name"].(string)); ok {
+			card["name_en"] = en
+			card["months"] = months
+		}
+		card["summary"] = seasonCopy[i]
 	}
 	report := "按已固定的十二宫与四季牌面解读如下。\n\n### 十二宫总览\n自我宫的愚者正位，提示这一年适合带着好奇开启新阶段。财富宫魔术师正位，强调资源需要主动组合。沟通宫女皇逆位，提醒表达与滋养可能失衡。家庭宫皇帝正位，适合整理生活根基。创造宫恋人正位，创作与选择都会更有温度。日常宫力量逆位，提示节奏容易被硬撑透支。伴侣宫隐者逆位，关系里可能回避深入沟通。深层宫死神正位，支持必要的告别与换挡。远行宫星星正位，视野与希望感会回来。事业宫战车正位，方向明确就适合推进。社群宫太阳正位，合作与曝光会带来正反馈。潜意识宫月亮逆位，适合把模糊不安摊开看清。\n\n### 四季节奏\n春·审判正位：适合复盘后重新出发。夏·命运之轮正位：机会窗口打开。秋·节制逆位：需要主动刹车。冬·世界正位：适合收束成果。\n\n### 总评与行动建议\n2026 更像「选择—验证—收束」的一年。关系与事业都不要只停在感觉层，把期待和下一周能做的一步写下来。"
 	acceptedAt := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339Nano)
@@ -177,10 +228,23 @@ func demoYearlyReport(r *http.Request, year int, mode string) map[string]any {
 	base["fail_reason"] = nil
 	base["generated_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 	base["steps"] = []map[string]any{
-		{"key": "profile", "title": "填写基本信息", "done": true, "required": 0, "drawn": 0},
 		{"key": "rhythm", "title": "抽取十二宫牌阵", "done": true, "required": 12, "drawn": 12},
 		{"key": "domains", "title": "抽取四季牌阵", "done": true, "required": 4, "drawn": 4},
 		{"key": "generate", "title": "生成年度报告", "done": true, "required": 0, "drawn": 0},
+	}
+	base["theme_title"] = "在变化中，找到平衡"
+	base["theme_body"] = "这一年，你将在观察与等待中，走向更清晰的选择。"
+	base["keywords"] = []string{"平衡", "成长", "新生"}
+	base["advice"] = []string{"把模糊的判断写成下一步能做的事。", "先看清这一季的节奏，再决定投入多少。"}
+	base["letter"] = map[string]any{
+		"paragraphs": []string{"这一年，你走过许多旅程，也更了解自己。", "愿你在变化中保持笃定，在日常中积蓄力量。"},
+		"sign":       fmt.Sprintf("TATA · %d", year),
+	}
+	base["share_summary"] = "这一年你在变化里慢慢看清自己，也更知道下一步该把力气放在哪里。"
+	base["share_blessing"] = "在整理与沉淀中，你重新找回了内在的秩序。"
+	base["energy"] = map[string]any{
+		"card_id": 0, "name": "愚者", "orientation": "upright",
+		"keywords": []string{"希望", "疗愈", "指引"},
 	}
 	return base
 }

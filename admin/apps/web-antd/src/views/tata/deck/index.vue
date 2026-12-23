@@ -6,6 +6,7 @@ import { Plus } from '@vben/icons';
 
 import { Button, Image, Switch, Table, Tag } from 'ant-design-vue';
 
+import { reachableAssetURL } from '#/api/core/upload';
 import { getCopy } from '#/api/tata';
 
 import { hasTataWrite } from '../access';
@@ -28,6 +29,7 @@ type DeckRow = {
   face_previews?: string[];
   faces?: FaceRow[];
   enabled?: boolean;
+  unlock_required?: boolean;
   description?: string;
 };
 
@@ -80,6 +82,7 @@ onMounted(loadDecks);
         { title: '卡背', dataIndex: 'back', width: 88 },
         { title: '卡面进度', dataIndex: 'faces', width: 110 },
         { title: '卡面预览', dataIndex: 'face_previews', width: 220 },
+        { title: '需要解锁', dataIndex: 'unlock_required', width: 100 },
         { title: '启用', dataIndex: 'enabled', width: 80 },
         { title: '操作', dataIndex: 'action', width: 80 },
       ]"
@@ -91,7 +94,7 @@ onMounted(loadDecks);
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.dataIndex === 'back'">
-          <Image v-if="record.back_url" :src="record.back_url as string" :width="48" />
+          <Image v-if="record.back_url" :src="reachableAssetURL(record.back_url as string)" :width="48" />
           <span v-else>—</span>
         </template>
         <template v-else-if="column.dataIndex === 'faces'">
@@ -104,11 +107,16 @@ onMounted(loadDecks);
             <Image
               v-for="(src, idx) in (record.face_previews || []).slice(0, 6)"
               :key="`${record.code}-${idx}`"
-              :src="src"
+              :src="reachableAssetURL(src)"
               :width="36"
             />
             <span v-if="!(record.face_previews || []).length">—</span>
           </div>
+        </template>
+        <template v-else-if="column.dataIndex === 'unlock_required'">
+          <Tag :color="record.unlock_required ? 'orange' : 'green'">
+            {{ record.unlock_required ? '需解锁' : '免费' }}
+          </Tag>
         </template>
         <template v-else-if="column.dataIndex === 'enabled'">
           <Switch :checked="!!record.enabled" disabled />
@@ -128,7 +136,7 @@ onMounted(loadDecks);
               :key="face.card_id"
               class="flex flex-col items-center gap-1"
             >
-              <Image v-if="face.image_url" :src="face.image_url" :width="56" />
+              <Image v-if="face.image_url" :src="reachableAssetURL(face.image_url)" :width="56" />
               <div
                 v-else
                 class="flex h-14 w-14 items-center justify-center bg-gray-100 text-xs text-gray-400"

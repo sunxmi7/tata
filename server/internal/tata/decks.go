@@ -31,6 +31,18 @@ func deckPreviewURL(thumb string) string {
 	return strings.TrimSpace(thumb)
 }
 
+// deckBackImage is this deck's card back. Empty backs use the Rider-Waite back,
+// then the built-in default image when that set has none either.
+func deckBackImage(own, riderWaite string) string {
+	if back := strings.TrimSpace(own); back != "" {
+		return back
+	}
+	if back := strings.TrimSpace(riderWaite); back != "" {
+		return back
+	}
+	return defaultCardThumbnailPath
+}
+
 // spreadDiagramURL is the admin preview. An empty spread diagram is not a card back.
 func spreadDiagramURL(thumb string) any {
 	thumb = strings.TrimSpace(thumb)
@@ -192,7 +204,7 @@ func (s *Store) replaceDeckFaces(ctx context.Context, code string, faces []deckF
 			return biz("牌序号不正确")
 		}
 		seen[f.CardID] = true
-		if err := optionalAssetURL(strings.TrimSpace(f.ImageURL)); err != nil {
+		if err := optionalAssetURL(canonicalStoredAsset(f.ImageURL)); err != nil {
 			return err
 		}
 	}
@@ -200,7 +212,7 @@ func (s *Store) replaceDeckFaces(ctx context.Context, code string, faces []deckF
 		return err
 	}
 	for _, f := range faces {
-		url := strings.TrimSpace(f.ImageURL)
+		url := canonicalStoredAsset(f.ImageURL)
 		if url == "" {
 			continue
 		}
@@ -223,7 +235,7 @@ func applyDeckFacesToCfg(cfg map[string]string, cards []cardRow, faces map[int]s
 	}
 }
 
-func (d deckRow) public(r *http.Request) map[string]any {
+func (d deckRow) public(r *http.Request, fallbackBack string) map[string]any {
 	name, desc := d.Name, d.Description
 	if r != nil {
 		name = T(r.Context(), d.Name)
@@ -231,10 +243,11 @@ func (d deckRow) public(r *http.Request) map[string]any {
 			desc = T(r.Context(), d.Description)
 		}
 	}
+	layout := absoluteAssetURL(r, deckBackImage(d.BackURL, fallbackBack))
 	return map[string]any{
-		"code": d.Code, "name": name, "thumbnail": absoluteAssetURL(r, deckPreviewURL(d.Thumbnail)),
-		"cover_url": absoluteAssetURL(r, deckPreviewURL(d.Thumbnail)),
-		"back_url":  emptyAsNil(absoluteAssetURL(r, strings.TrimSpace(d.BackURL))),
+		"code": d.Code, "name": name, "thumbnail": layout,
+		"cover_url": layout,
+		"back_url":  layout,
 		"available": d.Enabled, "description": desc, "tags": parseDeckTags(d.Tags), "unlock_required": d.UnlockRequired,
 	}
 }
@@ -249,16 +262,23 @@ func (d deckRow) admin(faceCount int, faces []map[string]any) map[string]any {
 		"back_preview": emptyAsNil(back),
 		"face_count":   faceCount, "card_count": 78, "faces": faces,
 		"enabled": d.Enabled, "sort_order": d.Sort,
-		"description": d.Description, "tags": parseDeckTags(d.Tags),
+		"unlock_required": d.UnlockRequired,
+		"description":     d.Description, "tags": parseDeckTags(d.Tags),
 	}
 }
 
-func publicDeckList(r *http.Request, rows []deckRow) []map[string]any {
+func publicDeckList(r *http.Request, rows []deckRow, fallbackBack string) []map[string]any {
 	out := make([]map[string]any, 0, len(rows))
 	for _, d := range rows {
-		out = append(out, d.public(r))
+		out = append(out, d.public(r, fallbackBack))
 	}
 	return out
+}
+
+func (a *App) riderWaiteBack(ctx context.Context) string {
+	var back string
+	_ = a.Store.QueryRow(ctx, `SELECT back_url FROM decks WHERE code='rider-waite'`).Scan(&back)
+	return strings.TrimSpace(back)
 }
 
 func (a *App) enabledDeck(ctx context.Context, code string) (deckRow, bool, error) {
@@ -273,6 +293,25 @@ func (a *App) enabledDeck(ctx context.Context, code string) (deckRow, bool, erro
 		}
 	}
 	return deckRow{}, false, nil
+}
+
+// requireUnlockedDeck allows a free deck, or a paid deck this account has unlocked.
+func (a *App) requireUnlockedDeck(ctx context.Context, uid int64, code string) error {
+	d, ok, err := a.enabledDeck(ctx, code)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return biz("该牌面风格尚未开放")
+	}
+	unlocks, err := a.loadDeckUnlocks(ctx, uid)
+	if err != nil {
+		return err
+	}
+	if !unlocks.allows(d.Code, d.UnlockRequired) {
+		return biz("这套牌组还未解锁")
+	}
+	return nil
 }
 
 func (a *App) resolveUserDeck(ctx context.Context, uid int64, r *http.Request) (string, []map[string]any, map[string]any, error) {
@@ -320,7 +359,7 @@ func (a *App) resolveUserDeck(ctx context.Context, uid int64, r *http.Request) (
 			custom = map[string]any{"id": d.ID, "name": d.Name, "code": code, "status": d.Status}
 		}
 	}
-	return code, publicDeckList(r, available), custom, nil
+	return code, publicDeckList(r, available, a.riderWaiteBack(ctx)), custom, nil
 }
 
 func (a *App) adminDeckItems(r *http.Request) ([]map[string]any, error) {

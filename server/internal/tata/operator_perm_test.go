@@ -18,21 +18,30 @@ func TestAdminModuleOf(t *testing.T) {
 		"/api/admin/v1/card-settings":         adminModuleContent,
 		"/api/admin/v1/copy/help":             adminModuleContent,
 		"/api/admin/v1/push/broadcast":        adminModuleContent,
+		"/api/admin/v1/android-download":      adminModuleContent,
+		"/api/admin/v1/android-download/file": adminModuleContent,
+		"/api/admin/v1/app-launch":            adminModuleContent,
 		"/api/admin/v1/vendors":               adminModuleAI,
 		"/api/admin/v1/vendors/1/prices":      adminModuleAI,
 		"/api/admin/v1/bindings/interpret":    adminModuleAI,
 		"/api/admin/v1/quota-params":          adminModuleAI,
 		"/api/admin/v1/workflow/simulate":     adminModuleAI,
 		"/api/admin/v1/readings/3/retry":      adminModuleRecords,
+		"/api/admin/v1/readings/3/takedown":   adminModuleRecords,
 		"/api/admin/v1/readings/3/usages":     adminModuleRecords,
 		"/api/admin/v1/ledger":                adminModuleRecords,
 		"/api/admin/v1/wishlists":             adminModuleRecords,
 		"/api/admin/v1/feedback":              adminModuleRecords,
 		"/api/admin/v1/users":                 adminModuleAccounts,
+		"/api/admin/v1/users/9/restore":       adminModuleAccounts,
+		"/api/admin/v1/users/9":               adminModuleAccounts,
 		"/api/admin/v1/onboarding":            adminModuleAccounts,
-		"/api/admin/v1/users/stats":           adminModuleAccounts,
+		"/api/admin/v1/users/stats":           adminModuleStats,
+		"/api/admin/v1/users/stats/export":    adminModuleStats,
+		"/api/admin/v1/iap/revenue":           adminModuleStats,
 		"/api/admin/v1/operators/2":           adminModuleAccounts,
 		"/api/admin/v1/audit":                 adminModuleAccounts,
+		"/api/admin/v1/security/trace/x":      adminModuleAccounts,
 		"/api/admin/v1/account-merges":        adminModuleAccounts,
 		"/api/admin/v1/iap/skus":              adminModulePay,
 		"/api/admin/v1/grants":                adminModulePay,
@@ -68,11 +77,14 @@ func TestAdminModulePermissions(t *testing.T) {
 	if containsAll(roCodes, "write") || containsAll(roCodes, "content:write") {
 		t.Fatalf("readonly write codes: %#v", roCodes)
 	}
-	if !containsAll(roCodes, "content", "ai", "records", "accounts", "pay") {
+	if !containsAll(roCodes, "stats", "content", "ai", "records", "accounts", "pay") {
 		t.Fatalf("readonly module codes: %#v", roCodes)
 	}
 
 	info := listOne(t, ts, admin.access, "/api/admin/v1/user/info")
+	if info["homePath"] != "/tata/stats" {
+		t.Fatalf("admin home: %#v", info["homePath"])
+	}
 	roles, _ := info["roles"].([]any)
 	if !containsAnyString(roles, "admin", "content") {
 		t.Fatalf("admin info roles: %#v", info["roles"])

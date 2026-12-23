@@ -8,6 +8,7 @@ export interface IAPSku {
   price_amount_minor?: number | null;
   price_currency?: string | null;
   quota_grant?: number | null;
+  actual_quota?: number | null;
   is_recommended?: boolean;
   period_count?: number | null;
   app_store_product_id?: string | null;
@@ -24,18 +25,27 @@ export interface IAPOrder {
   user_id: number;
   sku_code: string;
   sku_kind: string;
+  sku_name?: string;
   platform?: string;
   product_id?: string;
   verify_status?: string;
   credit_status?: string;
   credited_quota?: number | null;
   created_at: string;
+  verified_at?: string | null;
+  paid_at?: string | null;
   verify_message?: string;
   subscription_status?: string | null;
   subscription_expires_at?: string | null;
   price_amount_minor?: number | null;
   price_currency?: string | null;
   price_estimated?: boolean;
+  order_uuid?: string;
+  channel?: string;
+  status?: string;
+  nickname?: string;
+  name?: string;
+  avatar_url?: string | null;
 }
 
 export interface IAPOrderQuery {

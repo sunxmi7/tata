@@ -9,6 +9,7 @@ import { Image, Table } from 'ant-design-vue';
 
 import { listFeedback } from '#/api/tata';
 
+import { formatChinaTime } from '../format-china-time';
 import { useTataLookups } from '../use-tata-lookups';
 
 const rows = ref<FeedbackRow[]>([]);
@@ -46,6 +47,9 @@ onMounted(async () => {
         <template v-else-if="column.dataIndex === 'image_url'">
           <Image v-if="record.image_url" :src="record.image_url" :width="48" />
           <span v-else>—</span>
+        </template>
+        <template v-else-if="column.dataIndex === 'created_at'">
+          {{ formatChinaTime(record.created_at) }}
         </template>
       </template>
     </Table>

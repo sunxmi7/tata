@@ -40,7 +40,7 @@ func (a *App) adminListMemberships(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	items, err := listMembershipRows(r.Context(), a.Store.DB, uid)
+	items, err := listMembershipRows(r.Context(), r, a.Store.DB, uid)
 	if err != nil {
 		return err
 	}
@@ -98,7 +98,7 @@ func (a *App) adminGrantMembership(w http.ResponseWriter, r *http.Request) error
 	if err := tx.Commit(r.Context()); err != nil {
 		return err
 	}
-	items, err := listMembershipRows(r.Context(), a.Store.DB, req.UserID)
+	items, err := listMembershipRows(r.Context(), r, a.Store.DB, req.UserID)
 	if err != nil {
 		return err
 	}
@@ -110,6 +110,13 @@ func (a *App) adminGrantMembership(w http.ResponseWriter, r *http.Request) error
 	out["note"] = note
 	writeOK(w, out)
 	return nil
+}
+
+func syncAdminYearDeckPass(ctx context.Context, tx Tx, uid int64, kind string, expires time.Time) error {
+	if kind != membershipKindYear {
+		return nil
+	}
+	return syncYearDeckPass(ctx, tx, uid, expires)
 }
 
 func membershipDays(kind string) (int, error) {
@@ -161,6 +168,9 @@ func upsertAdminMembership(ctx context.Context, tx Tx, uid int64, kind string, d
 		if err != nil {
 			return nil, false, err
 		}
+		if err := syncAdminYearDeckPass(ctx, tx, uid, kind, expires); err != nil {
+			return nil, false, err
+		}
 		return membershipView(id, uid, kind, "active", membershipPlatform, now, expires, true), false, nil
 	}
 	nextKind := currentKind
@@ -175,6 +185,9 @@ func upsertAdminMembership(ctx context.Context, tx Tx, uid int64, kind string, d
 	if _, err := tx.Exec(ctx, `UPDATE subscriptions SET sku_kind=$1, expires_at=$2 WHERE id=$3`, nextKind, nextExp, id); err != nil {
 		return nil, false, err
 	}
+	if err := syncAdminYearDeckPass(ctx, tx, uid, nextKind, nextExp); err != nil {
+		return nil, false, err
+	}
 	var platform string
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(platform,'') FROM subscriptions WHERE id=$1`, id).Scan(&platform); err != nil {
 		return nil, false, err
@@ -182,11 +195,13 @@ func upsertAdminMembership(ctx context.Context, tx Tx, uid int64, kind string, d
 	return membershipView(id, uid, nextKind, "active", platform, starts, nextExp, true), true, nil
 }
 
-func listMembershipRows(ctx context.Context, db *sql.DB, uid int64) ([]map[string]any, error) {
-	rows, err := db.QueryContext(ctx, `SELECT id, user_id, sku_kind, status, COALESCE(platform,''), starts_at, expires_at, merge_state
-		FROM subscriptions
-		WHERE ($1 = 0 OR user_id = $1)
-		ORDER BY id DESC LIMIT 200`, uid)
+func listMembershipRows(ctx context.Context, r *http.Request, db *sql.DB, uid int64) ([]map[string]any, error) {
+	rows, err := db.QueryContext(ctx, `SELECT s.id, s.user_id, s.sku_kind, s.status, COALESCE(s.platform,''), s.starts_at, s.expires_at, s.merge_state,
+		COALESCE(u.name,''), COALESCE(u.avatar_url,'')
+		FROM subscriptions s
+		LEFT JOIN app_users u ON u.id = s.user_id
+		WHERE ($1 = 0 OR s.user_id = $1)
+		ORDER BY s.id DESC LIMIT 200`, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -195,13 +210,21 @@ func listMembershipRows(ctx context.Context, db *sql.DB, uid int64) ([]map[strin
 	list := []map[string]any{}
 	for rows.Next() {
 		var id, userID int64
-		var kind, status, platform, mergeState string
+		var kind, status, platform, mergeState, name, avatar string
 		var starts, expires time.Time
-		if err := rows.Scan(&id, &userID, &kind, &status, &platform, &starts, &expires, &mergeState); err != nil {
+		if err := rows.Scan(&id, &userID, &kind, &status, &platform, &starts, &expires, &mergeState, &name, &avatar); err != nil {
 			return nil, err
 		}
 		active := status == "active" && expires.After(now) && mergeState != "superseded" && mergeState != "expired"
-		list = append(list, membershipView(id, userID, kind, status, platform, starts, expires, active))
+		item := membershipView(id, userID, kind, status, platform, starts, expires, active)
+		item["nickname"] = name
+		item["name"] = name
+		if r != nil {
+			item["avatar_url"] = profileAvatarURL(r, avatar)
+		} else {
+			item["avatar_url"] = emptyAsNil(avatar)
+		}
+		list = append(list, item)
 	}
 	return list, rows.Err()
 }

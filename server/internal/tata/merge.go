@@ -382,6 +382,7 @@ func (a *App) applyMerge(ctx context.Context, requestID, actor int64) (mergeOutc
 	if err := tx.Commit(ctx); err != nil {
 		return mergeOutcome{}, err
 	}
+	a.dropSessions("app", secondary)
 	return out, nil
 }
 

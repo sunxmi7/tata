@@ -14,11 +14,7 @@ import (
 )
 
 func (a *App) generate(ctx context.Context, id int64, adminRetry bool) (map[string]any, error) {
-	run, err := a.ensureInterpretJob(ctx, id, adminRetry)
-	if err != nil {
-		return nil, err
-	}
-	if err := run.wait(ctx); err != nil {
+	if _, err := a.ensureInterpretJob(ctx, id, adminRetry); err != nil {
 		return nil, err
 	}
 	item, err := a.loadReading(ctx, id)
@@ -74,6 +70,9 @@ func interpretPromptMode(kind, question string) string {
 func buildInterpretPrompt(kind, question, themeTitle, spreadName, cards string, positions []position) string {
 	var b strings.Builder
 	b.WriteString("只根据下列材料生成正式解读正文。不得改牌、牌位或正逆位。不要输出思考过程、规则说明或工作备注。\n")
+	if kind == "normal" || kind == "explore" {
+		b.WriteString("牌位含义只以本次给出的定义为准，不要套用常见牌阵的默认位置。两张及以上写清每张牌的牌位，不要一两句带过，也不要为了写长而重复。单张不要按多牌要求扩写。不设固定字数。\n")
+	}
 	if kind == "tarotist" {
 		b.WriteString("按所选塔罗师人设表达，但牌义不能歪曲。\n")
 	}
@@ -98,6 +97,11 @@ func buildInterpretPrompt(kind, question, themeTitle, spreadName, cards string, 
 	if spreadName != "" && !wroteSpread {
 		fmt.Fprintf(&b, "牌阵：%s\n", spreadName)
 	}
+	if kind == "explore" {
+		if note := exploreInterpretNote(themeTitle, spreadName); note != "" {
+			b.WriteString(note)
+		}
+	}
 	if block := formatPositionsBlock(kind, cards, positions); block != "" {
 		b.WriteString(block)
 	}
@@ -106,6 +110,31 @@ func buildInterpretPrompt(kind, question, themeTitle, spreadName, cards string, 
 		b.WriteString(block)
 	}
 	return b.String()
+}
+
+func exploreInterpretNote(themeTitle, spreadName string) string {
+	note := "每张牌按自己的牌位含义解读，不要只写通用牌义。结果写成倾向和建议，不要写成确定事实。涉及医疗、财务或法律时标明这不是专业意见。"
+	switch strings.TrimSpace(themeTitle) {
+	case "二选一":
+		note += "两条路径要公平比较，不要只夸其中一边。"
+	case "关系走向":
+		note += "合看双方状态和互动，不要收成猜对方心里怎么想。"
+	case "职业方向":
+		note += "把优势、阻碍和下一步行动连起来。"
+	case "穿搭灵感":
+		note += "把牌义转成具体的风格、色彩或搭配建议，不做预测。"
+	case "购物抉择":
+		note += "只帮助分辨需求和取舍，不替代真实商品比较或比价。"
+	case "身心关照":
+		note += "不做医学判断。"
+	case "内心需求":
+		if strings.Contains(spreadName, "阴影") {
+			note += "这是在看反复出现的内在模式，不能写成心理诊断。"
+		}
+	case "人际相处":
+		note += "用于朋友、同事或家庭互动，不要写成亲密关系主线。"
+	}
+	return note + "\n"
 }
 
 func parseDrawnCards(cardsJSON string) []drawnCard {
@@ -250,6 +279,17 @@ func deref(s *string) string {
 	return *s
 }
 
+func anyString(v any) string {
+	switch t := v.(type) {
+	case string:
+		return t
+	case *string:
+		return deref(t)
+	default:
+		return ""
+	}
+}
+
 func scanReadings(rows interface {
 	Next() bool
 	Scan(...any) error
@@ -273,9 +313,9 @@ func scanReading(sc interface{ Scan(...any) error }) (map[string]any, error) {
 	var quota, first bool
 	var created, updated time.Time
 	var deleted *time.Time
-	var drawMode, themeKey, businessDate, targetDate string
+	var drawMode, themeKey, businessDate, targetDate, deckCode string
 	var skipDetect bool
-	err := sc.Scan(&id, &userID, &typ, &question, &spreadID, &tarotistID, &status, &cards, &interpretation, &vendor, &model, &fail, &quota, &first, &created, &updated, &deleted, &drawMode, &themeKey, &businessDate, &targetDate, &skipDetect)
+	err := sc.Scan(&id, &userID, &typ, &question, &spreadID, &tarotistID, &status, &cards, &interpretation, &vendor, &model, &fail, &quota, &first, &created, &updated, &deleted, &drawMode, &themeKey, &businessDate, &targetDate, &skipDetect, &deckCode)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +330,7 @@ func scanReading(sc interface{ Scan(...any) error }) (map[string]any, error) {
 		"interpretation": interpretation, "vendor_name": vendor, "model_name": model, "fail_reason": fail,
 		"quota_consumed": quota, "first_experience": first, "created_at": created, "updated_at": updated, "deleted_at": deleted,
 		"draw_mode": drawMode, "theme_key": themeKey, "business_date": businessDate, "target_date": targetDate,
-		"skip_detect": skipDetect, "progress": label, "continue": next,
+		"skip_detect": skipDetect, "deck_code": deckCode, "progress": label, "continue": next,
 	}
 	attachReadingPreview(item)
 	attachConversationMeta(item, "")
@@ -373,4 +413,104 @@ func (a *App) fillThemeKeyFromSpread(ctx context.Context, items ...map[string]an
 		}
 	}
 	return nil
+}
+
+// retargetHiddenSpreads points an undrawn reading off a legacy alias spread
+// (depth_group empty, e.g. 时间流) onto the same-layout spread that GET /spreads
+// actually lists (e.g. 过去·现在·未来). History resume looks the spread up by
+// spread_id in that catalog; the alias is not in it, so the cut screen reports
+// that the spread was never loaded.
+func (a *App) retargetHiddenSpreads(ctx context.Context, items ...map[string]any) error {
+	cache := map[int64]int64{}
+	for _, item := range items {
+		if item == nil || readingHasLockedCards(item["cards"]) {
+			continue
+		}
+		switch fmtString(item["status"]) {
+		case "SPREAD_SELECTED", "SHUFFLING", "CUTTING":
+		default:
+			continue
+		}
+		sid := readingSpreadID(item)
+		if sid <= 0 {
+			continue
+		}
+		canon, seen := cache[sid]
+		if !seen {
+			var err error
+			canon, err = a.catalogTwinSpreadID(ctx, sid)
+			if err != nil {
+				return err
+			}
+			cache[sid] = canon
+		}
+		if canon == 0 || canon == sid {
+			continue
+		}
+		if readingID, ok := item["id"].(int64); ok && readingID > 0 {
+			if _, err := a.Store.Exec(ctx, `UPDATE readings SET spread_id=$1,
+				spread_name=(SELECT name FROM spreads WHERE id=$1), updated_at=now()
+				WHERE id=$2 AND spread_id=$3
+				AND status IN ('SPREAD_SELECTED','SHUFFLING','CUTTING')
+				AND deleted_at IS NULL
+				AND COALESCE(cards, '') IN ('', '[]', 'null')`, canon, readingID, sid); err != nil {
+				return err
+			}
+		}
+		item["spread_id"] = canon
+	}
+	return nil
+}
+
+// catalogTwinSpreadID returns the GET /spreads row that shares this spread's
+// match-config entry and card count. 0 means the spread is already listed,
+// or there is no catalog twin to switch to.
+func (a *App) catalogTwinSpreadID(ctx context.Context, id int64) (int64, error) {
+	var name, depth, theme string
+	var count int
+	var enabled bool
+	err := a.Store.QueryRow(ctx, `SELECT name, COALESCE(depth_group,''), COALESCE(theme_key,''), card_count, enabled FROM spreads WHERE id=$1`, id).
+		Scan(&name, &depth, &theme, &count, &enabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if !enabled || strings.TrimSpace(depth) != "" || strings.TrimSpace(theme) != "" {
+		return 0, nil
+	}
+	entry := embeddedSpreadMatchConfig.lookupByName(name)
+	if entry == nil {
+		return 0, nil
+	}
+	primary := ""
+	if len(entry.Names) > 0 {
+		primary = normalizeSpreadName(entry.Names[0])
+	}
+	rows, err := a.Store.Query(ctx, `SELECT id, name, card_count FROM spreads
+		WHERE enabled=true AND theme_key='' AND depth_group<>'' ORDER BY sort_order, id`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var fallback int64
+	for rows.Next() {
+		var rowID int64
+		var rowName string
+		var rowCount int
+		if err := rows.Scan(&rowID, &rowName, &rowCount); err != nil {
+			return 0, err
+		}
+		if rowCount != count || embeddedSpreadMatchConfig.lookupByName(rowName) != entry {
+			continue
+		}
+		if primary != "" && normalizeSpreadName(rowName) == primary {
+			return rowID, nil
+		}
+		if fallback == 0 {
+			fallback = rowID
+		}
+	}
+	return fallback, rows.Err()
 }

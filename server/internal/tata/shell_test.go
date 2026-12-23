@@ -203,7 +203,7 @@ func TestAppShellP0RedeemLedgerUploadsNotificationsQuota(t *testing.T) {
 			t.Fatalf("sku label: %#v", sku)
 		}
 		code, _ := sku["code"].(string)
-		if code == "sub_month" && sku["price_amount_minor"].(float64) != 3900 {
+		if code == "sub_month" && sku["price_amount_minor"].(float64) != 1990 {
 			t.Fatalf("month price: %#v", sku)
 		}
 		if code == "pack_quota_20" || code == "pack_60" {

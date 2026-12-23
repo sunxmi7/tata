@@ -8,6 +8,7 @@ import (
 )
 
 const (
+	adminModuleStats    = "stats"
 	adminModuleContent  = "content"
 	adminModuleAI       = "ai"
 	adminModuleRecords  = "records"
@@ -16,6 +17,7 @@ const (
 )
 
 var adminModuleIDs = []string{
+	adminModuleStats,
 	adminModuleContent,
 	adminModuleAI,
 	adminModuleRecords,
@@ -30,7 +32,7 @@ type operatorModule struct {
 
 func validAdminModule(module string) bool {
 	switch module {
-	case adminModuleContent, adminModuleAI, adminModuleRecords, adminModuleAccounts, adminModulePay:
+	case adminModuleStats, adminModuleContent, adminModuleAI, adminModuleRecords, adminModuleAccounts, adminModulePay:
 		return true
 	default:
 		return false
@@ -40,15 +42,19 @@ func validAdminModule(module string) bool {
 func adminModuleOf(path string) string {
 	p := strings.TrimPrefix(path, "/api/admin/v1/")
 	p = strings.Trim(p, "/")
+	switch {
+	case p == "users/stats" || strings.HasPrefix(p, "users/stats/") || p == "iap/revenue":
+		return adminModuleStats
+	}
 	head, _, _ := strings.Cut(p, "/")
 	switch head {
-	case "spreads", "cards", "card-settings", "tarotists", "copy", "banners", "push", "deck-products", "deck-unlocks":
+	case "spreads", "cards", "card-settings", "tarotists", "copy", "banners", "push", "deck-products", "deck-unlocks", "android-download", "app-launch":
 		return adminModuleContent
 	case "vendors", "bindings", "quota-params", "workflow":
 		return adminModuleAI
 	case "readings", "ledger", "messages", "calendar", "wishlists", "feedback":
 		return adminModuleRecords
-	case "users", "operators", "audit", "account-merges", "onboarding":
+	case "users", "operators", "audit", "account-merges", "onboarding", "security":
 		return adminModuleAccounts
 	case "iap", "grants", "memberships", "redeem-codes", "invites", "registration-gifts", "quota-lots", "yearly-qualifications":
 		return adminModulePay
@@ -223,7 +229,10 @@ func operatorAccessCodes(role string, perms map[string]bool) []string {
 
 func operatorHomePath(role string, perms map[string]bool) string {
 	if role == "admin" {
-		return "/tata/spread"
+		return "/tata/stats"
+	}
+	if _, ok := perms[adminModuleStats]; ok {
+		return "/tata/stats"
 	}
 	homes := []struct{ module, path string }{
 		{adminModuleContent, "/tata/spread"},

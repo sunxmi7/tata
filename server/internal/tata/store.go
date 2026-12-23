@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/url"
 	"strings"
 	"time"
@@ -109,6 +110,7 @@ CREATE TABLE IF NOT EXISTS vendors (
   enabled BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE vendors ADD COLUMN IF NOT EXISTS model_thinking TEXT NOT NULL DEFAULT '{}';
 CREATE TABLE IF NOT EXISTS bindings (
   task TEXT PRIMARY KEY,
   vendor_id BIGINT NOT NULL,
@@ -197,6 +199,7 @@ ALTER TABLE app_users ADD COLUMN IF NOT EXISTS birth_place TEXT NOT NULL DEFAULT
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ;
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS tarotist_trial_used BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS reading_trial_used BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE app_users ADD COLUMN IF NOT EXISTS onboard_trial_eligible BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS tease_off BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS spread_name TEXT NOT NULL DEFAULT '';
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS business_date TEXT NOT NULL DEFAULT '';
@@ -213,6 +216,9 @@ UPDATE readings SET target_date=to_char((business_date::date + 1), 'YYYY-MM-DD')
 		AND business_date<>'' AND target_date=business_date
 		AND (COALESCE(quota_cycle,'')='' OR quota_cycle=business_date);
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS skip_detect BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE readings ADD COLUMN IF NOT EXISTS detect_snapshot TEXT NOT NULL DEFAULT '';
+ALTER TABLE readings ADD COLUMN IF NOT EXISTS content_lang TEXT NOT NULL DEFAULT 'zh-Hans';
+UPDATE readings SET content_lang='zh-Hans' WHERE content_lang IS NULL OR content_lang='';
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS reward_consumed BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS numerology_map TEXT NOT NULL DEFAULT '';
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS draw_mode TEXT NOT NULL DEFAULT '';
@@ -329,6 +335,20 @@ ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS pending_expires_at TIMESTAMPT
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS pending_quota INT;
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS pending_order_id BIGINT;
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS pending_sku_kind TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS subscription_queue (
+  id BIGSERIAL PRIMARY KEY,
+  subscription_id BIGINT NOT NULL,
+  user_id BIGINT NOT NULL,
+  sku_kind TEXT NOT NULL,
+  sku_id BIGINT,
+  order_id BIGINT,
+  quota INT,
+  starts_at TIMESTAMPTZ NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS subscription_queue_sub_idx ON subscription_queue(subscription_id, expires_at, id);
+CREATE UNIQUE INDEX IF NOT EXISTS subscription_queue_order_idx ON subscription_queue(order_id) WHERE order_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS subscriptions_store_txn_idx ON subscriptions(user_id, platform, store_original_transaction_id);
 CREATE TABLE IF NOT EXISTS iap_skus (
   id BIGSERIAL PRIMARY KEY,
@@ -340,6 +360,7 @@ CREATE TABLE IF NOT EXISTS iap_skus (
   price_amount_minor BIGINT,
   price_currency TEXT,
   quota_grant INT,
+  actual_quota INT,
   period_unit TEXT NOT NULL DEFAULT '',
   period_count INT,
   enabled BOOLEAN NOT NULL DEFAULT TRUE,
@@ -357,7 +378,8 @@ CREATE TABLE IF NOT EXISTS iap_skus (
   ))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS iap_skus_app_store_product_id
-  ON iap_skus(app_store_product_id) WHERE app_store_product_id IS NOT NULL AND app_store_product_id <> '';
+  ON iap_skus(app_store_product_id)
+  WHERE app_store_product_id IS NOT NULL AND app_store_product_id <> '' AND kind NOT IN ('deck_single', 'deck_year');
 CREATE UNIQUE INDEX IF NOT EXISTS iap_skus_play_product_id
   ON iap_skus(play_product_id) WHERE play_product_id IS NOT NULL AND play_product_id <> '';
 CREATE TABLE IF NOT EXISTS iap_settings (
@@ -548,12 +570,13 @@ CREATE TABLE IF NOT EXISTS redeem_codes (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT redeem_codes_kind_chk CHECK (kind IN (
     'quota','month_subscription','year_subscription','quota_pack','yearly_unlock',
-    'deck_year','deck_bundle','deck_single','deck_addon'
+    'deck_year','deck_bundle','deck_single','deck_addon','trial_3d'
   )),
   CONSTRAINT redeem_codes_amount_chk CHECK (amount >= 0),
   CONSTRAINT redeem_codes_bare_or_sku_chk CHECK (
     (sku_code = '' AND kind = 'quota' AND amount > 0)
-    OR (sku_code <> '' AND kind <> 'quota')
+    OR (sku_code = '' AND kind = 'trial_3d' AND amount > 0)
+    OR (sku_code <> '' AND kind NOT IN ('quota', 'trial_3d'))
   )
 );
 CREATE TABLE IF NOT EXISTS redeem_redemptions (
@@ -627,8 +650,7 @@ CREATE TABLE IF NOT EXISTS app_message_reads (
 	if err != nil {
 		return err
 	}
-	// App UI P1. Campaign detail and FAQ bodies stay pending; row fields for
-	// participations and rewards are not created until the placeholder screens confirm them.
+	// App UI P1. Campaign detail and FAQ bodies stay pending until copy is confirmed.
 	_, err = s.Exec(ctx, `
 CREATE TABLE IF NOT EXISTS campaigns (
   campaign_id TEXT PRIMARY KEY,
@@ -676,6 +698,19 @@ CREATE TABLE IF NOT EXISTS monthly_report_saves (
   saved_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, month)
 );
+CREATE TABLE IF NOT EXISTS monthly_report_quotes (
+  user_id BIGINT NOT NULL,
+  month TEXT NOT NULL,
+  lang TEXT NOT NULL DEFAULT 'zh-Hans',
+  fingerprint TEXT NOT NULL DEFAULT '',
+  quote TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, month, lang)
+);
+ALTER TABLE monthly_report_quotes ADD COLUMN IF NOT EXISTS lang TEXT NOT NULL DEFAULT 'zh-Hans';
+UPDATE monthly_report_quotes SET lang='zh-Hans' WHERE lang IS NULL OR lang='';
+ALTER TABLE monthly_report_quotes DROP CONSTRAINT IF EXISTS monthly_report_quotes_pkey;
+ALTER TABLE monthly_report_quotes ADD CONSTRAINT monthly_report_quotes_pkey PRIMARY KEY (user_id, month, lang);
 CREATE TABLE IF NOT EXISTS yearly_reports (
   user_id BIGINT NOT NULL,
   year INT NOT NULL,
@@ -695,13 +730,18 @@ ALTER TABLE yearly_reports ADD COLUMN IF NOT EXISTS report TEXT NOT NULL DEFAULT
 ALTER TABLE yearly_reports ADD COLUMN IF NOT EXISTS report_status TEXT NOT NULL DEFAULT 'pending';
 ALTER TABLE yearly_reports ADD COLUMN IF NOT EXISTS fail_reason TEXT;
 ALTER TABLE yearly_reports ADD COLUMN IF NOT EXISTS generated_at TIMESTAMPTZ;
+ALTER TABLE yearly_reports ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE yearly_reports ADD COLUMN IF NOT EXISTS content_lang TEXT NOT NULL DEFAULT 'zh-Hans';
+UPDATE yearly_reports SET content_lang='zh-Hans' WHERE content_lang IS NULL OR content_lang='';
 ALTER TABLE yearly_reports DROP CONSTRAINT IF EXISTS yearly_reports_report_status_chk;
 ALTER TABLE yearly_reports ADD CONSTRAINT yearly_reports_report_status_chk
   CHECK (report_status IN ('pending','generating','ready','failed'));
 -- 一期订单骨架：uuid / channel / pending 建单 / 环境 / 验单权威源。兑换码与补发不写本表。
--- reading_grant/credited_readings 仅作升级兼容；unifyPaymentCatalog 会迁入 quota 后删除。
-ALTER TABLE iap_skus ADD COLUMN IF NOT EXISTS reading_grant INT;
-ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS credited_readings INT;
+-- 旧库若还留着 reading_grant/credited_readings，unifyPaymentCatalog 会迁入 quota 后删除。
+-- 不要在这里再 ADD 这两列，否则每次启动都会加列再删列，把 dropped column 堆到 1600 上限。
+ALTER TABLE iap_skus ADD COLUMN IF NOT EXISTS actual_quota INT;
+ALTER TABLE iap_skus DROP CONSTRAINT IF EXISTS iap_skus_actual_quota_chk;
+ALTER TABLE iap_skus ADD CONSTRAINT iap_skus_actual_quota_chk CHECK (actual_quota IS NULL OR actual_quota > 0);
 ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS uuid TEXT NOT NULL DEFAULT '';
 ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT '';
 ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT '';
@@ -889,6 +929,63 @@ CREATE TABLE IF NOT EXISTS ai_jobs (
 );
 CREATE INDEX IF NOT EXISTS ai_jobs_reading_kind_idx ON ai_jobs (reading_id, kind, id DESC);
 CREATE INDEX IF NOT EXISTS ai_jobs_yearly_idx ON ai_jobs (user_id, yearly_year, kind, id DESC);
+ALTER TABLE ai_jobs ADD COLUMN IF NOT EXISTS time_letter_id BIGINT;
+CREATE INDEX IF NOT EXISTS ai_jobs_time_letter_idx ON ai_jobs (time_letter_id, kind, id DESC);
+CREATE TABLE IF NOT EXISTS time_letters (
+  id BIGSERIAL PRIMARY KEY,
+  user_id BIGINT NOT NULL,
+  status TEXT NOT NULL,
+  open_date TEXT NOT NULL,
+  sealed_date TEXT NOT NULL DEFAULT '',
+  heart TEXT NOT NULL DEFAULT '',
+  spread_id BIGINT,
+  spread_name TEXT NOT NULL DEFAULT '',
+  cards TEXT,
+  deck_code TEXT NOT NULL DEFAULT '',
+  letter_title TEXT NOT NULL DEFAULT '',
+  letter_paragraphs TEXT NOT NULL DEFAULT '',
+  letter_sign TEXT NOT NULL DEFAULT '',
+  letter_lang TEXT NOT NULL DEFAULT '',
+  fail_reason TEXT,
+  quota_consumed BOOLEAN NOT NULL DEFAULT FALSE,
+  opened_at TIMESTAMPTZ,
+  abandoned_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS time_letters_user_idx ON time_letters (user_id, id DESC);
+DROP INDEX IF EXISTS time_letters_one_draft_idx;
+ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS slot INT NOT NULL DEFAULT 0;
+ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '';
+ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS stamp INT NOT NULL DEFAULT 0;
+ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS reply TEXT NOT NULL DEFAULT '';
+ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS replied_at TIMESTAMPTZ;
+ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS draft_step TEXT NOT NULL DEFAULT '';
+ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS open_timezone TEXT NOT NULL DEFAULT '';
+ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS unlock_at TIMESTAMPTZ;
+ALTER TABLE time_letters DROP COLUMN IF EXISTS preview;
+ALTER TABLE time_letters DROP COLUMN IF EXISTS preview_key;
+UPDATE time_letters t
+SET open_timezone = CASE
+  WHEN EXISTS (SELECT 1 FROM pg_timezone_names n WHERE n.name = u.timezone) THEN u.timezone
+  ELSE 'Asia/Shanghai'
+END
+FROM app_users u
+WHERE t.user_id = u.id AND t.quota_consumed = true AND t.open_timezone = '';
+UPDATE time_letters
+SET unlock_at = ((open_date || ' 00:00:00')::timestamp AT TIME ZONE COALESCE(NULLIF(open_timezone, ''), 'Asia/Shanghai'))
+WHERE quota_consumed = true AND unlock_at IS NULL AND open_date ~ '^\d{4}-\d{2}-\d{2}$';
+UPDATE time_letters SET slot = sub.rn
+FROM (
+  SELECT id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY id) AS rn
+  FROM time_letters
+  WHERE quota_consumed=true AND slot=0
+) sub
+WHERE time_letters.id=sub.id AND sub.rn BETWEEN 1 AND 3;
+DROP INDEX IF EXISTS time_letters_user_slot_idx;
+CREATE UNIQUE INDEX IF NOT EXISTS time_letters_user_slot_idx
+  ON time_letters (user_id, slot)
+  WHERE abandoned_at IS NULL AND slot BETWEEN 1 AND 3;
 CREATE TABLE IF NOT EXISTS ai_usages (
   id BIGSERIAL PRIMARY KEY,
   user_id BIGINT,
@@ -1044,6 +1141,25 @@ ALTER TABLE rewards ADD COLUMN IF NOT EXISTS invite_remaining INT NOT NULL DEFAU
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS onboard_experience BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS device_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS theme_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE readings ADD COLUMN IF NOT EXISTS deck_code TEXT NOT NULL DEFAULT '';
+-- Freeze already-drawn readings to the deck the user has now, so a later switch does not repaint them.
+UPDATE readings AS r
+SET deck_code = CASE
+  WHEN u.custom_deck_id IS NOT NULL AND u.custom_deck_id > 0 THEN 'custom:' || u.custom_deck_id::text
+  WHEN COALESCE(u.deck_code, '') <> '' THEN u.deck_code
+  ELSE 'rider-waite'
+END
+FROM app_users AS u
+WHERE r.user_id = u.id
+  AND r.deck_code = ''
+  AND r.cards IS NOT NULL
+  AND r.cards NOT IN ('', '[]', 'null');
+UPDATE readings
+SET deck_code = 'rider-waite'
+WHERE deck_code = ''
+  AND user_id IS NULL
+  AND cards IS NOT NULL
+  AND cards NOT IN ('', '[]', 'null');
 CREATE TABLE IF NOT EXISTS device_experiences (
   device_id TEXT PRIMARY KEY,
   user_id BIGINT,
@@ -1070,6 +1186,22 @@ UPDATE device_experiences SET guide_offered=TRUE, guide_completed=TRUE
 		btrim(gender)<>'' OR btrim(birth_date)<>''
 		OR (btrim(explore_preferences)<>'' AND btrim(explore_preferences)<>'[]')
 	);
+UPDATE device_experiences d
+SET user_id = src.user_id
+FROM (
+	SELECT d2.device_id,
+		COALESCE(
+			(SELECT ud.user_id FROM user_devices ud
+				WHERE lower(ud.device_id)=lower(d2.device_id)
+				ORDER BY ud.created_at DESC, ud.user_id DESC LIMIT 1),
+			(SELECT r.user_id FROM readings r
+				WHERE r.user_id IS NOT NULL AND COALESCE(r.device_id,'')<>'' AND lower(r.device_id)=lower(d2.device_id)
+				ORDER BY r.id DESC LIMIT 1)
+		) AS user_id
+	FROM device_experiences d2
+	WHERE d2.user_id IS NULL
+) src
+WHERE d.device_id=src.device_id AND d.user_id IS NULL AND src.user_id IS NOT NULL;
 DROP INDEX IF EXISTS device_experiences_anon_idx;
 ALTER TABLE readings DROP COLUMN IF EXISTS anonymous_id;
 ALTER TABLE device_experiences DROP COLUMN IF EXISTS anonymous_id;
@@ -1106,11 +1238,11 @@ DO $$
 DECLARE def text;
 BEGIN
   SELECT pg_get_constraintdef(oid) INTO def FROM pg_constraint WHERE conname = 'redeem_codes_kind_chk';
-  IF def IS NULL OR position('month_subscription' in def) = 0 OR position('free_count' in def) > 0 THEN
+  IF def IS NULL OR position('trial_3d' in def) = 0 OR position('free_count' in def) > 0 THEN
     ALTER TABLE redeem_codes DROP CONSTRAINT IF EXISTS redeem_codes_kind_chk;
     ALTER TABLE redeem_codes ADD CONSTRAINT redeem_codes_kind_chk CHECK (kind IN (
       'quota','month_subscription','year_subscription','quota_pack','yearly_unlock',
-      'deck_year','deck_bundle','deck_single','deck_addon'
+      'deck_year','deck_bundle','deck_single','deck_addon','trial_3d'
     ));
   END IF;
   SELECT pg_get_constraintdef(oid) INTO def FROM pg_constraint WHERE conname = 'redeem_codes_amount_chk';
@@ -1119,10 +1251,12 @@ BEGIN
     ALTER TABLE redeem_codes ADD CONSTRAINT redeem_codes_amount_chk CHECK (amount >= 0);
   END IF;
   SELECT pg_get_constraintdef(oid) INTO def FROM pg_constraint WHERE conname = 'redeem_codes_bare_or_sku_chk';
-  IF def IS NULL THEN
+  IF def IS NULL OR position('trial_3d' in def) = 0 THEN
+    ALTER TABLE redeem_codes DROP CONSTRAINT IF EXISTS redeem_codes_bare_or_sku_chk;
     ALTER TABLE redeem_codes ADD CONSTRAINT redeem_codes_bare_or_sku_chk CHECK (
       (sku_code = '' AND kind = 'quota' AND amount > 0)
-      OR (sku_code <> '' AND kind <> 'quota')
+      OR (sku_code = '' AND kind = 'trial_3d' AND amount > 0)
+      OR (sku_code <> '' AND kind NOT IN ('quota', 'trial_3d'))
     );
   END IF;
 END $$;
@@ -1136,24 +1270,79 @@ END $$;
 		return err
 	}
 	if _, err := s.Exec(ctx, `
+ALTER TABLE app_users ADD COLUMN IF NOT EXISTS register_platform TEXT NOT NULL DEFAULT '';
+ALTER TABLE app_users DROP COLUMN IF EXISTS register_channel;
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS register_ip TEXT NOT NULL DEFAULT '';
+DROP TABLE IF EXISTS analytics_events;
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS region_province TEXT NOT NULL DEFAULT '';
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS region_city TEXT NOT NULL DEFAULT '';
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS region_status TEXT NOT NULL DEFAULT '';
 ALTER TABLE banners ADD COLUMN IF NOT EXISTS enabled BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE banners ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE banners ADD COLUMN IF NOT EXISTS frequency TEXT NOT NULL DEFAULT 'every_enter';
+ALTER TABLE banners ADD COLUMN IF NOT EXISTS daily_times INT NOT NULL DEFAULT 1;
 ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS start_at TIMESTAMPTZ;
 ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS end_at TIMESTAMPTZ;
 ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS ios_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS android_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS placement TEXT NOT NULL DEFAULT 'home_popup';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS jump_type TEXT NOT NULL DEFAULT 'web_link';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS web_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS ios_page TEXT NOT NULL DEFAULT '';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS android_page TEXT NOT NULL DEFAULT '';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS participation_method TEXT NOT NULL DEFAULT '';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS participation_condition TEXT NOT NULL DEFAULT '';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS reward_text TEXT NOT NULL DEFAULT '';
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS validity_text TEXT NOT NULL DEFAULT '';
+ALTER TABLE banners ADD COLUMN IF NOT EXISTS campaign_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE banners ADD COLUMN IF NOT EXISTS button_zh_hant TEXT NOT NULL DEFAULT '';
+ALTER TABLE banners ADD COLUMN IF NOT EXISTS button_en TEXT NOT NULL DEFAULT '';
+ALTER TABLE banners ADD COLUMN IF NOT EXISTS button_ja TEXT NOT NULL DEFAULT '';
+ALTER TABLE banners ADD COLUMN IF NOT EXISTS button_ko TEXT NOT NULL DEFAULT '';
+UPDATE campaigns SET placement='participation_slot' WHERE campaign_id='membership_benefit';
+DELETE FROM campaigns WHERE campaign_id='friend_invite';
 ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS price_amount_minor BIGINT;
 ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS price_currency TEXT NOT NULL DEFAULT '';
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS deck_code TEXT NOT NULL DEFAULT '';
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS deck_codes TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS report_year INT;
+ALTER TABLE iap_orders ADD COLUMN IF NOT EXISTS grant_result TEXT NOT NULL DEFAULT '';
+DROP INDEX IF EXISTS iap_skus_app_store_product_id;
+CREATE UNIQUE INDEX IF NOT EXISTS iap_skus_app_store_product_id
+  ON iap_skus(app_store_product_id)
+  WHERE app_store_product_id IS NOT NULL AND app_store_product_id <> '' AND kind NOT IN ('deck_single', 'deck_year');
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'banners_frequency_chk') THEN
     ALTER TABLE banners ADD CONSTRAINT banners_frequency_chk CHECK (frequency IN ('every_enter','daily_once'));
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'campaigns_placement_chk') THEN
+    ALTER TABLE campaigns ADD CONSTRAINT campaigns_placement_chk CHECK (placement IN ('home_popup','participation_slot'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'campaigns_jump_type_chk') THEN
+    ALTER TABLE campaigns ADD CONSTRAINT campaigns_jump_type_chk CHECK (jump_type IN ('web_link','app_page'));
+  END IF;
 END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS campaigns_one_participation_slot
+  ON campaigns ((true)) WHERE placement = 'participation_slot';
+CREATE UNIQUE INDEX IF NOT EXISTS banners_one_campaign
+  ON banners (campaign_id) WHERE campaign_id <> '';
+`); err != nil {
+		return err
+	}
+	if _, err := s.Exec(ctx, `
+CREATE TABLE IF NOT EXISTS android_download (
+  id INT PRIMARY KEY,
+  enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  start_at TIMESTAMPTZ,
+  end_at TIMESTAMPTZ,
+  filename TEXT NOT NULL DEFAULT '',
+  stored_key TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT android_download_singleton CHECK (id = 1)
+);
+INSERT INTO android_download(id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 `); err != nil {
 		return err
 	}
@@ -1164,8 +1353,8 @@ func (s *Store) commentSchema(ctx context.Context) error {
 	_, err := s.Exec(ctx, `
 COMMENT ON TABLE operators IS '管理端账号。对应 /api/admin/v1/auth/*；role=admin 拥有全部模块读写并可分配权限，readonly 按 operator_module_perms 授权。';
 COMMENT ON COLUMN operators.role IS 'admin 或 readonly。admin 不读权限表，隐含全部模块。';
-COMMENT ON TABLE operator_module_perms IS '运营账号的模块权限。module=content/ai/records/accounts/pay；can_write=false 为只读。admin 角色不写此表。';
-COMMENT ON COLUMN operator_module_perms.module IS 'content 内容、ai 模型、records 记录、accounts 账号、pay 付费。与后台菜单分组一致。';
+COMMENT ON TABLE operator_module_perms IS '运营账号的模块权限。module=stats/content/ai/records/accounts/pay；can_write=false 为只读。admin 角色不写此表。';
+COMMENT ON COLUMN operator_module_perms.module IS 'stats 统计、content 内容、ai 模型、records 记录、accounts 账号、pay 付费。与后台菜单分组一致。';
 
 COMMENT ON TABLE app_users IS 'App 用户。对应 /api/app/v1/auth/*、/profile。merged_into 非空表示已并入另一账号。';
 COMMENT ON COLUMN app_users.public_id IS '对外短 ID，6 位。对应「我的」短码，首次读 profile 生成。';
@@ -1174,18 +1363,20 @@ COMMENT ON COLUMN app_users.deck_code IS '当前官方牌面风格 code，须对
 COMMENT ON COLUMN app_users.gender IS '档案性别。入库值：女性 / 男性 / 其他 / 不愿透露。PUT /profile 另接受女、男。';
 COMMENT ON COLUMN app_users.explore_preferences IS '探索偏好 JSON 字符串数组。对应个人档案多选项，PUT /profile。';
 COMMENT ON COLUMN app_users.custom_deck_id IS '当前使用的自定义牌组。空则用 deck_code 官方风格。';
+COMMENT ON COLUMN readings.deck_code IS '抽牌时冻结的牌组。官方牌组为 decks.code，自定义牌组为 custom:加 id。历史记录、占卜日历和解读详情按这个牌组出图，不跟随后来更换的当前牌组。空表示还没抽牌。';
 COMMENT ON COLUMN app_users.merged_into IS '历史并账标记。新请求不再合并；非空的旧账号仍不能登录。';
 COMMENT ON COLUMN app_users.register_ip IS '注册时客户端 IP，用于异步解析地区。';
-COMMENT ON COLUMN app_users.region_province IS '注册 IP 回填省份；空为未知。';
-COMMENT ON COLUMN app_users.region_city IS '注册 IP 回填城市；空为未知。';
+COMMENT ON COLUMN app_users.region_province IS '注册 IP 用内置 IP 库回填的省份；空为未知。';
+COMMENT ON COLUMN app_users.region_city IS '注册 IP 用内置 IP 库回填的城市；空为未知。';
 COMMENT ON COLUMN app_users.region_status IS 'pending/resolved/unknown。';
+COMMENT ON COLUMN app_users.register_platform IS '注册端 ios/android。空为未知。只在创建账号时由 platform 或 X-Platform 写入一次。苹果登录未传端时记 ios。';
 
 COMMENT ON TABLE refresh_tokens IS '刷新令牌。App 登录不签发；管理端会话用。';
 COMMENT ON TABLE identity_claims IS '已占用的登录身份（email/phone/wechat/apple），删号后仍占坑防抢注。';
 
 COMMENT ON TABLE spreads IS '牌阵。普通占卜与探索共用。theme_key 为空是普通占卜和推荐角标；非空是探索主题下的牌阵。对应 GET /spreads 与 GET /explore/topics。';
 COMMENT ON COLUMN spreads.positions IS 'JSON 牌位：index/name/meaning。';
-COMMENT ON COLUMN spreads.recommended IS '已上架普通牌阵里标成推荐的牌阵，可以有多张。映射表未冻结前，推荐接口返回这些牌阵，用户可以改选。一张都没有时不兜底。';
+COMMENT ON COLUMN spreads.recommended IS '库内运营标记，不再当选阵角标。正式匹配失败时，推荐接口按问题在基础/多维各随机一套目录牌阵，并只标一条 recommended=true。';
 COMMENT ON COLUMN spreads.name_en IS '牌阵英文名。更多牌阵文字稿里的英文名称。空则未填。';
 COMMENT ON COLUMN spreads.thumbnail IS '选阵屏牌阵示意图。空则 App 选阵仍用内置牌背占位；管理端列表不把牌背当成示意图。';
 COMMENT ON COLUMN spreads.theme_key IS '探索主题键，如 yes_or_no。空则不是探索牌阵。同一主题下可有多套。';
@@ -1201,19 +1392,37 @@ COMMENT ON TABLE custom_decks IS '用户自定义牌组。face_source/back_sourc
 COMMENT ON TABLE custom_deck_faces IS '自定义牌组已上传的牌面。card_id 对应韦特 0–77。';
 COMMENT ON TABLE tarotists IS '塔罗师。对应 GET /tarotists；会员权益 benefits.tarotists.count 统计 enabled=true。';
 COMMENT ON TABLE vendors IS '大模型供应商。api_key_enc 用 KEK 加密。';
+COMMENT ON COLUMN vendors.model_thinking IS '百炼模型是否开启思考。JSON 对象，键是模型名，只有 true 才在请求里带 enable_thinking=true。非百炼保持 {}。缺省关闭。';
 COMMENT ON TABLE bindings IS '任务到供应商+模型的绑定。task=detect/rewrite/recommend/interpret/tarotist。';
 
 COMMENT ON TABLE banners IS '运营 Banner。对应 GET /banners 与管理端 /admin/v1/banners。可触发个推。';
 COMMENT ON COLUMN banners.enabled IS 'false 时 App 不展示。';
 COMMENT ON COLUMN banners.image_url IS '可选素材图 /uploads/... 或 CDN。';
-COMMENT ON COLUMN banners.frequency IS 'every_enter 每次进入；daily_once 每天一次。';
+COMMENT ON COLUMN banners.frequency IS 'every_enter 每次进入；daily_once 按 daily_times 每天展示。';
+COMMENT ON COLUMN banners.daily_times IS 'frequency=daily_once 时每个自然日最多展示次数，1 到 99。客户端计数。';
 COMMENT ON TABLE campaigns IS '探索「参与活动」。对应 GET /campaigns；detail_status=pending 时正文未定稿。';
 COMMENT ON COLUMN campaigns.start_at IS '投放开始，空表示不限制。';
 COMMENT ON COLUMN campaigns.end_at IS '投放结束，空表示不限制。';
-COMMENT ON COLUMN campaigns.image_url IS '列表/详情素材图。';
+COMMENT ON COLUMN campaigns.image_url IS '列表/详情素材图。首页提示窗挂上这条活动时也用这张图。';
+COMMENT ON COLUMN campaigns.placement IS 'home_popup 首页提示窗，可多条；participation_slot 参与活动页那一张，同时只有一条。';
+COMMENT ON COLUMN campaigns.jump_type IS 'web_link 两端共用一个网页；app_page 打开 App 内页面，两端页面名分开填。';
+COMMENT ON COLUMN campaigns.web_url IS 'jump_type=web_link 时的共用网址。';
+COMMENT ON COLUMN campaigns.ios_page IS 'jump_type=app_page 时的 iOS 页面名。';
+COMMENT ON COLUMN campaigns.android_page IS 'jump_type=app_page 时的 Android 页面名。';
+COMMENT ON COLUMN campaigns.participation_method IS '参与方式，只展示。';
+COMMENT ON COLUMN campaigns.participation_condition IS '参与条件，只展示。';
+COMMENT ON COLUMN campaigns.reward_text IS '奖励文案，只展示。';
+COMMENT ON COLUMN campaigns.validity_text IS '有效期文案，只展示。';
+COMMENT ON COLUMN banners.campaign_id IS '挂上的首页提示窗活动。空表示旧提示窗，仍用自己的图和 target。';
+COMMENT ON COLUMN banners.button_zh_hant IS '按钮繁体。空则用 copy。';
+COMMENT ON COLUMN banners.button_en IS '按钮英语。空则用 copy。';
+COMMENT ON COLUMN banners.button_ja IS '按钮日语。空则用 copy。';
+COMMENT ON COLUMN banners.button_ko IS '按钮韩语。空则用 copy。';
 COMMENT ON TABLE readings IS '一次解读。对应 /readings*。type=normal/tarotist/explore/daily。';
 COMMENT ON COLUMN readings.type IS 'normal 普通、tarotist 占卜师、explore 探索、daily 今日一牌。';
 COMMENT ON COLUMN readings.theme_key IS '探索主题键。创建时可写；选阵后若为空则从 spreads.theme_key 回填。yes_or_no/either_or 为此刻抉择，其余为主题占卜。';
+COMMENT ON COLUMN readings.detect_snapshot IS '问题检测模型的结构化结果 JSON。问题文本和 App 语言都一致时，选阵沿用其中的具体/宽泛和意图。空表示没有可用的模型结论。';
+COMMENT ON COLUMN readings.content_lang IS '这次解读受理时的 App 语言。缺省 zh-Hans。后台生成从这里读，不从请求头读。';
 COMMENT ON COLUMN readings.status IS '流程状态：QUESTION_CREATED → … → INTERPRETING → COMPLETED。INTERPRETING 时 interpretation 可能是未完成片段。';
 COMMENT ON COLUMN readings.interpretation IS '解读正文。任务进行中为已生成片段，完成后为全文。App 退出再进用 GET /readings/{id} 取。';
 COMMENT ON TABLE ai_jobs IS 'AI 生成任务。HTTP/SSE 断开后仍在跑；结果写入 readings 或 yearly_reports。';
@@ -1239,31 +1448,37 @@ COMMENT ON COLUMN readings.cards IS 'JSON 牌面。灵数抽牌 numbers 映射 R
 COMMENT ON TABLE reading_messages IS '解读追问对话。对应 GET /readings/{id} 的 messages、followups。';
 
 COMMENT ON TABLE monthly_report_saves IS '月度报告「已保存」标记。对应 POST /monthly-reports/save。统计仍现查 readings。';
-COMMENT ON TABLE yearly_reports IS '年度运势独立使用记录。PK (user_id,year) 每自然年每账号一行；删 readings 不删本行、不恢复资格。解锁后四步：资料 → 十二宫 12 → 四季 4 → 生成。App 另下发 usage_status（locked 或与 report_status 对齐）。';
-COMMENT ON COLUMN yearly_reports.unlock_source IS 'year_subscription 年卡；membership 其它有效会员；purchase 单独买/兑换。';
-COMMENT ON COLUMN yearly_reports.unlocked_at IS '正式受理时间。首次解锁/购入/会员视同解锁写入，之后 COALESCE 不覆盖。';
-COMMENT ON COLUMN yearly_reports.unlocked IS '是否已占用当年资格。有效会员 GET 时也会落行并置 true。';
+COMMENT ON TABLE yearly_reports IS '年度运势独立使用记录。PK (user_id,year) 每自然年每账号一行；删 readings 不删本行、不恢复资格。解锁后三步：十二宫 → 四季 → 生成。旧客户端逐张抽；新客户端抽满后一次提交 cards，正逆位按客户端保存。资料字段仍可写，不进入流程、不送进解读。App 另下发 usage_status（locked 或与 report_status 对齐）。';
+COMMENT ON COLUMN yearly_reports.unlock_source IS 'year_subscription 年卡免费；purchase 月卡或非会员单独买/兑换。membership 为旧数据。';
+COMMENT ON COLUMN yearly_reports.unlocked_at IS '正式受理时间。年卡首次 GET 或购入写入，之后 COALESCE 不覆盖。';
+COMMENT ON COLUMN yearly_reports.unlocked IS '是否已占用当年资格。年卡 GET 时落行并置 true。月卡和非会员须购买 yearly_unlock。';
 COMMENT ON COLUMN yearly_reports.birth_time IS '出生时间 HH:MM。与 birth_place 一并写入 app_users。';
 COMMENT ON COLUMN yearly_reports.birth_place IS '出生地点，最多 80 字。';
-COMMENT ON COLUMN yearly_reports.rhythm_cards IS '十二宫 12 张 JSON（自我到潜意识）。空表示未抽。接口字段 rhythm_cards / house_cards。';
-COMMENT ON COLUMN yearly_reports.domain_cards IS '四季 4 张 JSON（春夏秋冬）。空表示未抽。不与十二宫牌重复。接口字段 domain_cards / season_cards。';
-COMMENT ON COLUMN yearly_reports.report IS '模型生成的年度报告正文。未生成前为空，不编造。';
+COMMENT ON COLUMN yearly_reports.rhythm_cards IS '十二宫 12 张 JSON（自我到潜意识），含 orientation。空表示未抽。新客户端 cards 提交的正逆位原样保存。接口字段 rhythm_cards / house_cards。';
+COMMENT ON COLUMN yearly_reports.domain_cards IS '四季 4 张 JSON（春夏秋冬），含 orientation。空表示未抽。可以与十二宫出现同一张牌，本套内部不能重复。新客户端 cards 提交的正逆位原样保存。接口字段 domain_cards / season_cards。';
+COMMENT ON COLUMN yearly_reports.report IS '模型生成的年度报告。新结果是 JSON（主题、关键词、每宫一句、四季一句、建议、信、分享）。旧数据仍可能是整段正文。未生成前为空。';
 COMMENT ON COLUMN yearly_reports.report_status IS 'pending / generating / ready / failed。';
+COMMENT ON COLUMN yearly_reports.content_lang IS '这次年报受理时的 App 语言。缺省 zh-Hans。后台生成从这里读，不从请求头读。';
 
 COMMENT ON TABLE iap_skus IS '付费商品目录。会员、额度补充包、年运单买、牌组共用这一张表，用 kind 区分。到账不在这张表。';
 COMMENT ON COLUMN iap_skus.kind IS 'month_subscription 月卡；year_subscription 年卡；quota_pack 额度补充包；yearly_unlock 年运单买；deck_year/deck_bundle/deck_single/deck_addon 牌组。';
-COMMENT ON COLUMN iap_skus.price_amount_minor IS '价格，单位分。测试数据取设计图：月卡 3900、年卡 19800、补充包 2000/6000/10000、年运 2880、牌组 9800/1200/660/300。';
-COMMENT ON COLUMN iap_skus.quota_grant IS '入账额度，进 quota_balance。会员开通赠送种子 100（月）/1500（年）；补充包 50/160/300。年运和牌组必须为 null。';
+COMMENT ON COLUMN iap_skus.price_amount_minor IS '价格，单位分。价目：月卡 1990、年卡 8800、补充包 2000/6000/10000、年运 1990、单套 680、四套 1200。';
+COMMENT ON COLUMN iap_skus.quota_grant IS '大约解读次数，给 App 展示的额度。配置了 actual_quota 时不入账。未配置时仍按本列入账。启动不写入、不覆盖，只在价位里改。年运和牌组必须为 null。';
+COMMENT ON COLUMN iap_skus.actual_quota IS '实际额度，进 quota_balance，使用量按 token 从这里扣。启动不写入、不覆盖，只在价位里改。未配置时回退 quota_grant。年运和牌组必须为 null。';
 COMMENT ON COLUMN iap_skus.deck_codes IS '牌组商品包含的牌组编码 JSON。年度畅享验单写成 *。';
 COMMENT ON COLUMN iap_skus.period_unit IS '月卡 month、年卡 year；其余空。';
 COMMENT ON COLUMN iap_skus.code IS '稳定编码。种子：sub_month/sub_year，pack_quota_20/60/100，unlock_yearly。';
-COMMENT ON COLUMN iap_skus.app_store_product_id IS 'App Store 商品 ID。验单按票据 product_id 映射本列。种子为占位编码，上架前换成 App Store Connect 正式 ID。';
+COMMENT ON COLUMN iap_skus.app_store_product_id IS 'App Store 商品 ID。验单按票据 product_id 映射本列。四套单牌共用 tarot.himoou.tarot.6.8，年卡与年度畅享同为 tarot.himoou.member.year。唯一索引因此排除 deck_single 和 deck_year。票据里的年卡商品号认年卡，不认年度畅享。';
 
 COMMENT ON TABLE iap_settings IS 'IAP 开关单行表 id=1。restore_hook_enabled 控制恢复购买。';
 COMMENT ON TABLE iap_orders IS '支付订单中枢（演进自 IAP）。channel=apple_iap|alipay|play；一期真 IAP 走 App Store Server API。兑换码/补发不写入。对应 POST /iap/orders、/iap/verify、/iap/restore 与 ASN。';
 COMMENT ON COLUMN iap_orders.sku_kind IS '下单时拷贝的 iap_skus.kind。';
 COMMENT ON COLUMN iap_orders.credited_quota IS '本次入账额度。年运、牌组、未配置额度为 null。';
-COMMENT ON COLUMN iap_orders.credit_status IS 'none/credited/amount_unconfigured/skipped_expired/deferred。deferred 表示下一期尚未开始。';
+COMMENT ON COLUMN iap_orders.credit_status IS 'none/credited/amount_unconfigured/skipped_expired/deferred。deferred 表示下一期额度尚未开始，不是商店待确认。';
+COMMENT ON COLUMN iap_orders.grant_result IS '客户端发放结果：granted 本次发放，already_processed 已处理过，pending_confirm 商店尚未确认，failed 明确失败。';
+COMMENT ON COLUMN iap_orders.deck_code IS '单套建单时选定的牌组。验单、延迟到账和重复通知只解锁这一套。';
+COMMENT ON COLUMN iap_orders.deck_codes IS '套餐首次购买时冻结的牌组列表 JSON。恢复购买按这份列表发放，不读之后改过的商品行。';
+COMMENT ON COLUMN iap_orders.report_year IS '年运建单时写入的报告年。验单和延迟到账解锁这一年，不按下账当天。';
 COMMENT ON COLUMN iap_orders.price_amount_minor IS '验单成功时快照 SKU 价，单位分。';
 COMMENT ON COLUMN iap_orders.price_currency IS '金额币种，默认 CNY。';
 COMMENT ON COLUMN iap_orders.uuid IS '客户端 create→purchase 关联键。';
@@ -1283,7 +1498,7 @@ COMMENT ON COLUMN quota_balances.quota_balance IS '会员额度池合计，等�
 COMMENT ON TABLE rewards IS '免费次数账本。invite_remaining=邀请奖励；admin_grant_remaining=后台补发/兑换码。remaining 注册奖励已下线。';
 COMMENT ON COLUMN rewards.remaining IS '历史注册奖励，扣费不再读取。';
 COMMENT ON COLUMN rewards.admin_grant_remaining IS '历史人工/兑换免费次数余额。新兑换码不再写入；免费用户在邀请次数之后仍可扣存量。';
-COMMENT ON COLUMN rewards.invite_remaining IS '邀请奖励次数。不过日清，最多 15。与每日免费分开记账。';
+COMMENT ON COLUMN rewards.invite_remaining IS '邀请奖励次数。不过日清。单次数量与人数上限见配置 invite.rewardAmount、invite.maxPeople。与每日免费分开记账。';
 
 COMMENT ON TABLE quota_settings IS '计费参数。id=1。quota_cost 现为会员单次额度消耗，未配置为 null 不猜测。daily_free_count 默认 1。';
 COMMENT ON COLUMN quota_settings.followup_limit IS '每条解读追问上限。管理端 PUT /quota-params 可改；null 不限制。种子默认 5（设计稿）。';
@@ -1293,13 +1508,14 @@ COMMENT ON COLUMN quota_settings.registration_grant_delay_minutes IS '注册完�
 COMMENT ON COLUMN quota_settings.registration_valid_days IS '注册赠送有效天数，从实际发放时刻起算。默认 3。';
 COMMENT ON COLUMN quota_settings.registration_grant_count IS '每次注册实际发放的次数。默认 1。';
 COMMENT ON COLUMN quota_settings.registration_spread_ids IS '注册赠送和邀请可用的普通占卜牌阵 id JSON 数组。空数组表示名单未配。只允许 3 张及以内。';
-COMMENT ON COLUMN quota_settings.tokens_per_quota IS '多少 token 折成 1 额度。NULL 未启用。启用后解读、改写、年运生成、会员追问按输入加输出 token 向上取整。结算尚未读取。';
+COMMENT ON COLUMN quota_settings.tokens_per_quota IS '多少 token 折成 1 额度。NULL 未启用，会员仍按单次额度扣。启用后解读、改写、问题检测、年运生成（年卡有效期内的年运不扣）、会员追问按输入加输出 token 向上取整，模型返回用量后扣。';
 COMMENT ON TABLE registration_gifts IS '注册赠送的独立记录。与新人引导、塔罗师试用、邀请奖励分开。间隔未配置时只记注册时间，不发放。reward_blocked 为真表示邮箱、微信、苹果、手机号或设备曾注册过，不再发放。';
 COMMENT ON TABLE user_devices IS '账号登录时记下的设备。注销不删这行。同一设备再注册新账号时不再发注册赠送和邀请奖励。';
 COMMENT ON COLUMN app_users.cancelled_at IS '软删除时刻。行和占卜记录保留。邮箱、微信、苹果、手机号、设备写入 identity_claims 后不能再注册。';
 COMMENT ON TABLE quota_charges IS '单次解读扣费。entitlement=daily_free/invite_reward/admin_grant_free/member_quota/ai_trial/onboard_trial。';
-COMMENT ON TABLE device_experiences IS '设备只决定引导出不出现。第一次查询展示引导并记下 guide_offered，之后即使没建档案也不再展示。解读资格在账号 reading_trial_used，每账号 1 次。';
-COMMENT ON COLUMN readings.onboard_experience IS '新人引导那一次解读。AI 成功后才扣账号资格，失败不扣。成功后可回看，不能再免费生成、追问或补抽。';
+COMMENT ON TABLE device_experiences IS '设备只决定引导出不出现。第一次查询展示引导并记下 guide_offered，之后即使没建档案、卸载重装，只要 device_id 不变就不再展示。user_id 在登录或完成引导时回填，领取新人解读时写成实际消耗账号。';
+COMMENT ON COLUMN app_users.onboard_trial_eligible IS '仅本次登录新注册的账号为真，才有新人引导那一次免费解读。老账号换设备不再领，改扣免费次数；没有次数则不解读。';
+COMMENT ON COLUMN readings.onboard_experience IS '新人引导那一次解读，只给新注册账号。AI 成功后才扣账号资格，失败不扣。老账号换设备的引导解读不标这个，按普通占卜扣免费次数。';
 COMMENT ON COLUMN readings.device_id IS '登录前的进度按设备保存。登录时把同一设备、尚未归属账号的记录挂到该账号。';
 COMMENT ON TABLE quota_paywall IS '付费墙暂停点。IAP 入账后可 resume。';
 COMMENT ON TABLE quota_use IS '每日免费占用（同一 reading 唯一）。条数受 quota_settings.daily_free_count 限制。并账后写入 daily_free_*。';
@@ -1308,7 +1524,8 @@ COMMENT ON TABLE daily_free_uses IS '并账后每日免费消耗明细。';
 COMMENT ON TABLE ledger IS '次数扣减流水。管理端 GET /admin/v1/ledger；IAP 额度记在 quota_ledger。';
 
 COMMENT ON TABLE admin_grants IS '管理端人工补发。新记录只写 kind=quota，bucket 为 subscription 或 pack。历史 free_count 只保留查询。';
-COMMENT ON TABLE redeem_codes IS '兑换码。sku_code 绑 iap_skus 时按 SKU 履约（会员/额度包/年运/牌组）；空 sku_code 且 kind=quota 为运营裸额度。管理端 POST /redeem-codes，App POST /redeem。';
+COMMENT ON TABLE redeem_codes IS '兑换码。sku_code 绑 iap_skus 时按 SKU 履约（会员/额度包/年运/牌组）；空 sku_code 且 kind=quota 为运营裸额度；kind=trial_3d 为三天体验，amount 是生成时按月卡实际额度（未配置则 quota_grant）除以 10 写死的到账额度。管理端 POST /redeem-codes，App POST /redeem。';
+COMMENT ON TABLE android_download IS '安卓安装包下载。单行 id=1。公开地址 GET /dl/android 在开关打开且当前时间位于 start_at/end_at 内时直接返回文件。管理端 /android-download。';
 COMMENT ON COLUMN redeem_codes.sku_code IS '对应 iap_skus.code。空表示裸额度码。';
 COMMENT ON COLUMN redeem_codes.addon_deck_code IS '仅 deck_addon 使用，指定解锁的牌组 code。';
 COMMENT ON TABLE redeem_redemptions IS '兑换码核销记录。对应 GET /redeem/records。';
@@ -1322,7 +1539,7 @@ COMMENT ON TABLE help_categories IS '帮助中心分类。对应 GET /help/categ
 COMMENT ON TABLE help_articles IS '帮助文章。使用与占卜、账号与设置按 Pixso 1034:621 写入。管理端运营文案可改分类名、增删问题和排序。';
 COMMENT ON COLUMN iap_skus.copy IS '价位附带运营文案。年卡用于专属活动权益；空则 benefits.campaign_perk.copy_status=pending。';
 COMMENT ON COLUMN iap_skus.is_recommended IS 'App 推荐角标。true 展示推荐；false/缺省不展示。种子年卡 true。';
-COMMENT ON TABLE app_config IS '无独立表的运营配置。key 如 yearly.2026.theme、card.thumbnail_template（{id}/{name}）、card.thumbnail_default。单牌名/宜/图在 cards 表。缩略图都未配时 App 返回内置 /uploads/card-default.png。对应 GET/PUT /copy/{kind}。';
+COMMENT ON TABLE app_config IS '无独立表的运营配置。key 如 yearly.2026.theme、card.thumbnail_template（{id}/{name}）、card.thumbnail_default、contact.wechat_qr、app.launched。单牌名/宜/图在 cards 表。缩略图都未配时 App 返回内置 /uploads/card-default.png。联系我们二维码空则 GET /contact 的 wechat_qr_url 为 null。app.launched 未配或非 true 时 GET /launch 的 launched 为 false。对应 GET/PUT /copy/{kind}。';
 COMMENT ON TABLE cards IS '单牌目录。种子 78 张 Rider-Waite（id 0-77，愚者=0）。管理端 GET/POST /cards、PUT /cards/{id}；App 读缩略图/宜/多语言名。抽牌仍按 deck() 0-77。';
 COMMENT ON COLUMN cards.name IS '简体中文牌名，抽牌 JSON 与 i18n msgid 的稳定键。创建后不可改。';
 COMMENT ON COLUMN cards.yi IS '今日一牌正位「宜」的运营覆盖。空则用 upright_yi。';
@@ -1350,7 +1567,69 @@ COMMENT ON TABLE idempotency IS '写接口幂等键。';
 	if err != nil {
 		return err
 	}
+	if err := s.migrateAuditTrail(ctx); err != nil {
+		return err
+	}
 	return s.backfillAIUsagePrices(ctx)
+}
+
+// migrateAuditTrail 补网络访问日志、模型调用审计，以及 audit_log、access_logs、ai_call_logs 不可改删。
+// 业务库账号仍可插入；删除和更新由触发器拒绝。真正的角色隔离要在数据库权限上再收一层。
+func (s *Store) migrateAuditTrail(ctx context.Context) error {
+	_, err := s.Exec(ctx, `
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS client_ip TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS trace_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE ai_jobs ADD COLUMN IF NOT EXISTS trace_id TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS access_logs (
+  id BIGSERIAL PRIMARY KEY,
+  trace_id TEXT NOT NULL,
+  client_ip TEXT NOT NULL DEFAULT '',
+  user_agent TEXT NOT NULL DEFAULT '',
+  method TEXT NOT NULL,
+  path TEXT NOT NULL,
+  status INT NOT NULL,
+  cost_ms INT NOT NULL,
+  user_id BIGINT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS access_logs_trace_idx ON access_logs (trace_id);
+CREATE TABLE IF NOT EXISTS ai_call_logs (
+  id BIGSERIAL PRIMARY KEY,
+  trace_id TEXT NOT NULL,
+  llm_request_id TEXT NOT NULL DEFAULT '',
+  client_ip TEXT NOT NULL DEFAULT '',
+  user_id BIGINT,
+  reading_id BIGINT,
+  job_id BIGINT,
+  task TEXT NOT NULL DEFAULT '',
+  vendor_name TEXT NOT NULL DEFAULT '',
+  model_name TEXT NOT NULL DEFAULT '',
+  user_query TEXT NOT NULL DEFAULT '',
+  prompt TEXT NOT NULL DEFAULT '',
+  model_reply TEXT NOT NULL DEFAULT '',
+  content_audit TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL,
+  error_text TEXT NOT NULL DEFAULT '',
+  cost_ms INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ai_call_logs_trace_idx ON ai_call_logs (trace_id);
+CREATE OR REPLACE FUNCTION forbid_audit_mutation() RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'audit row is append-only';
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS access_logs_no_mutation ON access_logs;
+CREATE TRIGGER access_logs_no_mutation BEFORE UPDATE OR DELETE ON access_logs
+  FOR EACH ROW EXECUTE FUNCTION forbid_audit_mutation();
+DROP TRIGGER IF EXISTS ai_call_logs_no_mutation ON ai_call_logs;
+CREATE TRIGGER ai_call_logs_no_mutation BEFORE UPDATE OR DELETE ON ai_call_logs
+  FOR EACH ROW EXECUTE FUNCTION forbid_audit_mutation();
+DROP TRIGGER IF EXISTS audit_log_no_mutation ON audit_log;
+CREATE TRIGGER audit_log_no_mutation BEFORE UPDATE OR DELETE ON audit_log
+  FOR EACH ROW EXECUTE FUNCTION forbid_audit_mutation();
+`)
+	return err
 }
 
 // backfillAIUsagePrices 给历史 ai_usages 补 vendor_id 与按 model_prices 算出的金额。
@@ -1412,7 +1691,7 @@ SET
     + LEAST(GREATEST(u.cached_tokens, 0), u.prompt_tokens)::numeric
       * COALESCE(p.cache_hit_per_mtok_minor, p.input_per_mtok_minor) / 1000000.0
     + u.completion_tokens::numeric * p.output_per_mtok_minor / 1000000.0
-  )::int,
+  )::bigint,
   price_currency = COALESCE(NULLIF(p.currency, ''), 'CNY'),
   vendor_id = COALESCE(u.vendor_id, p.vendor_id)
 FROM model_prices p
@@ -1511,19 +1790,17 @@ func (s *Store) seed(ctx context.Context) error {
 }
 
 func (s *Store) seedCampaigns(ctx context.Context) error {
+	var n int
+	if err := s.QueryRow(ctx, `SELECT count(*) FROM campaigns`).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
 	campaigns := []struct {
 		id, title, subtitle, badge, detailTitle, detailBody string
 		order                                               int
 	}{
-		{
-			"friend_invite",
-			"邀请好友，一起探索",
-			"分享塔塔，查看邀请进度与奖励",
-			"好友邀请",
-			"好友邀请",
-			"详情页不在本次交付范围。奖励、条件与有效期以活动配置为准。",
-			1,
-		},
 		{
 			"membership_benefit",
 			"参与活动，领取会员体验",
@@ -1535,8 +1812,8 @@ func (s *Store) seedCampaigns(ctx context.Context) error {
 		},
 	}
 	for _, c := range campaigns {
-		if _, err := s.Exec(ctx, `INSERT INTO campaigns(campaign_id, title, subtitle, badge, detail_title, detail_body, detail_status, status, sort_order, enabled)
-			VALUES ($1,$2,$3,$4,$5,$6,'pending','ongoing',$7,true)
+		if _, err := s.Exec(ctx, `INSERT INTO campaigns(campaign_id, title, subtitle, badge, detail_title, detail_body, detail_status, status, sort_order, enabled, placement)
+			VALUES ($1,$2,$3,$4,$5,$6,'pending','ongoing',$7,true,'participation_slot')
 			ON CONFLICT (campaign_id) DO NOTHING`,
 			c.id, c.title, c.subtitle, c.badge, c.detailTitle, c.detailBody, c.order); err != nil {
 			return err
@@ -1633,43 +1910,43 @@ func (s *Store) seedTarotistPublic(ctx context.Context) error {
 	return nil
 }
 
-// seedIAP fills the three price families from the UI. Existing admin-set prices
-// and App Store IDs are kept (COALESCE). Apple IDs are placeholders until Connect.
+// seedIAP inserts the canonical SKU rows. Price and App Store product id are
+// filled only when the row does not already have them, so a later SQL edit
+// survives restart.
 func (s *Store) seedIAP(ctx context.Context) error {
 	const yearCampaignCopy = "年卡会员可优先参与限定主题活动与线下沙龙，具体场次与名额以活动页公告为准。"
 	type sku struct {
 		code, kind, name, period, apple, copy string
 		price                                 int64
-		grant, periodCount                    any
+		periodCount                           any
 		recommended                           bool
 	}
 	slots := []sku{
-		{"sub_month", "month_subscription", "月卡", "month", "tata.membership.month", "", 3900, 100, 1, false},
-		{"sub_year", "year_subscription", "年卡", "year", "tata.membership.year", yearCampaignCopy, 19800, 1500, 1, true},
-		{"pack_quota_20", "quota_pack", "额度补充包 20元", "", "tata.quota.20", "", 2000, 50, nil, false},
-		{"pack_quota_60", "quota_pack", "额度补充包 60元", "", "tata.quota.60", "", 6000, 160, nil, false},
-		{"pack_quota_100", "quota_pack", "额度补充包 100元", "", "tata.quota.100", "", 10000, 300, nil, false},
-		{"unlock_yearly", "yearly_unlock", "年运解锁", "", "tata.unlock.yearly", "", 2880, nil, nil, false},
+		{"sub_month", "month_subscription", "月卡", "month", "tarot.himoou.member.month", "", 1990, 1, false},
+		{"sub_year", "year_subscription", "年卡", "year", "tarot.himoou.member.year", yearCampaignCopy, 8800, 1, true},
+		{"pack_quota_20", "quota_pack", "额度补充包 20元", "", "tarot.himoou.limit.20", "", 2000, nil, false},
+		{"pack_quota_60", "quota_pack", "额度补充包 60元", "", "tarot.himoou.limit.60", "", 6000, nil, false},
+		{"pack_quota_100", "quota_pack", "额度补充包 100元", "", "tarot.himoou.limit.100", "", 10000, nil, false},
+		{"unlock_yearly", "yearly_unlock", "年运解锁", "", "tarot.himoou.annual.19.9", "", 1990, nil, false},
 	}
+	// quota_grant（大约解读次数）和 actual_quota（实际额度）不在这里写。
+	// 价位里改过的数，下次启动必须原样留下。
 	const upsert = `INSERT INTO iap_skus(
 		code, kind, display_name, period_unit, period_count,
-		price_amount_minor, price_currency, quota_grant, app_store_product_id, copy, is_recommended)
-		VALUES ($1,$2,$3,$4,$5,$6,'CNY',$7,$8,$9,$10)
+		price_amount_minor, price_currency, app_store_product_id, copy, is_recommended)
+		VALUES ($1,$2,$3,$4,$5,$6,'CNY',$7,$8,$9)
 		ON CONFLICT (code) DO UPDATE SET
-			kind=EXCLUDED.kind,
-			display_name=EXCLUDED.display_name,
-			period_unit=EXCLUDED.period_unit,
+			kind=CASE WHEN btrim(iap_skus.kind)='' THEN EXCLUDED.kind ELSE iap_skus.kind END,
+			display_name=CASE WHEN btrim(iap_skus.display_name)='' THEN EXCLUDED.display_name ELSE iap_skus.display_name END,
+			period_unit=CASE WHEN btrim(COALESCE(iap_skus.period_unit,''))='' THEN EXCLUDED.period_unit ELSE iap_skus.period_unit END,
 			period_count=COALESCE(iap_skus.period_count, EXCLUDED.period_count),
 			price_amount_minor=COALESCE(iap_skus.price_amount_minor, EXCLUDED.price_amount_minor),
-			price_currency=COALESCE(iap_skus.price_currency, EXCLUDED.price_currency),
-			quota_grant=COALESCE(iap_skus.quota_grant, EXCLUDED.quota_grant),
-			app_store_product_id=COALESCE(NULLIF(iap_skus.app_store_product_id,''), EXCLUDED.app_store_product_id),
-			copy=CASE WHEN iap_skus.copy='' THEN EXCLUDED.copy ELSE iap_skus.copy END,
-			is_recommended=EXCLUDED.is_recommended,
-			updated_at=now()`
+			price_currency=COALESCE(NULLIF(iap_skus.price_currency, ''), 'CNY'),
+			app_store_product_id=COALESCE(NULLIF(iap_skus.app_store_product_id, ''), EXCLUDED.app_store_product_id),
+			copy=CASE WHEN iap_skus.copy='' THEN EXCLUDED.copy ELSE iap_skus.copy END`
 	for _, slot := range slots {
 		if _, err := s.Exec(ctx, upsert, slot.code, slot.kind, slot.name, slot.period,
-			slot.periodCount, slot.price, slot.grant, slot.apple, slot.copy, slot.recommended); err != nil {
+			slot.periodCount, slot.price, slot.apple, slot.copy, slot.recommended); err != nil {
 			return err
 		}
 	}
@@ -1682,7 +1959,7 @@ func (s *Store) seedReadonlyModulePerms(ctx context.Context) error {
 INSERT INTO operator_module_perms (operator_id, module, can_write)
 SELECT o.id, m.module, FALSE
 FROM operators o
-CROSS JOIN (VALUES ('content'),('ai'),('records'),('accounts'),('pay')) AS m(module)
+CROSS JOIN (VALUES ('stats'),('content'),('ai'),('records'),('accounts'),('pay')) AS m(module)
 WHERE o.username = 'readonly'
 ON CONFLICT (operator_id, module) DO NOTHING`)
 	return err
@@ -1705,8 +1982,24 @@ func (s *Store) ensureOperator(ctx context.Context, user, pass, role string) err
 }
 
 func (s *Store) audit(ctx context.Context, operatorID int64, action, objectType, objectID, detail string) {
-	_, _ = s.Exec(ctx, `INSERT INTO audit_log(operator_id, action, object_type, object_id, detail) VALUES ($1,$2,$3,$4,$5)`,
-		operatorID, action, objectType, objectID, detail)
+	s.auditAs(ctx, operatorID, action, objectType, objectID, detail, "operator")
+}
+
+func (s *Store) auditAs(ctx context.Context, operatorID int64, action, objectType, objectID, detail, actorKind string) {
+	if err := writeAudit(ctx, s.Exec, operatorID, action, objectType, objectID, detail, actorKind); err != nil {
+		log.Printf("audit: %v", err)
+	}
+}
+
+// writeAudit 追加一行审计。调用方决定失败是否中断；auditAs 只把错误打到日志。
+func writeAudit(ctx context.Context, exec func(context.Context, string, ...any) (tagResult, error), operatorID int64, action, objectType, objectID, detail, actorKind string) error {
+	if actorKind == "" {
+		actorKind = "operator"
+	}
+	_, err := exec(ctx, `INSERT INTO audit_log(operator_id, action, object_type, object_id, detail, actor_kind, client_ip, trace_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		operatorID, action, objectType, objectID, detail, actorKind, ipFrom(ctx), traceFrom(ctx))
+	return err
 }
 
 func (s *Store) encrypt(plain string) ([]byte, error) {

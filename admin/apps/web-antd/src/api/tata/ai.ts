@@ -6,6 +6,7 @@ export interface Vendor {
   base_url: string;
   api_key_set: boolean;
   models: string[];
+  model_thinking?: Record<string, boolean>;
   timeout_sec?: number;
   enabled: boolean;
 }
