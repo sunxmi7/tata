@@ -146,6 +146,11 @@
     "letter": null,
     "share_summary": null,
     "share_blessing": null,
-    "energy": null
+    "energy": null,
+    "theme_subtitle": null,
+    "overview_title": null,
+    "mainline_quote": null,
+    "season_core": null,
+    "annual_card": null
   }
 }

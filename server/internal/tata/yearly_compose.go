@@ -143,7 +143,7 @@ func (a *App) yearlyOverview(ctx context.Context, run *jobRun, uid int64, year i
 func (a *App) yearlyPalaces(ctx context.Context, run *jobRun, uid int64, year int, system, cards, overview string) ([]yearlyPalaceDoc, error) {
 	var all []yearlyPalaceDoc
 	for n := 1; n <= 12; n++ {
-		ask := fmt.Sprintf("%s\n已接受的总览：\n%s\n%s\n本次只生成第%d宫。只输出 JSON：{\"palaces\":[这一宫]}。含 palace_number、palace_keywords、theme_title、main_reading、opportunity_challenge、action_advice。palace_keywords 正好两个 3 到 4 字短词。\nmain_reading 必须正好五个自然段，段与段之间空一行。每段讲清一个判断和它的原因或后果，不要小标题，不要序号，不要把一句话单独成段。五个段落讲透两个彼此相关的判断，第九到十二宫和前面各宫同一标准。不得把总览或相邻宫已经展开的判断再写一遍。opportunity_challenge 和 action_advice 只有 main_reading 完全没写到、且确有额外依据时才填，否则必须是空字符串。不要用重复凑满五段。",
+		ask := fmt.Sprintf("%s\n已接受的总览：\n%s\n%s\n本次只生成第%d宫。只输出 JSON：{\"palaces\":[这一宫]}。含 palace_number、palace_keywords、theme_title、main_reading、opportunity_challenge、action_advice。palace_keywords 正好两个短词，每个必须是 3 个字或 4 个字，例如「灵感萌芽」「顺势推进」。不要写「静观」「自持」这种两个字的词。\nmain_reading 必须正好五个自然段，段与段之间空一行。每段讲清一个判断和它的原因或后果，不要小标题，不要序号，不要把一句话单独成段。五个段落讲透两个彼此相关的判断，第九到十二宫和前面各宫同一标准。不得把总览或相邻宫已经展开的判断再写一遍。opportunity_challenge 和 action_advice 只有 main_reading 完全没写到、且确有额外依据时才填，否则必须是空字符串。不要用重复凑满五段。",
 			cards, overview, palaceBrief(all), n)
 		var one yearlyPalaceDoc
 		err := a.yearlyModule(ctx, run, uid, year, system, ask, 4096, func(raw string) error {
@@ -252,7 +252,7 @@ func (a *App) reviewYearlyPalaces(ctx context.Context, run *jobRun, uid int64, y
 		if err != nil {
 			return nil, err
 		}
-		ask := fmt.Sprintf("%s\n已接受的总览：\n%s\n待复核宫位：\n%s\n本次只生成第%d宫。palace_keywords 正好两个短词，各 3 到 4 字。main_reading 必须正好五个自然段，段间空一行。若已经是五段且每段有不同判断，只修正空段、重复段和总览里已经写过的句子。opportunity_challenge 和 action_advice 如果只是重复正文或布置一件要做的事，改成空字符串。不要用重复凑段。只输出 JSON：{\"palaces\":[这一宫]}。",
+		ask := fmt.Sprintf("%s\n已接受的总览：\n%s\n待复核宫位：\n%s\n本次只生成第%d宫。palace_keywords 正好两个短词，每个必须是 3 个字或 4 个字。两个字的词不合格。main_reading 必须正好五个自然段，段间空一行。若已经是五段且每段有不同判断，只修正空段、重复段和总览里已经写过的句子。opportunity_challenge 和 action_advice 如果只是重复正文或布置一件要做的事，改成空字符串。不要用重复凑段。只输出 JSON：{\"palaces\":[这一宫]}。",
 			cards, overview, string(raw), line.Number)
 		var one yearlyPalaceDoc
 		err = a.yearlyModule(ctx, run, uid, year, system, ask, 4096, func(text string) error {
@@ -417,10 +417,13 @@ func seasonBrief(lines []yearlySeasonDoc) string {
 
 func (a *App) yearlyModule(ctx context.Context, run *jobRun, uid int64, year int, system, ask string, maxTokens int, accept func(string) error) error {
 	var last error
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt := 0; attempt < 3; attempt++ {
 		question := ask
 		if last != nil {
 			question += "\n上一稿不合格：" + last.Error() + "。按这个问题改正本模块。已经写清的判断保留。缺依据或现实含义时再补，重复的删掉。不要整篇另起，也不要为了变长扩写。"
+			if strings.Contains(last.Error(), "关键词") {
+				question += " palace_keywords 必须正好两个词，每个 3 到 4 个汉字。两个字的词不合格。只改关键词，已经写好的正文保留。"
+			}
 		}
 		raw, err := a.yearlyAsk(ctx, run, uid, year, system, question, maxTokens)
 		if err != nil {

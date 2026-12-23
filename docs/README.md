@@ -5,9 +5,12 @@
 - **完整契约（App + 管理端）**：[openapi.yaml](./openapi.yaml)
 - **App 会话话术**：[app-conversation.md](./app-conversation.md)
 - **时光胶囊（给 App）**：[app-time-letter.md](./app-time-letter.md)。文末附带公开 `GET /launch`。
+- **年度运势（给 App）**：[app-yearly.md](./app-yearly.md)。V1.12 起新报告 17 张牌，四季 5 张。
 
 路径、方法、请求体和响应形状来自 `server/internal/tata/routes.go` 及对应 handler，只收录已注册的接口。  
 `design/` 下带日期的对照/PRD 清单是历史快照；若与上列契约冲突，以上列为准（见各文件文首补注）。
+
+2026-12-23：年度运势按 V1.12 改为 17 张牌。App 接入说明见 [app-yearly.md](./app-yearly.md)。四季一次提交 5 张（春、夏、秋、冬、核心）。新报告读 `overview_title`、`mainline_quote`、`season_core`、`annual_card`，十二宫读 `palace_keywords`。已生成的旧四季 4 张报告仍可回看。
 
 2026-12-23：时光胶囊按设计图和流程 HTML 改接口。App 接入说明见 [app-time-letter.md](./app-time-letter.md)，文末附带公开 `GET /api/app/v1/launch`。路径：`GET /time-letters/summary`、`GET/POST /time-letters`、`PUT /time-letters/draft`、`POST /time-letters/{id}/open|reply`。全部须登录。写下问题后可把草稿存到服务端，不扣次。寄出即封存，没有详情轮询，也没有失败重试接口。每人 3 个信箱位置、3 次免费。抽完三张牌提交即扣次。开启日按寄出时账号时区的日历日零点，之后改时区不改这封信的开启时刻。`sealed_date` 是寄出日期，提交成功当天就返回。拆信前锁定已寄出信件的问题、留言、邮票、牌面和来信。拆信后可回信一次。信件不进入 `GET /readings`、日历和 `GET /quota`。`design/` 里 2026-12-22 的时光来信 PRD 和契约是历史快照。
 
@@ -37,7 +40,7 @@
 
 2026-11-06 对照定稿 UI 补接口（对齐项已确认，见 [design/ui-gap-vs-api-2026-11-06.md](./design/ui-gap-vs-api-2026-11-06.md)）：
 - **月度报告**：`GET /api/app/v1/monthly-reports`、`POST /api/app/v1/monthly-reports/save`。统计来自当月 readings；寄语截取已完成解读，不编造。
-- **年度运势**：`GET /yearly-reports/{id}`、`POST .../unlock`、`PUT .../profile`（`birth_date` / `birth_time` / `birth_place` 必填）、`POST .../rhythm`（十二宫 12 张：自我到潜意识）、`POST .../domains`（四季 5 张：春夏秋冬核心）、`POST .../generate`。路径仍用 rhythm/domains，响应同时给 `house_cards` / `season_cards`，两套别名内容相同，都带 `orientation`。新客户端抽满后一次提交 `cards`（`number` 1–78、`position`、`orientation`），服务端按提交原样保存正逆位，不重新抽牌。旧客户端仍可用 `mode=normal` 一次一张，或 `mode=pick` 加 `numbers`，后者正逆位写成 `upright`。同一组再提交返回原结果；已固定后换一组返回 `yearly_cards_fixed`；已有部分进度且对不上返回 `yearly_cards_partial`，不覆盖。`yearly_reports` 按账号+年唯一；响应含 `usage_status`（locked 或与 `report_status` 对齐）与正式受理时间 `unlocked_at`。年卡 GET 即落行写入 `unlocked_at`（不覆盖）。月卡和非会员不因会员身份解锁，需购买 `yearly_unlock`。删占卜历史不恢复资格。单独购买价取 `yearly_unlock` SKU。生成走 interpret 供应商，不编造，也不改已保存的牌面。
+- **年度运势**：`GET /yearly-reports/{id}`、`POST .../unlock`、`PUT .../profile`（`birth_date` / `birth_time` / `birth_place` 必填）、`POST .../rhythm`（十二宫 12 张：自我到潜意识）、`POST .../domains`（四季 5 张：春夏秋冬核心）、`POST .../generate`。路径仍用 rhythm/domains，响应同时给 `house_cards` / `season_cards`，两套别名内容相同，都带 `orientation`。新客户端抽满后一次提交 `cards`（`number` 1–78、`position`、`orientation`），服务端按提交原样保存正逆位，不重新抽牌。旧客户端仍可用 `mode=normal` 一次一张，或 `mode=pick` 加 `numbers`，后者正逆位写成 `upright`。同一组再提交返回原结果；已固定后换一组返回 `yearly_cards_fixed`；已有部分进度且对不上返回 `yearly_cards_partial`，不覆盖。`yearly_reports` 按账号+年唯一；响应含 `usage_status`（locked 或与 `report_status` 对齐）与正式受理时间 `unlocked_at`。年卡 GET 即落行写入 `unlocked_at`（不覆盖）。月卡和非会员不因会员身份解锁，需购买 `yearly_unlock`。删占卜历史不恢复资格。单独购买价取 `yearly_unlock` SKU。生成走 interpret 供应商，不编造，也不改已保存的牌面。给 App 的读法见 [app-yearly.md](./app-yearly.md)。
 - **灵数抽牌**：无 `/draw`。选阵时 `draw_mode=numerology`。主路径与普通相同：客户端抽牌后 `POST /interpret` 交 `{spread_id,cards}`（张数=牌阵张数）。`POST /numerology` 交 `numbers` 映射落牌为可选兼容。未落牌时 `GET /readings/{id}` 含类型八，`continue=numerology` / `stage=pending_numerology`。
 - **账号**：`account_display` 脱敏邮箱，无则微信/Apple；新增 6 位 `public_id`。App 不绑、不展示手机号。
 - **会员/额度**：订阅 SKU 带 `benefits`（`followup.count` 取 `quota_settings.followup_limit`，种子 5）。额度补充包是 `pack_quota_20/60/100`。追问上限管理端 `PUT /quota-params` 可改，null 不限制。免费用户每日免费全局 1 次（`GET /quota` 必返 `daily_free_remaining`，用完为 0）；会员同一快照返回 `quota_remaining` + `quota_total` + `quota_percent`（整数百分比，100/150 为 67；total 为 null/0 时 percent 为 null，只显示余额；新周期 refresh 不结转）。会员能量卡另返 `energy_level`（`abundant` / `sufficient` / `low` / `exhausted`）和本周期补充包合计 `pack_quota`。已上线的余额和百分比字段继续返回。邀请独立账本，人数上限和每次次数见配置 `invite.maxPeople`、`invite.rewardAmount`（默认 5 人、双方各 3 次）。详见 `openapi-app.yaml` 的 `GET /quota` 与 `app-conversation.md`「额度与会员进度条」。

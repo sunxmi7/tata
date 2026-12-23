@@ -73,8 +73,8 @@
 
 | `data.report_status` | 怎么做 |
 |---|---|
-| `generating` | 继续查。`report` 有字就先显示 |
-| `ready` | 停。用这次的 `report` 作为全文 |
+| `generating` | 继续查。这时还没有完整报告字段 |
+| `ready` | 停。用 `theme_title`、`overview_title`、`theme_body`、`letter` 和牌上的 `readings`，不要解析 `report` |
 | `failed` | 停。提示失败。用户再点，再发上面同一个 `POST` |
 
 ## 追问

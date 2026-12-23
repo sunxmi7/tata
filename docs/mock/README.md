@@ -1,6 +1,6 @@
 # App 月报 / 年报 Mock
 
-结构对齐 `openapi-app.yaml` 的 `MonthlyReport` / `YearlyReport` / `YearlyShare`。
+结构对齐 `openapi-app.yaml` 的 `MonthlyReport` / `YearlyReport` / `YearlyShare`。年运完成态按 V1.12：四季 5 张，含 `overview_title`、`mainline_quote`、`season_core`、`annual_card`。给 App 的读法见 [app-yearly.md](../app-yearly.md)。
 
 ## 推荐：直接打接口
 

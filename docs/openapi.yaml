@@ -2903,11 +2903,18 @@ components:
         season_core:
           type: object
           nullable: true
-          description: 四季第 5 张核心牌，含牌面和解读。旧四季 4 张报告为 null。
+          description: 四季第 5 张核心牌，含牌面和解读，形状同 YearlyCard。与 season_cards 里 position=5 的那张相同。旧四季 4 张报告为 null。
         annual_card:
           type: object
           nullable: true
-          description: 年度主牌，取自核心牌的牌名、正逆位和 card_id。旧报告为 null。
+          description: 年度主牌，取自核心牌。字段为 tarot_name、orientation、card_id。旧报告为 null。
+          properties:
+            tarot_name:
+              type: string
+            orientation:
+              type: string
+            card_id:
+              type: integer
         advice:
           type: array
           nullable: true
@@ -3003,7 +3010,7 @@ components:
           description: 客户端 cards 提交时的 1–78 编号。旧的逐张抽牌记录没有此字段。
         summary:
           type: string
-          description: 兼容旧报告。新报告仍返回：十二宫等于 main_reading，四季等于那一段解释。旧报告只有这一句，没有 readings。新界面优先用 readings。报告未生成时没有此字段。
+          description: 兼容旧界面。新报告仍返回，等于 readings 的第一段。旧报告只有这一句，没有 readings。新界面优先用 readings。报告未生成时没有此字段。
         section_label:
           type: string
           description: 新增。仅十二宫，且报告生成后才有。值为「宫位名 + 运势解析」，如「事业运势解析」。四季没有。
@@ -3029,7 +3036,7 @@ components:
             type: string
         related_palaces:
           type: array
-          description: 新增。仅四季。和本季有呼应的十二宫编号，范围 1–12。没有则为空或不返回。当前画面不单独展示。
+          description: 仅四季，含核心牌。和本牌有呼应的十二宫编号，范围 1–12。没有则为空或不返回。当前画面不单独展示，也不要据此显示宫位标签。
           items:
             type: integer
         palace_keywords:
@@ -9053,7 +9060,7 @@ paths:
       operationId: appYearlyReport
       summary: 年度运势
       description: |
-        必须登录。路径 id 为年份。年卡有效则 unlocked=true，并落 yearly_reports 行。月卡和非会员 unlocked=false，standalone_purchase=true，需购买 yearly_unlock。单独购买价格取已启用的 yearly_unlock SKU（种子 1990 分）。卖点四段取 app_config yearly.{year}.*，未填 content_status=pending。解锁后三步：rhythm（十二宫）→ domains（四季）→ generate。新客户端抽满后一次提交 cards，orientation 原样保存，再次进入、生成和分享都不改方向。旧客户端仍可一次抽一张；mode=pick 配 numbers 时正逆位写成 upright。出生资料仍可写，但不是一步，也不进入解读。新报告按 V1.12 读取 theme_subtitle、overview_title、theme_body、mainline_quote、season_core、annual_card、letter 和牌上的 readings。十二宫 readings 为五段，核心 readings 为五段，四季 readings 为七段，related_palaces 不要渲染。寄语只有一段。正文不设字数下限。兼容旧报告、新界面不要再画的字段：advice、energy、share_blessing、牌上的 summary。
+        必须登录。路径 id 为年份。年卡有效则 unlocked=true，并落 yearly_reports 行。月卡和非会员 unlocked=false，standalone_purchase=true，需购买 yearly_unlock。单独购买价格取已启用的 yearly_unlock SKU（种子 1990 分）。卖点四段取 app_config yearly.{year}.*，未填 content_status=pending。解锁后三步：rhythm（十二宫）→ domains（四季）→ generate。新客户端抽满后一次提交 cards，orientation 原样保存，再次进入、生成和分享都不改方向。旧客户端仍可一次抽一张；mode=pick 配 numbers 时正逆位写成 upright。出生资料仍可写，但不是一步，也不进入解读。新报告按 V1.12 读取 theme_subtitle、overview_title、theme_body、mainline_quote、season_core、annual_card、letter 和牌上的 readings、palace_keywords。十二宫 readings 为五段，核心 readings 为五段，春夏秋冬 readings 为七段，related_palaces 不要渲染。寄语只有一段。正文不设字数下限。界面不要解析 report。已生成的旧四季 4 张报告仍可回看。兼容旧报告、新界面不要再画的字段：advice、energy、share_blessing、牌上的 summary。给 App 的接入说明见 docs/app-yearly.md。
         演示：`?demo=1`/`ready` 返回短样例（非 LLM 全文）或 `?demo=locked`；也可临时配置 `reports.demo=true`（默认 false；正式环境禁止长期开启）。
       parameters:
         - $ref: "#/components/parameters/Authorization"
@@ -9087,8 +9094,8 @@ paths:
       summary: 年运分享报告
       description: |
         必须登录。路径 id 为年份。返回分享图所需的品牌、标题、昵称和已生成报告正文。
-        新报告请用 theme_title、theme_subtitle、overview_title、theme_body、keywords。信纸用年度运势接口的 letter.paragraphs，新报告只有一段。本接口的 blessing 是各段连在一起、中间无换行，不要再拆。
-        energy 新报告不返回。summary 与 theme_subtitle 相同。
+        新报告请用 theme_title、theme_subtitle、overview_title、theme_body、keywords。domain_cards 与报告接口相同，新报告含第 5 张核心牌。信纸用年度运势接口的 letter.paragraphs，新报告只有一段。本接口的 blessing 是各段连在一起、中间无换行，不要再拆。
+        energy 新报告不返回。summary 与 theme_subtitle 相同。本接口不返回 letter、mainline_quote、season_core、annual_card。
       parameters:
         - $ref: "#/components/parameters/Authorization"
         - $ref: "#/components/parameters/PathId"
@@ -9246,8 +9253,8 @@ paths:
       summary: 年运抽四季牌阵
       description: |
         十二宫抽满后才能抽四季。四季和十二宫可以出现同一张牌，四季内部编号不能重复。抽牌接口本身不扣费。
-        新客户端一次提交 5 张 cards，按客户端编号、牌位、正逆位保存。position 为 1 到 5。季节名由服务端填写，第 5 张为核心。
-        重复提交相同内容返回原结果。不同牌面返回 yearly_cards_fixed。部分进度冲突返回 yearly_cards_partial，不覆盖。
+        新客户端一次提交 5 张 cards，按客户端编号、牌位、正逆位保存。仍交 4 张返回「四季必须提交 5 张牌」。position 为 1 到 5。季节名由服务端填写，第 5 张为核心。抽牌顺序是春、夏、秋、冬、核心。
+        重复提交相同内容返回原结果。不同牌面返回 yearly_cards_fixed。部分进度冲突返回 yearly_cards_partial，不覆盖。旧记录如果只抽了 4 张、报告还没生成，提交的 5 张里前 4 张必须和已保存牌面一致，才会补上核心牌。
         cards 不合法时不写库，也不降级成随机抽牌。十二宫未抽完返回「请先抽完十二宫牌阵」。
         旧客户端仍可用 normal 或 pick + numbers。pick 的正逆位由服务端写成 upright。
         响应 domain_cards 与 season_cards 相同。生成、再次进入和分享都读已保存的 orientation。
@@ -9298,7 +9305,7 @@ paths:
       operationId: appYearlyGenerate
       summary: 生成年度报告
       description: |
-        必须已抽完十二宫 12 + 四季 5。走 interpret 供应商生成，不编造，也不改已保存的牌面和正逆位。已生成则原样返回。已生成的旧四季 4 张报告仍可回看。
+        必须已抽完十二宫 12 + 四季 5。走 interpret 供应商生成，不编造，也不改已保存的牌面和正逆位。已生成则原样返回。已生成的旧四季 4 张报告仍可回看。未生成、只抽了 4 张的旧记录不能生成，要先补上核心牌。ready 后用结构化字段，不要解析 report。
         JSON 等完整报告；打字机请用 `/generate/stream`，或本接口加 `Accept: text/event-stream` / `?stream=1`。
       parameters:
         - $ref: "#/components/parameters/Authorization"
