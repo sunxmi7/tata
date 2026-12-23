@@ -404,7 +404,7 @@
 
 登录。路径 id 是**年份**，测 2026。
 
-顺序：读卖点 → 解锁 → 资料（出生日期/时间/地点）→ 十二宫 12 张 → 四季 4 张 → 生成。
+顺序：读卖点 → 解锁 → 资料（出生日期/时间/地点）→ 十二宫 12 张 → 四季 5 张 → 生成。
 
 - [ ] `GET /api/app/v1/yearly-reports/2026`：未解锁 unlocked=false，step 指向卖点
 - [ ] `POST /api/app/v1/yearly-reports/2026/unlock`：无年卡时，已定价会提示走内购；未定价「年卡未开通，单独购买价格未配置」
@@ -416,7 +416,7 @@
 
 - [ ] 未解锁就填资料应失败；生日不能是未来；缺出生时间或地点应失败
 - [ ] `POST /api/app/v1/yearly-reports/2026/rhythm` `{"mode":"normal"}`：12 张（自我到潜意识）
-- [ ] `POST /api/app/v1/yearly-reports/2026/domains` `{"mode":"normal"}`：4 张，春/夏/秋/冬
+- [ ] `POST /api/app/v1/yearly-reports/2026/domains` `{"mode":"normal"}`：5 张，春/夏/秋/冬/核心
 - [ ] 步序不能跳：没填资料不能抽节奏，没抽节奏不能抽领域
 - [ ] `POST /api/app/v1/yearly-reports/2026/generate`：走 interpret 供应商；没绑模型会失败，不编造正文
 

@@ -314,6 +314,17 @@
         "name_en": "WINTER",
         "months": "10–12月",
         "summary": "年末适合收束，把这一年慢慢放稳。"
+      },
+      {
+        "position": 5,
+        "position_name": "核心",
+        "position_subtitle": "全年主轴",
+        "card_id": 11,
+        "name": "正义",
+        "orientation": "upright",
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "name_en": "CORE",
+        "summary": "这一年始终在练习把力气放回真正重要的事。"
       }
     ],
     "season_cards": [
@@ -360,6 +371,17 @@
         "name_en": "WINTER",
         "months": "10–12月",
         "summary": "年末适合收束，把这一年慢慢放稳。"
+      },
+      {
+        "position": 5,
+        "position_name": "核心",
+        "position_subtitle": "全年主轴",
+        "card_id": 11,
+        "name": "正义",
+        "orientation": "upright",
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "name_en": "CORE",
+        "summary": "这一年始终在练习把力气放回真正重要的事。"
       }
     ],
     "report": "{\"theme_title\":\"在变化中，找到平衡\",\"theme_body\":\"这一年，你将在观察与等待中，走向更清晰的选择。\",\"keywords\":[\"平衡\",\"成长\",\"新生\"],\"houses\":[{\"position\":1,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":2,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":3,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":4,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":5,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":6,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":7,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":8,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":9,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":10,\"summary\":\"稳中有进，累积将带来更大的突破。\"},{\"position\":11,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"},{\"position\":12,\"summary\":\"这一宫宜稳住节奏，再看下一步。\"}],\"seasons\":[{\"position\":1,\"summary\":\"年初适合定下一个能开始的方向。\"},{\"position\":2,\"summary\":\"这一季宜把力气用在已经开始的事上。\"},{\"position\":3,\"summary\":\"这一季适合看看成果，并做必要调整。\"},{\"position\":4,\"summary\":\"年末适合收束，把这一年慢慢放稳。\"}],\"advice\":[\"把模糊的判断写成下一步能做的事。\",\"先看清这一季的节奏，再决定投入多少。\"],\"letter\":[\"这一年，你走过许多旅程，也更了解自己。\",\"愿你在变化中保持笃定，在日常中积蓄力量。\"],\"share_summary\":\"这一年你在变化里慢慢看清自己，也更知道下一步该把力气放在哪里。\",\"share_blessing\":\"在整理与沉淀中，你重新找回了内在的秩序。\",\"energy\":{\"card_id\":0,\"keywords\":[\"希望\",\"疗愈\",\"指引\"]}}",
@@ -378,8 +400,8 @@
         "key": "domains",
         "title": "抽取四季牌阵",
         "done": true,
-        "required": 4,
-        "drawn": 4
+        "required": 5,
+        "drawn": 5
       },
       {
         "key": "generate",
@@ -435,7 +457,7 @@
             {
               "index": "02",
               "title": "抽取四季牌阵",
-              "body": "用 4 张牌看春夏秋冬的节奏变化"
+              "body": "用 5 张牌看核心与春夏秋冬的节奏变化"
             },
             {
               "index": "03",
@@ -448,34 +470,43 @@
       ]
     },
     "theme_title": "在变化中，找到平衡",
+    "theme_subtitle": "这一年宜在观察与选择之间，慢慢看清自己的方向。",
+    "overview_title": "先看清这一年真正要面对的选择",
     "theme_body": "这一年，你将在观察与等待中，走向更清晰的选择。",
     "keywords": [
       "平衡",
       "成长",
       "新生"
     ],
-    "advice": [
-      "把模糊的判断写成下一步能做的事。",
-      "先看清这一季的节奏，再决定投入多少。"
-    ],
+    "mainline_quote": "这一年先把已经松动的部分看清，再决定把力气放在哪里。",
+    "season_core": {
+      "position": 5,
+      "position_name": "核心",
+      "position_subtitle": "全年主轴",
+      "card_id": 11,
+      "name": "正义",
+      "orientation": "upright",
+      "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+      "name_en": "CORE",
+      "core_keyword": "定调",
+      "theme_title": "先认清贯穿全年的那件事",
+      "summary": "这一年始终在练习把力气放回真正重要的事。"
+    },
+    "annual_card": {
+      "tarot_name": "正义",
+      "orientation": "upright",
+      "card_id": 11
+    },
+    "advice": [],
     "letter": {
+      "title": "写给这一年的你",
       "paragraphs": [
-        "这一年，你走过许多旅程，也更了解自己。",
-        "愿你在变化中保持笃定，在日常中积蓄力量。"
+        "这一年先看清已经松动的部分，再决定把力气放在哪里。"
       ],
       "sign": "TATA · 2026"
     },
     "share_summary": "这一年你在变化里慢慢看清自己，也更知道下一步该把力气放在哪里。",
-    "share_blessing": "在整理与沉淀中，你重新找回了内在的秩序。",
-    "energy": {
-      "card_id": 0,
-      "name": "愚者",
-      "orientation": "upright",
-      "keywords": [
-        "希望",
-        "疗愈",
-        "指引"
-      ]
-    }
+    "share_blessing": "这一年先看清已经松动的部分，再决定把力气放在哪里。",
+    "energy": null
   }
 }

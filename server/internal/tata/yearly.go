@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-// 十二宫 12 张人生领域，不是月份。生成时以这里的 position_meaning 为准，口径按《塔塔年度运势牌阵解读规则》V1.11。
+// 十二宫 12 张人生领域，不是月份。生成时以这里的 position_meaning 为准，口径按《塔塔年度运势牌阵解读规则》V1.12。
 var yearlyHousePositions = []position{
 	{1, "自我", "自我认知、个人表现、整体状态。看自我认识、个人表现和这一年的整体状态。不得扩到其他生活领域。"},
 	{2, "财富", "金钱、资源、消费、价值感。看资源、消费和价值感。不得写成具体收入或投资结果。"},
@@ -28,13 +28,18 @@ var yearlyHousePositions = []position{
 	{12, "潜意识", "内在世界、隐藏模式与自我成长。看内在需求、隐藏模式和自我成长。"},
 }
 
-// 四季 4 张春夏秋冬。月份只标明时间位置，不预设春开始、夏成长、秋收获、冬沉淀。
+// 四季 5 张：春夏秋冬后压轴核心。月份只标明时间位置，不预设春开始、夏成长、秋收获、冬沉淀。
+// 5 张都从 78 张里抽，组内不重复，可与十二宫同牌。抽牌顺序春、夏、秋、冬、核心。已生成的旧四季 4 张报告仍可回看。
 var yearlySeasonPositions = []position{
 	{1, "春", "1–3月。理解年初的状态、条件与关注点。不代表一定开始或积极。这是时间位置，不是新的生活领域。"},
 	{2, "夏", "4–6月。结合春季留下的条件，解释这一阶段的主题和变化。不代表一定成长。这是时间位置，不是新的生活领域。"},
 	{3, "秋", "7–9月。结合前期发展，解释新的处境与判断。不代表一定收获。这是时间位置，不是新的生活领域。"},
 	{4, "冬", "10–12月。承接全年体验，解释年末状态和未完成课题。不代表一定沉淀。这是时间位置，不是新的生活领域。"},
+	{5, "核心", "全年主轴。揭示这一年始终在底层运转的心理底色与核心课题。不代表某一个月份，也不是新的生活领域。"},
 }
+
+const yearlySeasonNeed = 5
+const yearlySeasonLegacy = 4
 
 type yearlyRow struct {
 	unlocked     bool
@@ -261,7 +266,7 @@ func acceptYearlyClientCards(raw json.RawMessage, positions []position) ([]drawn
 		if n == 12 {
 			return nil, bizCode("yearly_cards_count", "十二宫必须提交 12 张牌")
 		}
-		return nil, bizCode("yearly_cards_count", "四季必须提交 4 张牌")
+		return nil, bizCode("yearly_cards_count", "四季必须提交 5 张牌")
 	}
 	all := deck()
 	seenNum := map[int]bool{}
@@ -616,6 +621,7 @@ func (a *App) attachYearlyFlow(ctx context.Context, r *http.Request, uid int64, 
 		row.unlocked = true
 	}
 	step := yearlyStep(unlocked, len(houses), len(seasons), row.reportStatus)
+	seasonNeed := yearlySeasonRequired(len(seasons), row.reportStatus)
 	view["step"] = step
 	view["usage_status"] = yearlyUsageStatus(unlocked, row.reportStatus)
 	view["unlocked_at"] = nullTime(row.unlockedAt)
@@ -639,7 +645,7 @@ func (a *App) attachYearlyFlow(ctx context.Context, r *http.Request, uid int64, 
 	view["fail_reason"] = localizeString(ctx, nullString(row.failReason))
 	view["steps"] = []map[string]any{
 		{"key": "rhythm", "title": T(ctx, "抽取十二宫牌阵"), "done": len(houses) == 12, "required": 12, "drawn": len(houses)},
-		{"key": "domains", "title": T(ctx, "抽取四季牌阵"), "done": len(seasons) == 4, "required": 4, "drawn": len(seasons)},
+		{"key": "domains", "title": T(ctx, "抽取四季牌阵"), "done": yearlySeasonsReady(len(seasons), row.reportStatus), "required": seasonNeed, "drawn": len(seasons)},
 		{"key": "generate", "title": T(ctx, "生成年度报告"), "done": row.reportStatus == "ready"},
 	}
 	detail, ready := decodeYearlyDetail(row.report)
@@ -655,7 +661,16 @@ func (a *App) attachYearlyFlow(ctx context.Context, r *http.Request, uid int64, 
 		view["overview_title"] = emptyAsNil(detail.OverviewTitle)
 		view["theme_body"] = detail.ThemeBody
 		view["keywords"] = detail.Keywords
+		view["mainline_quote"] = emptyAsNil(detail.MainlineQuote)
 		view["advice"] = detail.Advice
+		if core := yearlySeasonCoreView(seasons, detail); core != nil {
+			view["season_core"] = core
+			view["annual_card"] = map[string]any{
+				"tarot_name":  core["name"],
+				"orientation": core["orientation"],
+				"card_id":     core["card_id"],
+			}
+		}
 		title := detail.LetterTitle
 		if title == "" {
 			title = "写给这一年的你"
@@ -677,6 +692,20 @@ func (a *App) attachYearlyFlow(ctx context.Context, r *http.Request, uid int64, 
 	return nil
 }
 
+func yearlySeasonsReady(seasonN int, reportStatus string) bool {
+	if seasonN >= yearlySeasonNeed {
+		return true
+	}
+	return seasonN == yearlySeasonLegacy && reportStatus == "ready"
+}
+
+func yearlySeasonRequired(seasonN int, reportStatus string) int {
+	if yearlySeasonsReady(seasonN, reportStatus) && seasonN == yearlySeasonLegacy {
+		return yearlySeasonLegacy
+	}
+	return yearlySeasonNeed
+}
+
 func yearlyStep(unlocked bool, houseN, seasonN int, reportStatus string) string {
 	if !unlocked {
 		return "locked"
@@ -684,7 +713,7 @@ func yearlyStep(unlocked bool, houseN, seasonN int, reportStatus string) string 
 	if houseN < 12 {
 		return "rhythm"
 	}
-	if seasonN < 4 {
+	if !yearlySeasonsReady(seasonN, reportStatus) {
 		return "domains"
 	}
 	if reportStatus == "ready" {
@@ -714,7 +743,12 @@ func (a *App) yearlyCardsView(ctx context.Context, r *http.Request, raw string) 
 		if pos, ok := card["position_name"].(string); ok && pos != "" {
 			if en, months, known := seasonFace(pos); known {
 				card["name_en"] = en
-				card["months"] = T(ctx, months)
+				if months != "" {
+					card["months"] = T(ctx, months)
+				}
+			}
+			if pos == "核心" {
+				card["position_subtitle"] = T(ctx, "全年主轴")
 			}
 			card["position_name"] = T(ctx, pos)
 		}
@@ -777,9 +811,10 @@ func yearlyDrawReady(row yearlyRow) error {
 	return validateYearlyCards(row.rhythmJSON, row.domainJSON)
 }
 
-// validateYearlyCards stops generation when the saved 12 houses and 4 seasons
+// validateYearlyCards stops generation when the saved 12 houses and seasons
 // are incomplete, mis-bound, missing orientation, duplicated inside one spread,
 // or disagree on card id and name. The same card may appear in both spreads.
+// New draws use 5 season cards. A report already generated from 4 season cards stays readable.
 func validateYearlyCards(houseJSON, seasonJSON string) error {
 	houses, err := parseYearlyDrawn(houseJSON)
 	if err != nil {
@@ -793,6 +828,50 @@ func validateYearlyCards(houseJSON, seasonJSON string) error {
 		return err
 	}
 	return checkYearlySpread(seasons, yearlySeasonPositions, map[int]bool{})
+}
+
+func yearlySeasonSpread(cards []drawnCard) []position {
+	if len(cards) == yearlySeasonLegacy {
+		return yearlySeasonPositions[:yearlySeasonLegacy]
+	}
+	return yearlySeasonPositions
+}
+
+func yearlyCoreCard(cards []drawnCard) (drawnCard, bool) {
+	if len(cards) < yearlySeasonNeed {
+		return drawnCard{}, false
+	}
+	return cards[yearlySeasonNeed-1], true
+}
+
+func yearlySeasonCoreView(seasons []map[string]any, detail yearlyDetail) map[string]any {
+	var src map[string]any
+	for _, card := range seasons {
+		if cardPosition(card) == yearlySeasonNeed {
+			src = card
+			break
+		}
+	}
+	if src == nil {
+		return nil
+	}
+	out := make(map[string]any, len(src)+4)
+	for k, v := range src {
+		out[k] = v
+	}
+	if detail.SeasonCore.ThemeTitle != "" {
+		out["theme_title"] = detail.SeasonCore.ThemeTitle
+	}
+	if detail.SeasonCore.MainReading != "" {
+		out["main_reading"] = detail.SeasonCore.MainReading
+	}
+	if detail.SeasonCore.CoreKeyword != "" {
+		out["core_keyword"] = detail.SeasonCore.CoreKeyword
+	}
+	if detail.SeasonCore.ActionAdvice != "" {
+		out["action_advice"] = detail.SeasonCore.ActionAdvice
+	}
+	return out
 }
 
 func loadYearlyDrawn(raw string) ([]drawnCard, error) {
@@ -848,10 +927,15 @@ func checkYearlySpread(cards []drawnCard, positions []position, seen map[int]boo
 
 func buildYearlyPrompt(year int, houseJSON, seasonJSON string) string {
 	var b strings.Builder
-	b.WriteString("只根据下列已经校验的 16 张牌生成 yearly-report-json。不要输出思考过程、规则说明或工作备注。\n")
+	seasonCards, _ := parseYearlyDrawn(seasonJSON)
+	total := 12 + len(seasonCards)
+	if total == 0 {
+		total = 17
+	}
+	fmt.Fprintf(&b, "只根据下列已经校验的 %d 张牌生成 yearly-report-json。不要输出思考过程、规则说明或工作备注。\n", total)
 	fmt.Fprintf(&b, "年份：%d\n", year)
 	b.WriteString(formatYearlySpread("十二宫（按第一宫到第十二宫）", houseJSON, yearlyHousePositions))
-	b.WriteString(formatYearlySpread("四季（春、夏、秋、冬）", seasonJSON, yearlySeasonPositions))
+	b.WriteString(formatYearlySpread("四季（春、夏、秋、冬、核心）", seasonJSON, yearlySeasonSpread(seasonCards)))
 	if block := formatMajorMeaningsBlock(houseJSON); block != "" {
 		b.WriteString(block)
 	}

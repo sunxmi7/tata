@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // yearlyDetail is the generated report the design screens render.
@@ -16,8 +17,10 @@ type yearlyDetail struct {
 	OverviewTitle string       `json:"overview_title,omitempty"`
 	ThemeBody     string       `json:"theme_body"`
 	Keywords      []string     `json:"keywords"`
+	MainlineQuote string       `json:"mainline_quote,omitempty"`
 	Houses        []yearlyLine `json:"houses"`
 	Seasons       []yearlyLine `json:"seasons"`
+	SeasonCore    yearlyLine   `json:"season_core,omitempty"`
 	Advice        []string     `json:"advice,omitempty"`
 	LetterTitle   string       `json:"letter_title,omitempty"`
 	Letter        []string     `json:"letter"`
@@ -27,14 +30,17 @@ type yearlyDetail struct {
 }
 
 type yearlyLine struct {
-	Position      int    `json:"position"`
-	Summary       string `json:"summary,omitempty"`
-	ThemeTitle    string `json:"theme_title,omitempty"`
-	MainReading   string `json:"main_reading,omitempty"`
-	SecondReading string `json:"second_reading,omitempty"`
-	Opportunity   string `json:"opportunity_challenge,omitempty"`
-	ActionAdvice  string `json:"action_advice,omitempty"`
-	Related       []int  `json:"related_palaces,omitempty"`
+	Position       int      `json:"position"`
+	Summary        string   `json:"summary,omitempty"`
+	ThemeTitle     string   `json:"theme_title,omitempty"`
+	MainReading    string   `json:"main_reading,omitempty"`
+	SecondReading  string   `json:"second_reading,omitempty"`
+	Opportunity    string   `json:"opportunity_challenge,omitempty"`
+	ActionAdvice   string   `json:"action_advice,omitempty"`
+	Related        []int    `json:"related_palaces,omitempty"`
+	PalaceKeywords []string `json:"palace_keywords,omitempty"`
+	PhaseKeyword   string   `json:"phase_keyword,omitempty"`
+	CoreKeyword    string   `json:"core_keyword,omitempty"`
 }
 
 type yearlyEnergy struct {
@@ -55,8 +61,10 @@ func parseYearlyModel(raw string, houses, seasons []drawnCard) (yearlyDetail, er
 		Keywords         []string            `json:"annual_keywords"`
 		OverviewTitle    string              `json:"overview_title"`
 		Overview         string              `json:"annual_overview"`
+		MainlineQuote    string              `json:"mainline_quote"`
 		Palaces          []yearlyPalaceInput `json:"palaces"`
 		Seasons          []yearlySeasonInput `json:"seasons"`
+		SeasonCore       yearlyCoreInput     `json:"season_core"`
 		LetterTitle      string              `json:"letter_title"`
 		LetterContent    string              `json:"letter_content"`
 		LetterParagraphs []string            `json:"letter_paragraphs"`
@@ -70,6 +78,7 @@ func parseYearlyModel(raw string, houses, seasons []drawnCard) (yearlyDetail, er
 		OverviewTitle: strings.TrimSpace(in.OverviewTitle),
 		ThemeBody:     strings.TrimSpace(in.Overview),
 		Keywords:      trimWords(in.Keywords),
+		MainlineQuote: strings.TrimSpace(in.MainlineQuote),
 		LetterTitle:   "写给这一年的你",
 		Letter:        yearlyLetter(in.LetterContent, in.LetterParagraphs),
 	}
@@ -92,7 +101,16 @@ func parseYearlyModel(raw string, houses, seasons []drawnCard) (yearlyDetail, er
 	if err != nil {
 		return yearlyDetail{}, err
 	}
-	seasonLines, advice, err := yearlySeasons(in.Seasons, seasons)
+	seasonCards := seasons
+	if len(seasons) == yearlySeasonNeed {
+		seasonCards = seasons[:yearlySeasonLegacy]
+		core, err := yearlyCoreLine(in.SeasonCore, seasons[yearlySeasonNeed-1])
+		if err != nil {
+			return yearlyDetail{}, err
+		}
+		detail.SeasonCore = core
+	}
+	seasonLines, advice, err := yearlySeasons(in.Seasons, seasonCards)
 	if err != nil {
 		return yearlyDetail{}, err
 	}
@@ -104,8 +122,8 @@ func parseYearlyModel(raw string, houses, seasons []drawnCard) (yearlyDetail, er
 	return detail, nil
 }
 
-// yearlyDeliveryIssues reports the V1.11 checks the backend must make.
-// Each palace body is five paragraphs and each season body is seven, split by a blank line.
+// yearlyDeliveryIssues reports the V1.12 checks the backend must make.
+// Each palace and the core card are five paragraphs. Each season is seven.
 func yearlyDeliveryIssues(detail yearlyDetail) []string {
 	var issues []string
 	if !strings.Contains(detail.ThemeBody, "\n") {
@@ -118,6 +136,19 @@ func yearlyDeliveryIssues(detail yearlyDetail) []string {
 		if n := len(bodyParagraphs(line.MainReading)); n != 5 {
 			issues = append(issues, fmt.Sprintf("第%d宫正文是 %d 段，必须正好五段", line.Position, n))
 		}
+		if detail.SeasonCore.MainReading != "" || len(line.PalaceKeywords) != 0 {
+			if !yearlyPalaceKeywordsOK(line.PalaceKeywords) {
+				issues = append(issues, fmt.Sprintf("第%d宫关键词必须是两个 3 到 4 字短词", line.Position))
+			}
+		}
+	}
+	if detail.SeasonCore.MainReading != "" {
+		if n := len(bodyParagraphs(detail.SeasonCore.MainReading)); n != 5 {
+			issues = append(issues, fmt.Sprintf("核心正文是 %d 段，必须正好五段", n))
+		}
+		if seasonCitesPalace(detail.SeasonCore.ThemeTitle + detail.SeasonCore.MainReading + detail.SeasonCore.ActionAdvice) {
+			issues = append(issues, "核心正文写了宫位来源，不要出现宫位编号或宫名")
+		}
 	}
 	for _, line := range detail.Seasons {
 		body := line.ThemeTitle + line.MainReading + line.Opportunity + line.ActionAdvice
@@ -127,8 +158,20 @@ func yearlyDeliveryIssues(detail yearlyDetail) []string {
 		if seasonCitesPalace(body) {
 			issues = append(issues, seasonName(line.Position)+"正文写了宫位来源，不要出现宫位编号或宫名")
 		}
+		if yearlyFixedPhaseKeyword(line.PhaseKeyword) {
+			issues = append(issues, seasonName(line.Position)+"阶段词不能套用固定四季顺序")
+		}
 	}
 	return issues
+}
+
+func yearlyFixedPhaseKeyword(word string) bool {
+	switch strings.TrimSpace(word) {
+	case "启动", "流动", "收束", "沉淀":
+		return true
+	default:
+		return false
+	}
 }
 
 // bodyParagraphs splits a body on blank lines. A single newline stays inside one paragraph.
@@ -158,6 +201,8 @@ func seasonName(position int) string {
 		return "秋"
 	case 4:
 		return "冬"
+	case 5:
+		return "核心"
 	default:
 		return fmt.Sprintf("第%d季", position)
 	}
@@ -195,21 +240,32 @@ func seasonCitesPalace(text string) bool {
 }
 
 type yearlyPalaceInput struct {
-	Number      int    `json:"palace_number"`
-	ThemeTitle  string `json:"theme_title"`
-	Main        string `json:"main_reading"`
-	Second      string `json:"second_reading"`
-	Opportunity string `json:"opportunity_challenge"`
-	Action      string `json:"action_advice"`
+	Number         int      `json:"palace_number"`
+	ThemeTitle     string   `json:"theme_title"`
+	Main           string   `json:"main_reading"`
+	Second         string   `json:"second_reading"`
+	Opportunity    string   `json:"opportunity_challenge"`
+	Action         string   `json:"action_advice"`
+	PalaceKeywords []string `json:"palace_keywords"`
 }
 
 type yearlySeasonInput struct {
-	Season      string `json:"season"`
-	ThemeTitle  string `json:"theme_title"`
-	Main        string `json:"main_reading"`
-	Opportunity string `json:"opportunity_challenge"`
-	Action      string `json:"action_advice"`
-	Related     []int  `json:"related_palaces"`
+	Season       string `json:"season"`
+	ThemeTitle   string `json:"theme_title"`
+	Main         string `json:"main_reading"`
+	Opportunity  string `json:"opportunity_challenge"`
+	Action       string `json:"action_advice"`
+	Related      []int  `json:"related_palaces"`
+	PhaseKeyword string `json:"phase_keyword"`
+}
+
+type yearlyCoreInput struct {
+	PositionName string `json:"position_name"`
+	CoreKeyword  string `json:"core_keyword"`
+	ThemeTitle   string `json:"theme_title"`
+	Main         string `json:"main_reading"`
+	Action       string `json:"action_advice"`
+	Related      []int  `json:"related_palaces"`
 }
 
 func yearlyPalaces(in []yearlyPalaceInput, cards []drawnCard) ([]yearlyLine, error) {
@@ -227,6 +283,10 @@ func yearlyPalaces(in []yearlyPalaceInput, cards []drawnCard) ([]yearlyLine, err
 			return nil, err
 		}
 		line.Position = card.Position
+		line.PalaceKeywords = trimWords(item.PalaceKeywords)
+		if len(line.PalaceKeywords) != 0 && !yearlyPalaceKeywordsOK(line.PalaceKeywords) {
+			return nil, fmt.Errorf("关键词")
+		}
 		applyYearlyExtras(&line, item.Second, item.Opportunity, item.Action)
 		lines[i] = line
 	}
@@ -254,10 +314,34 @@ func yearlySeasons(in []yearlySeasonInput, cards []drawnCard) ([]yearlyLine, []s
 		}
 		line.Position = card.Position
 		line.Related = related
+		line.PhaseKeyword = strings.TrimSpace(item.PhaseKeyword)
 		applyYearlyExtras(&line, "", item.Opportunity, item.Action)
 		lines[i] = line
 	}
 	return lines, advice, nil
+}
+
+func yearlyCoreLine(in yearlyCoreInput, card drawnCard) (yearlyLine, error) {
+	name := strings.TrimSpace(in.PositionName)
+	if name == "" {
+		name = "核心"
+	}
+	if name != "核心" || strings.TrimSpace(card.PositionName) != "核心" {
+		return yearlyLine{}, fmt.Errorf("牌位")
+	}
+	related, err := cleanRelatedPalaces(in.Related)
+	if err != nil {
+		return yearlyLine{}, err
+	}
+	line, err := yearlySection("核心", in.ThemeTitle, []string{in.Main})
+	if err != nil {
+		return yearlyLine{}, err
+	}
+	line.Position = card.Position
+	line.Related = related
+	line.CoreKeyword = strings.TrimSpace(in.CoreKeyword)
+	applyYearlyExtras(&line, "", "", in.Action)
+	return line, nil
 }
 
 // applyYearlyExtras keeps a legacy second paragraph only when the V1.3 fields are empty.
@@ -348,6 +432,21 @@ func extractJSONObject(raw string) string {
 	return raw[i : j+1]
 }
 
+// yearlyPalaceKeywordsOK checks V1.12 palace_keywords: exactly two words, each 3 to 4 characters.
+func yearlyPalaceKeywordsOK(words []string) bool {
+	words = trimWords(words)
+	if len(words) != 2 {
+		return false
+	}
+	for _, word := range words {
+		n := utf8.RuneCountInString(word)
+		if n < 3 || n > 4 {
+			return false
+		}
+	}
+	return true
+}
+
 func trimWords(in []string) []string {
 	if len(in) == 0 {
 		return nil
@@ -372,6 +471,8 @@ func seasonFace(name string) (en, months string, ok bool) {
 		return "AUTUMN", "7–9月", true
 	case "冬":
 		return "WINTER", "10–12月", true
+	case "核心":
+		return "CORE", "", true
 	default:
 		return "", "", false
 	}
@@ -399,6 +500,9 @@ func applyYearlyDetail(_ context.Context, houses, seasons []map[string]any, deta
 	}
 	attachYearlyLines(houses, detail.Houses, true)
 	attachYearlyLines(seasons, detail.Seasons, false)
+	if detail.SeasonCore.Position != 0 {
+		attachYearlyLines(seasons, []yearlyLine{detail.SeasonCore}, false)
+	}
 }
 
 func attachYearlyLines(cards []map[string]any, lines []yearlyLine, house bool) {
@@ -451,6 +555,15 @@ func attachYearlyLines(cards []map[string]any, lines []yearlyLine, house bool) {
 		if len(line.Related) > 0 {
 			card["related_palaces"] = line.Related
 		}
+		if len(line.PalaceKeywords) > 0 {
+			card["palace_keywords"] = line.PalaceKeywords
+		}
+		if line.PhaseKeyword != "" {
+			card["phase_keyword"] = line.PhaseKeyword
+		}
+		if line.CoreKeyword != "" {
+			card["core_keyword"] = line.CoreKeyword
+		}
 	}
 }
 
@@ -485,7 +598,7 @@ func yearlyIntro(ctx context.Context, year int) map[string]any {
 				"subtitle": T(ctx, "三步，开启专属于你的年度探索"),
 				"steps": []map[string]string{
 					{"index": "01", "title": T(ctx, "抽取十二宫牌阵"), "body": T(ctx, "用 12 张牌看全年主题与十二领域")},
-					{"index": "02", "title": T(ctx, "抽取四季牌阵"), "body": T(ctx, "用 4 张牌看春夏秋冬的节奏变化")},
+					{"index": "02", "title": T(ctx, "抽取四季牌阵"), "body": T(ctx, "用 5 张牌看核心与春夏秋冬的节奏变化")},
 					{"index": "03", "title": T(ctx, "生成年度报告"), "body": T(ctx, "获得年度总览、趋势解读与行动建议")},
 				},
 				"footnote": T(ctx, "解锁成功后，按三步生成你的年度报告"),
@@ -558,6 +671,10 @@ func demoYearlyReply(prompt string) (string, bool) {
 	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
 		return "", false
 	}
+	if strings.Contains(prompt, "本次只生成核心") {
+		raw, err := json.Marshal(map[string]any{"season_core": doc["season_core"]})
+		return string(raw), err == nil
+	}
 	if seasonName, ok := demoSeasonName(prompt); ok {
 		all, _ := doc["seasons"].([]any)
 		for _, item := range all {
@@ -575,7 +692,9 @@ func demoYearlyReply(prompt string) (string, bool) {
 			"annual_theme_title": doc["annual_theme_title"],
 			"annual_subtitle":    doc["annual_subtitle"],
 			"annual_keywords":    doc["annual_keywords"],
+			"overview_title":     doc["overview_title"],
 			"annual_overview":    doc["annual_overview"],
+			"mainline_quote":     doc["mainline_quote"],
 		})
 		return string(raw), err == nil
 	case strings.Contains(prompt, "本次只生成四季"):
@@ -634,7 +753,7 @@ func demoYearlyDocument() (string, bool) {
 	palace := func(n int, title string) yearlyPalaceInput {
 		return yearlyPalaceInput{
 			Number: n, ThemeTitle: title,
-			Main: blankParas(5),
+			Main: blankParas(5), PalaceKeywords: []string{"稳住节奏", "看下一步"},
 		}
 	}
 	palaces := make([]yearlyPalaceInput, 12)
@@ -643,25 +762,31 @@ func demoYearlyDocument() (string, bool) {
 	}
 	palaces[9].ThemeTitle = "深耕积累，稳步成长"
 	palaces[9].Opportunity = "事业上的进展取决于能不能把已有方法用熟，而不是再接更多新任务。"
-	season := func(name, title string, related []int) yearlySeasonInput {
+	season := func(name, title, phase string, related []int) yearlySeasonInput {
 		return yearlySeasonInput{
-			Season: name, ThemeTitle: title, Related: related,
+			Season: name, ThemeTitle: title, Related: related, PhaseKeyword: phase,
 			Main: blankParas(7),
 		}
 	}
-	spring := season("春", "定下能开始的方向", []int{10})
+	spring := season("春", "定下能开始的方向", "试探", []int{10})
 	spring.Action = "先确认这一季真正要推进的一件事，再投入时间。"
 	doc := map[string]any{
 		"annual_theme_title": "在变化中，找到平衡",
 		"annual_subtitle":    "这一年宜在观察与选择之间，慢慢看清自己的方向。",
 		"annual_keywords":    []string{"平衡", "成长", "新生"},
+		"overview_title":     "先看清这一年真正要面对的选择",
 		"annual_overview":    hanPad(1400) + "\n" + hanPad(1400),
+		"mainline_quote":     "这一年先把已经松动的部分看清，再决定把力气放在哪里。",
 		"palaces":            palaces,
+		"season_core": yearlyCoreInput{
+			PositionName: "核心", CoreKeyword: "定调", ThemeTitle: "先认清贯穿全年的那件事",
+			Main: blankParas(5),
+		},
 		"seasons": []yearlySeasonInput{
 			spring,
-			season("夏", "把力气用在进行中", nil),
-			season("秋", "看看成果后再调整", nil),
-			season("冬", "把这一年慢慢收束", nil),
+			season("夏", "把力气用在进行中", "推进", nil),
+			season("秋", "看看成果后再调整", "筛选", nil),
+			season("冬", "把这一年慢慢收束", "收口", nil),
 		},
 		"letter_title":   "写给这一年的你",
 		"letter_content": "这一年先看清已经松动的部分，再决定把力气放在哪里。",

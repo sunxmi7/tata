@@ -135,6 +135,7 @@ func demoYearlyReport(r *http.Request, year int, mode string) map[string]any {
 		demoYearlyCard(r, 2, "夏", "命运之轮", "upright", 10),
 		demoYearlyCard(r, 3, "秋", "节制", "reversed", 14),
 		demoYearlyCard(r, 4, "冬", "世界", "upright", 21),
+		demoYearlyCard(r, 5, "核心", "正义", "upright", 11),
 	}
 	sections := []map[string]any{
 		{"key": "theme", "title": "主题", "body": "这一年的主题，是把「想清楚」慢慢落到「做得到」。你会更频繁地面对选择：留下什么、放下什么、把精力投向哪里。", "content_status": "ready"},
@@ -175,7 +176,7 @@ func demoYearlyReport(r *http.Request, year int, mode string) map[string]any {
 		base["generated_at"] = nil
 		base["steps"] = []map[string]any{
 			{"key": "rhythm", "title": "抽取十二宫牌阵", "done": false, "required": 12, "drawn": 0},
-			{"key": "domains", "title": "抽取四季牌阵", "done": false, "required": 4, "drawn": 0},
+			{"key": "domains", "title": "抽取四季牌阵", "done": false, "required": 5, "drawn": 0},
 			{"key": "generate", "title": "生成年度报告", "done": false, "required": 0, "drawn": 0},
 		}
 		base["theme_title"] = nil
@@ -199,11 +200,17 @@ func demoYearlyReport(r *http.Request, year int, mode string) map[string]any {
 		"这一季宜把力气用在已经开始的事上。",
 		"这一季适合看看成果，并做必要调整。",
 		"年末适合收束，把这一年慢慢放稳。",
+		"这一年始终在练习把力气放回真正重要的事。",
 	}
 	for i, card := range seasons {
 		if en, months, ok := seasonFace(card["position_name"].(string)); ok {
 			card["name_en"] = en
-			card["months"] = months
+			if months != "" {
+				card["months"] = months
+			}
+		}
+		if card["position_name"] == "核心" {
+			card["position_subtitle"] = "全年主轴"
 		}
 		card["summary"] = seasonCopy[i]
 	}
@@ -229,15 +236,21 @@ func demoYearlyReport(r *http.Request, year int, mode string) map[string]any {
 	base["generated_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 	base["steps"] = []map[string]any{
 		{"key": "rhythm", "title": "抽取十二宫牌阵", "done": true, "required": 12, "drawn": 12},
-		{"key": "domains", "title": "抽取四季牌阵", "done": true, "required": 4, "drawn": 4},
+		{"key": "domains", "title": "抽取四季牌阵", "done": true, "required": 5, "drawn": 5},
 		{"key": "generate", "title": "生成年度报告", "done": true, "required": 0, "drawn": 0},
 	}
 	base["theme_title"] = "在变化中，找到平衡"
+	base["overview_title"] = "先看清这一年真正要面对的选择"
 	base["theme_body"] = "这一年，你将在观察与等待中，走向更清晰的选择。"
 	base["keywords"] = []string{"平衡", "成长", "新生"}
+	base["mainline_quote"] = "这一年先把已经松动的部分看清，再决定把力气放在哪里。"
+	base["season_core"] = seasons[4]
+	base["annual_card"] = map[string]any{
+		"tarot_name": seasons[4]["name"], "orientation": seasons[4]["orientation"], "card_id": seasons[4]["card_id"],
+	}
 	base["advice"] = []string{"把模糊的判断写成下一步能做的事。", "先看清这一季的节奏，再决定投入多少。"}
 	base["letter"] = map[string]any{
-		"paragraphs": []string{"这一年，你走过许多旅程，也更了解自己。", "愿你在变化中保持笃定，在日常中积蓄力量。"},
+		"paragraphs": []string{"这一年先看清已经松动的部分，再决定把力气放在哪里。"},
 		"sign":       fmt.Sprintf("TATA · %d", year),
 	}
 	base["share_summary"] = "这一年你在变化里慢慢看清自己，也更知道下一步该把力气放在哪里。"

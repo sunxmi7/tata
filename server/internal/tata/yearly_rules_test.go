@@ -84,8 +84,11 @@ func TestParseYearlyModelMatchesDraw(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if detail.ThemeTitle != "在变化中，找到平衡" || detail.OverviewTitle != "" || len(detail.Keywords) != 3 || len(detail.Letter) != 1 || detail.LetterTitle != "写给这一年的你" {
+	if detail.ThemeTitle != "在变化中，找到平衡" || detail.OverviewTitle == "" || detail.MainlineQuote == "" || len(detail.Keywords) != 3 || len(detail.Letter) != 1 || detail.LetterTitle != "写给这一年的你" {
 		t.Fatalf("%#v", detail)
+	}
+	if !yearlyPalaceKeywordsOK(detail.Houses[0].PalaceKeywords) || detail.SeasonCore.CoreKeyword != "定调" || len(detail.Seasons) != 4 || detail.Seasons[0].PhaseKeyword != "试探" {
+		t.Fatalf("v1.12 fields: %#v %#v %#v", detail.Houses[0], detail.SeasonCore, detail.Seasons[0])
 	}
 	if detail.Houses[9].ThemeTitle != "深耕积累，稳步成长" || detail.Houses[9].Opportunity == "" || detail.Houses[9].SecondReading != "" || detail.Houses[0].Opportunity != "" {
 		t.Fatalf("palace: %#v %#v", detail.Houses[9], detail.Houses[0])
@@ -129,7 +132,7 @@ func TestParseYearlyAcceptsStringLetterAndTrimsLongLine(t *testing.T) {
 func TestBuildYearlyPromptUsesCardsNotBirth(t *testing.T) {
 	houses, seasons := yearlyFixture()
 	prompt := buildYearlyPrompt(2026, mustJSON(houses), mustJSON(seasons))
-	for _, want := range []string{"年份：2026", "十二宫", "四季", "自我", "不得写成疾病诊断", "1–3月", "潜意识", "冬", "card_id=0", "愚者"} {
+	for _, want := range []string{"年份：2026", "十二宫", "四季", "自我", "不得写成疾病诊断", "1–3月", "潜意识", "冬", "核心", "全年主轴", "card_id=0", "愚者"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt missing %q\n%s", want, prompt)
 		}
@@ -143,14 +146,65 @@ func TestBuildYearlyPromptUsesCardsNotBirth(t *testing.T) {
 	if strings.Contains(system, "整体叙事式解读") {
 		t.Fatalf("yearly system still uses short narrative form")
 	}
-	if !strings.Contains(system, "不以字数作为生成目标") || !strings.Contains(system, "正好五个自然段") || !strings.Contains(system, "正好七个自然段") || !strings.Contains(system, "只写一个短自然段") || !strings.Contains(system, "不要输出 overview_title") {
-		t.Fatal("yearly system missing 1.3 rules")
+	if !strings.Contains(system, "不以字数作为生成目标") || !strings.Contains(system, "正好五个自然段") || !strings.Contains(system, "正好七个自然段") || !strings.Contains(system, "只写一个短自然段") || !strings.Contains(system, "overview_title") || !strings.Contains(system, "season_core") || !strings.Contains(system, "17 张") {
+		t.Fatal("yearly system missing 1.12 rules")
 	}
 	if strings.Contains(system, "8–14 个汉字为宜") || strings.Contains(system, "建议 150–220 字") {
 		t.Fatal("yearly system still sets a length band")
 	}
 	if strings.Contains(system, "必须正好两段") || strings.Contains(system, "不能多也不能少") {
 		t.Fatal("yearly system still rejects length as a hard rule")
+	}
+}
+
+func TestYearlyPalaceKeywordsNeedThreeOrFourChars(t *testing.T) {
+	if yearlyPalaceKeywordsOK([]string{"静观", "自持"}) {
+		t.Fatal("two-character palace keywords should fail")
+	}
+	if yearlyPalaceKeywordsOK([]string{"根基已稳", "自我确认", "多余"}) {
+		t.Fatal("three palace keywords should fail")
+	}
+	if !yearlyPalaceKeywordsOK([]string{"稳住节奏", "看下一步"}) {
+		t.Fatal("3 to 4 character palace keywords should pass")
+	}
+
+	houses, seasons := yearlyFixture()
+	raw, ok := demoYearlyReply(buildYearlyPrompt(2026, mustJSON(houses), mustJSON(seasons)))
+	if !ok {
+		t.Fatal("demo reply")
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	rows := doc["palaces"].([]any)
+	rows[1].(map[string]any)["palace_keywords"] = []string{"静观", "自持"}
+	body, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseYearlyModel(string(body), houses, seasons); err == nil {
+		t.Fatal("short palace keywords should fail parse")
+	}
+
+	palace := yearlyPalaceDoc{
+		Number: 1, Title: "先看清自己再出发", Main: blankParas(5),
+		PalaceKeywords: []string{"静观", "自持"},
+	}
+	rawPalace, err := json.Marshal(map[string]any{"palaces": []yearlyPalaceDoc{palace}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := onePalace(string(rawPalace), 1); err == nil || !strings.Contains(err.Error(), "3 到 4 字") {
+		t.Fatalf("onePalace short keywords: %v", err)
+	}
+	palace.PalaceKeywords = []string{"稳住节奏", "看下一步"}
+	rawPalace, err = json.Marshal(map[string]any{"palaces": []yearlyPalaceDoc{palace}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := onePalace(string(rawPalace), 1); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -189,12 +243,13 @@ func TestAcceptYearlyClientCards(t *testing.T) {
 		{Number: 16, Position: 2, Orientation: "reversed"},
 		{Number: 1, Position: 1, Orientation: "upright"},
 		{Number: 35, Position: 3, Orientation: "upright"},
+		{Number: 22, Position: 5, Orientation: "upright"},
 	})
 	got, err := acceptYearlyClientCards(json.RawMessage(raw), yearlySeasonPositions)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 4 || got[0].Name != "愚者" || got[0].Orientation != "upright" || got[0].PositionName != "春" || got[0].Number != 1 {
+	if len(got) != 5 || got[0].Name != "愚者" || got[0].Orientation != "upright" || got[0].PositionName != "春" || got[0].Number != 1 {
 		t.Fatalf("spring: %#v", got[0])
 	}
 	if got[1].Name != "恶魔" || got[1].CardID != 15 || got[1].Orientation != "reversed" || got[1].PositionName != "夏" {
@@ -205,6 +260,9 @@ func TestAcceptYearlyClientCards(t *testing.T) {
 	}
 	if got[3].Name != "星币四" || got[3].Orientation != "reversed" || got[3].PositionName != "冬" {
 		t.Fatalf("winter: %#v", got[3])
+	}
+	if got[4].Name != "世界" || got[4].Orientation != "upright" || got[4].PositionName != "核心" {
+		t.Fatalf("core: %#v", got[4])
 	}
 	prompt := buildYearlyPrompt(2026, mustJSON(yearlyFixtureHouses()), mustJSON(got))
 	if !strings.Contains(prompt, "恶魔 逆位") || !strings.Contains(prompt, "星币四 逆位") || !strings.Contains(prompt, "愚者 正位") {
@@ -217,10 +275,10 @@ func TestAcceptYearlyClientCards(t *testing.T) {
 		code string
 	}{
 		{"count", `[{"number":1,"position":1,"orientation":"upright"}]`, "yearly_cards_count"},
-		{"number", `[{"number":0,"position":1,"orientation":"upright"},{"number":2,"position":2,"orientation":"upright"},{"number":3,"position":3,"orientation":"upright"},{"number":4,"position":4,"orientation":"upright"}]`, "yearly_cards_number"},
-		{"duplicate", `[{"number":1,"position":1,"orientation":"upright"},{"number":1,"position":2,"orientation":"reversed"},{"number":3,"position":3,"orientation":"upright"},{"number":4,"position":4,"orientation":"upright"}]`, "yearly_cards_duplicate"},
-		{"position", `[{"number":1,"position":1,"orientation":"upright"},{"number":2,"position":2,"orientation":"upright"},{"number":3,"position":2,"orientation":"upright"},{"number":4,"position":4,"orientation":"upright"}]`, "yearly_cards_position"},
-		{"orientation", `[{"number":1,"position":1,"orientation":"sideways"},{"number":2,"position":2,"orientation":"upright"},{"number":3,"position":3,"orientation":"upright"},{"number":4,"position":4,"orientation":"upright"}]`, "yearly_cards_orientation"},
+		{"number", `[{"number":0,"position":1,"orientation":"upright"},{"number":2,"position":2,"orientation":"upright"},{"number":3,"position":3,"orientation":"upright"},{"number":4,"position":4,"orientation":"upright"},{"number":5,"position":5,"orientation":"upright"}]`, "yearly_cards_number"},
+		{"duplicate", `[{"number":1,"position":1,"orientation":"upright"},{"number":1,"position":2,"orientation":"reversed"},{"number":3,"position":3,"orientation":"upright"},{"number":4,"position":4,"orientation":"upright"},{"number":5,"position":5,"orientation":"upright"}]`, "yearly_cards_duplicate"},
+		{"position", `[{"number":1,"position":1,"orientation":"upright"},{"number":2,"position":2,"orientation":"upright"},{"number":3,"position":2,"orientation":"upright"},{"number":4,"position":4,"orientation":"upright"},{"number":5,"position":5,"orientation":"upright"}]`, "yearly_cards_position"},
+		{"orientation", `[{"number":1,"position":1,"orientation":"sideways"},{"number":2,"position":2,"orientation":"upright"},{"number":3,"position":3,"orientation":"upright"},{"number":4,"position":4,"orientation":"upright"},{"number":5,"position":5,"orientation":"upright"}]`, "yearly_cards_orientation"},
 		{"json", `{"number":1}`, "yearly_cards_invalid"},
 	}
 	for _, tc := range cases {
@@ -243,6 +301,7 @@ func TestDecideYearlyClientCards(t *testing.T) {
 		{Number: 16, Position: 2, Orientation: "reversed"},
 		{Number: 35, Position: 3, Orientation: "upright"},
 		{Number: 68, Position: 4, Orientation: "reversed"},
+		{Number: 22, Position: 5, Orientation: "upright"},
 	})), yearlySeasonPositions)
 	if err != nil {
 		t.Fatal(err)

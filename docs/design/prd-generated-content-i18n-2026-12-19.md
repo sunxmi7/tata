@@ -37,7 +37,7 @@
 
 生成内容还是中文：
 
-- 解读、追问、年报、月报寄语的 prompt 写明「规范中文」或「20 到 50 个汉字」。规则包在 `readingflow/prompts/`，当前解读 `interpret-rules-1.0.7`，追问 `followup-rules-1.0.7`，年运 `yearly-rules-1.11.0`，寄语 `monthly-quote-1.0.2`。
+- 解读、追问、年报、月报寄语的 prompt 写明「规范中文」或「20 到 50 个汉字」。规则包在 `readingflow/prompts/`，当前解读 `interpret-rules-1.0.7`，追问 `followup-rules-1.0.7`，年运 `yearly-rules-1.12.0`，寄语 `monthly-quote-1.0.2`。
 - 正文落在 `readings.interpretation`、`reading_messages.content`、`yearly_reports.report`、`monthly_report_quotes.quote`。每种只存一份，没有语言字段。
 - `GET /readings/{id}` 会翻牌名和标签，`interpretation` 和追问正文原样返回。年报 `theme_title`、宫位 / 四季正文、寄语段落原样返回；寄语标题「写给这一年的你」才走词表。
 - 检测模型的 `reason`、`rewrites` 会展示给用户。`localizeServerText` 只有整句命中词表才翻译，模型自由发挥的句子会漏过去。

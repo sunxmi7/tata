@@ -147,7 +147,7 @@ POST /api/app/v1/daily
 | `locked` | 去解锁，不要生成 |
 | `profile` | `PUT /yearly-reports/2026/profile`，出生日期、时间、地点必填 |
 | `rhythm` | `POST /yearly-reports/2026/rhythm`，十二宫 12 张 |
-| `domains` | `POST /yearly-reports/2026/domains`，四季 4 张 |
+| `domains` | `POST /yearly-reports/2026/domains`，四季 5 张 |
 | `generate` | 可以生成 |
 | `generating` | 正在生成，轮询 |
 | `ready` | 已完成 |

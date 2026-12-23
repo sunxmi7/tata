@@ -164,7 +164,7 @@ PHRASES: dict[str, tuple[str, str, str]] = {
     "年度报告解锁流程": ("How the yearly report unlocks", "年間レポートの解除手順", "연간 보고서 잠금 해제 과정"),
     "三步，开启专属于你的年度探索": ("Three steps into a yearly exploration of your own", "三つのステップで、あなただけの年間探索を始める", "세 단계로, 나만의 연간 탐색을 시작하다"),
     "用 12 张牌看全年主题与十二领域": ("Twelve cards for the year's theme and twelve areas", "12枚で、一年のテーマと十二の領域を見る", "12장으로 한 해의 주제와 열두 영역을 보다"),
-    "用 4 张牌看春夏秋冬的节奏变化": ("Four cards for the shift through the seasons", "4枚で、春夏秋冬のリズムの変化を見る", "4장으로 봄·여름·가을·겨울의 리듬 변화를 보다"),
+    "用 5 张牌看核心与春夏秋冬的节奏变化": ("Five cards for the core and the shift through the seasons", "5枚で、コアと春夏秋冬のリズムの変化を見る", "5장으로 핵심과 봄·여름·가을·겨울의 리듬 변화를 보다"),
     "获得年度总览、趋势解读与行动建议": ("Get the yearly overview, the trend, and what to do next", "年間の全体、流れの解読、行動の助言を受け取る", "연간 개요, 흐름 해석, 행동 조언을 받다"),
     "解锁成功后，按三步生成你的年度报告": ("After it unlocks, the report is generated in three steps", "解除後、三つのステップで年間レポートを生成します", "잠금을 푼 뒤, 세 단계로 연간 보고서를 생성합니다"),
     "%d 年度塔罗报告": ("%d Yearly Tarot Report", "%d 年間タロットレポート", "%d 연간 타로 보고서"),

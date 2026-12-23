@@ -70,7 +70,7 @@
         "key": "domains",
         "title": "抽取四季牌阵",
         "done": false,
-        "required": 4,
+        "required": 5,
         "drawn": 0
       },
       {
@@ -127,7 +127,7 @@
             {
               "index": "02",
               "title": "抽取四季牌阵",
-              "body": "用 4 张牌看春夏秋冬的节奏变化"
+              "body": "用 5 张牌看核心与春夏秋冬的节奏变化"
             },
             {
               "index": "03",

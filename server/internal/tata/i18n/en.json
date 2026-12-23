@@ -255,7 +255,6 @@
   "商品类型不能修改": "Product type cannot be changed",
   "商品编码不正确": "Product code is invalid",
   "商品编码已存在": "Product code already exists",
-  "四季必须提交 4 张牌": "Submit all 4 season cards",
   "四季牌已固定": "The season cards are already fixed",
   "四阶段十字牌阵": "Four-Stage Cross",
   "因素多、情况复杂的职业问题。固定十张版本。": "A career question with many factors. The fixed ten-card version.",
@@ -839,7 +838,6 @@
   "生活决策里的想法": "Thoughts in life decisions",
   "生活决策里的沟通": "Communication in life decisions",
   "用 12 张牌看全年主题与十二领域": "Twelve cards for the year's theme and twelve areas",
-  "用 4 张牌看春夏秋冬的节奏变化": "Four cards for the shift through the seasons",
   "用塔罗，看这一年的前行方向": "Use tarot to see where this year is heading",
   "用户 id 不正确": "User id is invalid",
   "用户不存在": "User not found",
@@ -1182,5 +1180,9 @@
   "这封信已经回过了": "This letter already has a reply",
   "请先写下回信": "Write your reply first",
   "回信超过 2000 字": "The reply must be 2000 characters or fewer",
-  "牌数须等于三张": "Exactly three cards are required"
+  "牌数须等于三张": "Exactly three cards are required",
+  "全年主轴": "Year axis",
+  "核心": "Core",
+  "四季必须提交 5 张牌": "Submit all 5 season cards",
+  "用 5 张牌看核心与春夏秋冬的节奏变化": "Five cards for the core and the shift through the seasons"
 }

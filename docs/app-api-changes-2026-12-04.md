@@ -1,6 +1,6 @@
 # App 接口配合说明（2026-12-04）
 
-今天服务端改了月报和追问补抽。年度运势的接口字段没有变。完整定义以 `docs/openapi-app.yaml` 为准。
+今天服务端改了月报和追问补抽。年度运势后来按 V1.12 改成 17 张牌，见第 3 节。完整定义以 `docs/openapi-app.yaml` 为准。
 
 ## 1. 月报
 
@@ -98,8 +98,10 @@
 
 ## 3. 年度运势
 
-`/api/app/v1/yearly-reports/{id}` 这组接口的字段不用改。
+完整定义以 `docs/openapi-app.yaml` 为准。V1.12 起新报告按 17 张牌生成：十二宫 12 张，四季 5 张（春、夏、秋、冬、核心）。
 
-生成前如果 16 张牌不完整，接口会失败。把返回的 `message` 直接展示，例如「牌面数据不完整」「牌面数据异常」「正逆位缺失」「牌位绑定错误」。
+四季一次提交必须是 5 张。仍交 4 张会返回「四季必须提交 5 张牌」。`steps` 里 domains 的 `required` 为 5。已生成的旧四季 4 张报告仍可回看。
 
-报告正文仍是 `report` 一整段，内容会更长。年度运势不能补抽。
+新报告请读这些字段：`overview_title`、`mainline_quote`、`season_core`、`annual_card`，十二宫牌上的 `palace_keywords`，核心牌上的 `core_keyword`，春夏秋冬牌上的 `phase_keyword`。寄语 `letter.paragraphs` 只有一段。`related_palaces` 不要渲染。
+
+生成前如果 17 张牌不完整，接口会失败。把返回的 `message` 直接展示，例如「牌面数据不完整」「牌面数据异常」「正逆位缺失」「牌位绑定错误」。年度运势不能补抽。界面用结构化字段，不要解析 `report` 整段正文。

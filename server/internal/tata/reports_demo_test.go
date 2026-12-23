@@ -46,8 +46,11 @@ func TestDemoYearlyReportIsShortShowcaseNotFullEssay(t *testing.T) {
 		t.Fatalf("intro pages: %#v", view["intro"])
 	}
 	seasons, _ := view["season_cards"].([]map[string]any)
-	if len(seasons) != 4 || seasons[0]["name_en"] != "SPRING" || seasons[0]["months"] != "1–3月" {
+	if len(seasons) != 5 || seasons[0]["name_en"] != "SPRING" || seasons[0]["months"] != "1–3月" || seasons[4]["name_en"] != "CORE" {
 		t.Fatalf("season face: %#v", seasons)
+	}
+	if view["overview_title"] == nil || view["season_core"] == nil || view["annual_card"] == nil {
+		t.Fatalf("v1.12 demo fields: %#v %#v %#v", view["overview_title"], view["season_core"], view["annual_card"])
 	}
 }
 

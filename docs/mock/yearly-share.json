@@ -64,11 +64,22 @@
         "name_en": "WINTER",
         "months": "10–12月",
         "summary": "年末适合收束，把这一年慢慢放稳。"
+      },
+      {
+        "position": 5,
+        "position_name": "核心",
+        "position_subtitle": "全年主轴",
+        "card_id": 11,
+        "name": "正义",
+        "orientation": "upright",
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "name_en": "CORE",
+        "summary": "这一年始终在练习把力气放回真正重要的事。"
       }
     ],
     "theme_title": "在变化中，找到平衡",
     "theme_subtitle": "这一年，你将在观察与等待中，走向更清晰的选择。",
-    "overview_title": "十六张牌，看同一年",
+    "overview_title": "十七张牌，看同一年",
     "theme_body": "这一年不是单独看某一宫，也不是只看某一个季节。\n先抓住这条主线，再看每一张牌。",
     "keywords": [
       "平衡",
@@ -76,7 +87,7 @@
       "新生"
     ],
     "summary": "这一年，你将在观察与等待中，走向更清晰的选择。",
-    "blessing": "这一年，你走过许多旅程，也更了解自己。愿你在变化中保持笃定。",
+    "blessing": "这一年先看清已经松动的部分，再决定把力气放在哪里。",
     "energy": null,
     "reading_count": 0,
     "top_themes": [],
