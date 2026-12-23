@@ -212,7 +212,7 @@ func TestTimeLetterContract(t *testing.T) {
 		t.Fatalf("early open leaked question: %s", raw)
 	}
 
-	if _, err := store.Exec(t.Context(), `UPDATE time_letters SET open_date=$1 WHERE id=$2`, day, id); err != nil {
+	if _, err := store.Exec(t.Context(), `UPDATE time_letters SET open_date=$1, unlock_at=now() - interval '1 second' WHERE id=$2`, day, id); err != nil {
 		t.Fatal(err)
 	}
 	readyList := listOne(t, ts, token, "/api/app/v1/time-letters")
@@ -423,10 +423,61 @@ func timeLetterHand(t *testing.T, count int) []map[string]any {
 	return out
 }
 
+func TestTimeLetterUnlockFrozen(t *testing.T) {
+	store, ts := newMergeServer(t)
+	bindDemoInterpret(t, ts)
+	token, _ := registerUser(t, ts, store, "lettertz")
+	day := calendarDateFor(time.Now(), "Asia/Shanghai")
+	tomorrow, err := nextBusinessDate(day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := submitOneTimeLetter(t, ts, token, tomorrow, "换时区后开启时刻不能变", 1)
+	want, err := timeLetterUnlockAt(tomorrow, "Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tz string
+	var unlock time.Time
+	if err := store.QueryRow(t.Context(), `SELECT open_timezone, unlock_at FROM time_letters WHERE id=$1`, id).Scan(&tz, &unlock); err != nil {
+		t.Fatal(err)
+	}
+	if tz != "Asia/Shanghai" || !unlock.Equal(want) {
+		t.Fatalf("frozen unlock: tz=%s unlock=%s want=%s", tz, unlock, want)
+	}
+	if msg, _ := call(t, ts, token, http.MethodPut, "/api/app/v1/profile", map[string]any{"timezone": "Pacific/Kiritimati"}); msg != "" {
+		t.Fatalf("timezone: %s", msg)
+	}
+	listed := listOne(t, ts, token, "/api/app/v1/time-letters")
+	slot := listed["slots"].([]any)[0].(map[string]any)
+	if slot["can_open"] != false || slot["mailbox_status"] != "locked" {
+		t.Fatalf("timezone change opened letter: %#v", slot)
+	}
+	if _, err := store.Exec(t.Context(), `UPDATE time_letters SET unlock_at=now() - interval '1 second' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	ready := listOne(t, ts, token, "/api/app/v1/time-letters")["slots"].([]any)[0].(map[string]any)
+	if ready["can_open"] != true || ready["mailbox_status"] != "ready" {
+		t.Fatalf("frozen unlock due: %#v", ready)
+	}
+}
+
 func TestTimeLetterJSONShape(t *testing.T) {
-	title, paragraphs := parseTimeLetterOutput("```json\n{\"title\":\"亲爱的我\",\"paragraphs\":[\"一段\",\"二段\"]}\n```")
+	title, paragraphs := parseTimeLetterOutput("```json\n{\"paragraphs\":[\"一段\",\"二段\"]}\n```")
 	if title != "亲爱的我" || len(paragraphs) != 2 {
 		t.Fatalf("%s %#v", title, paragraphs)
+	}
+	row := &timeLetterRow{Heart: "明天就要去新公司了", Note: "这条留言不能进提示词", OpenDate: "2027-01-22", SealedDate: "2026-12-23"}
+	row.Cards.Valid = true
+	row.Cards.String = `[{"position":1,"card_id":18,"name":"月亮","orientation":"upright"}]`
+	prompt := buildTimeLetterPrompt(row)
+	for _, banned := range []string{"留言", "封存日", "开启日", "这条留言不能进提示词", "2027-01-22", "2026-12-23"} {
+		if strings.Contains(prompt, banned) {
+			t.Fatalf("prompt leaked %s: %s", banned, prompt)
+		}
+	}
+	if !strings.Contains(prompt, "明天就要去新公司了") || !strings.Contains(prompt, "月亮") || !strings.Contains(prompt, "正位") {
+		t.Fatalf("prompt missing question or card: %s", prompt)
 	}
 	raw, _ := json.Marshal(paragraphs)
 	if !strings.Contains(string(raw), "一段") {

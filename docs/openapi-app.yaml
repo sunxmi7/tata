@@ -4684,7 +4684,7 @@ paths:
       tags: [首页, 时光胶囊]
       operationId: appTimeLetterSummary
       summary: 时光胶囊首页摘要
-      description: 必须登录。返回剩余次数、三个信箱位置、固定牌位、邮票和日历日。有可拆信时 openable_date / openable_slot 给首页展示日期和位置。草稿位置 mailbox_status=draft，并返回尚未寄出的问题和牌面。不并进 GET /quota。calendar_date 按用户时区的自然日，零点换日，不用今日一牌的 08:00 日界。
+      description: 必须登录。返回剩余次数、三个信箱位置、固定牌位、邮票和日历日。有可拆信时 openable_date / openable_slot 给首页展示日期和位置。草稿位置 mailbox_status=draft，并返回尚未寄出的问题和牌面。不并进 GET /quota。calendar_date 按用户当前时区的自然日，给选日期用。已寄出信件能不能拆看 can_open，按寄出时记下的开启时刻判断。
       parameters:
         - $ref: '#/components/parameters/Authorization'
       responses:
@@ -4731,7 +4731,7 @@ paths:
       tags: [时光胶囊]
       operationId: appCreateTimeLetter
       summary: 寄出时光胶囊
-      description: 必须登录。一次提交 slot、open_date、question、cards，可选 note、stamp。open_date 必须是明天或之后的日历日。cards 必须正好 3 张。该位置若已有草稿，提交会把草稿寄出。提交成功立刻扣 1 次，信件进入封存中。来信由服务端后台写完。
+      description: 必须登录。一次提交 slot、open_date、question、cards，可选 note、stamp。open_date 必须是明天或之后的日历日。cards 必须正好 3 张。该位置若已有草稿，提交会把草稿寄出。提交成功立刻扣 1 次，并按当时账号时区记下开启日零点。信件进入封存中。来信由服务端后台写完。
       parameters:
         - $ref: '#/components/parameters/Authorization'
       requestBody:
@@ -4791,7 +4791,7 @@ paths:
       tags: [时光胶囊]
       operationId: appOpenTimeLetter
       summary: 到期拆信
-      description: 开启日当天及之后拆信，返回问题、三张牌、留言、邮票和来信。来信由服务端写好后再揭开。已拆再提交返回原文，不重写。未到期失败，错误响应不带内容。不能提前拆。请求体可空或 {}。
+      description: 到达寄出时记下的开启时刻后拆信，返回问题、三张牌、留言、邮票和来信。来信由服务端写好后再揭开。已拆再提交返回原文，不重写。未到期失败，错误响应不带内容。不能提前拆。请求体可空或 {}。
       parameters:
         - $ref: '#/components/parameters/Authorization'
         - $ref: '#/components/parameters/PathId'

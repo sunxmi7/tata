@@ -117,7 +117,7 @@ func (a *App) executeTimeLetter(ctx context.Context, uid, id int64) {
 		lang = contentLangFromContext(bg)
 	}
 	bg = withContentLang(bg, lang)
-	prompt := buildTimeLetterPrompt(row, calendarDateFor(time.Now(), userTimezone(bg, a.Store, uid)))
+	prompt := buildTimeLetterPrompt(row)
 	spec, specErr := a.modelSpec(bg, "interpret")
 	wait := 120 * time.Second
 	if specErr == nil && spec.Timeout > 0 {
@@ -139,7 +139,7 @@ func (a *App) executeTimeLetter(ctx context.Context, uid, id int64) {
 		return
 	}
 	text = finalizeGeneratedText(lang, text)
-	title, paragraphs := parseTimeLetterOutput(text)
+	_, paragraphs := parseTimeLetterOutput(text)
 	if len(paragraphs) == 0 {
 		_, _ = a.Store.Exec(bg, `UPDATE time_letters SET status='FAILED_RETRYABLE', fail_reason=$1, updated_at=now() WHERE id=$2 AND status='GENERATING'`, "来信生成失败，可重试", id)
 		fail(biz("来信生成失败，可重试"))
@@ -152,7 +152,7 @@ func (a *App) executeTimeLetter(ctx context.Context, uid, id int64) {
 	}
 	defer tx.Rollback(bg)
 	tag, err := tx.Exec(bg, `UPDATE time_letters SET status='SEALED', letter_title=$1, letter_paragraphs=$2, letter_sign=$3, letter_lang=$4, quota_consumed=true, fail_reason=NULL, updated_at=now()
-		WHERE id=$5 AND user_id=$6 AND status='GENERATING'`, title, mustJSON(paragraphs), "未来的我", lang, id, uid)
+		WHERE id=$5 AND user_id=$6 AND status='GENERATING'`, "亲爱的我", mustJSON(paragraphs), "未来的我", lang, id, uid)
 	if err != nil {
 		fail(err)
 		return
@@ -176,26 +176,40 @@ func (a *App) insertTimeLetterJob(ctx context.Context, letterID, userID int64) i
 	return id
 }
 
-func buildTimeLetterPrompt(row *timeLetterRow, sealedDate string) string {
+func buildTimeLetterPrompt(row *timeLetterRow) string {
+	payload := map[string]any{
+		"question": strings.TrimSpace(row.Heart),
+		"cards":    timeLetterPromptCards(row),
+	}
+	raw, _ := json.Marshal(payload)
 	var b strings.Builder
-	b.WriteString("任务：时光胶囊。只根据下列材料写一封到期再拆的来信。不得改牌。不要输出思考过程。\n")
-	b.WriteString("问题：")
-	b.WriteString(strings.TrimSpace(row.Heart))
-	if note := strings.TrimSpace(row.Note); note != "" {
-		b.WriteString("\n留言：")
-		b.WriteString(note)
-	}
-	b.WriteString("\n封存日：")
-	b.WriteString(sealedDate)
-	b.WriteString("\n开启日：")
-	b.WriteString(row.OpenDate)
-	b.WriteString("\n牌位：此刻的你、尚未发现的力量、未来想对你说的话\n")
-	b.WriteString("牌面：")
-	if row.Cards.Valid {
-		b.WriteString(row.Cards.String)
-	}
-	b.WriteString("\n请输出 JSON：{\"title\":\"亲爱的我\",\"paragraphs\":[\"...\"]}")
+	b.WriteString("任务：时光胶囊。只根据问题和三张牌写来信正文。不得改牌。不要输出思考过程。\n")
+	b.Write(raw)
+	b.WriteString("\n只输出 JSON：{\"paragraphs\":[\"...\"]}")
 	return b.String()
+}
+
+func timeLetterPromptCards(row *timeLetterRow) []map[string]any {
+	if row == nil || !row.Cards.Valid || strings.TrimSpace(row.Cards.String) == "" {
+		return []map[string]any{}
+	}
+	var drawn []drawnCard
+	if err := json.Unmarshal([]byte(row.Cards.String), &drawn); err != nil {
+		return []map[string]any{}
+	}
+	out := make([]map[string]any, 0, len(drawn))
+	for i, card := range drawn {
+		item := map[string]any{
+			"position":    i + 1,
+			"name":        strings.TrimSpace(card.Name),
+			"orientation": orientationLabel(card.Orientation),
+		}
+		if _, meaning, ok := LookupMajorMeaning(card.CardID, card.Orientation); ok && strings.TrimSpace(meaning) != "" {
+			item["meaning"] = strings.TrimSpace(meaning)
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 func parseTimeLetterOutput(text string) (string, []string) {
@@ -211,13 +225,9 @@ func parseTimeLetterOutput(text string) (string, []string) {
 		}
 	}
 	var parsed struct {
-		Title      string   `json:"title"`
 		Paragraphs []string `json:"paragraphs"`
 	}
 	if err := json.Unmarshal([]byte(raw), &parsed); err == nil && len(parsed.Paragraphs) > 0 {
-		if strings.TrimSpace(parsed.Title) != "" {
-			title = strings.TrimSpace(parsed.Title)
-		}
 		out := make([]string, 0, len(parsed.Paragraphs))
 		for _, p := range parsed.Paragraphs {
 			p = strings.TrimSpace(p)

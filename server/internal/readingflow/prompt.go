@@ -25,7 +25,8 @@ const FollowupRulesVersion = "followup-rules-1.0.7"
 const MonthlyQuoteRulesVersion = "monthly-quote-1.0.2"
 
 // TimeLetterRulesVersion pins the sealed-letter rules. They are not part of the short-reading pack.
-const TimeLetterRulesVersion = "time-letter-1.0.0"
+// 1.1.0：只根据问题和三张牌写信。不使用留言、邮票、寄出日和开启日。称呼与落款由产品添加。
+const TimeLetterRulesVersion = "time-letter-1.1.0"
 
 const (
 	ModeNormal        = "normal"

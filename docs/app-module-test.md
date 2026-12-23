@@ -546,7 +546,7 @@ JSON 示例（1×1 png）：
 - [ ] 提交 body 带 `spread_id`：应「请求字段不正确」
 - [ ] `GET /time-letters` 固定返回 3 个 `slots`。已寄出位置 `locked=true`，没有问题和牌面
 - [ ] 未到期 `POST .../open`：应「还不能拆开这封信」，响应无问题和来信
-- [ ] 把该信 `open_date` 改到当天日历日后，信箱 `can_open=true` 且仍无内容；`GET /time-letters/summary` 的 `openable_date` 为该开启日，`openable_slot` 为该位置；`POST .../open` 后有问题、三张牌、留言、邮票和 `letter`
+- [ ] 把该信 `unlock_at` 改到当前时刻之前后，信箱 `can_open=true` 且仍无内容；`GET /time-letters/summary` 的 `openable_date` 为该开启日，`openable_slot` 为该位置；`POST .../open` 后有问题、三张牌、留言、邮票和 `letter`
 - [ ] 再 `POST .../open`：仍返回原文，不重写
 - [ ] `POST .../reply` 一次成功。再回一次应「这封信已经回过了」。回信不改变 `remaining`
 - [ ] 生成失败（可临时解绑 interpret）：提交仍成功，信箱保持封存中，`remaining` 已减 1。没有详情轮询，也没有 `POST .../seal`。重新绑定后回信箱，服务端继续写完，不重扣、不能重抽

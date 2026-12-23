@@ -52,6 +52,8 @@ type timeLetterRow struct {
 	RepliedAt        sql.NullTime
 	QuotaConsumed    bool
 	OpenedAt         sql.NullTime
+	OpenTimezone     string
+	UnlockAt         sql.NullTime
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 }
@@ -118,6 +120,11 @@ func (a *App) appCreateTimeLetter(w http.ResponseWriter, r *http.Request) error 
 	if err := requireFutureDate(req.OpenDate, day); err != nil {
 		return err
 	}
+	tz := userTimezone(r.Context(), a.Store, uid)
+	unlockAt, err := timeLetterUnlockAt(strings.TrimSpace(req.OpenDate), tz)
+	if err != nil {
+		return biz(timeLetterDateMsg)
+	}
 	question := strings.TrimSpace(req.Question)
 	if question == "" {
 		return biz(timeLetterHeartMsg)
@@ -169,15 +176,15 @@ func (a *App) appCreateTimeLetter(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	if id > 0 {
-		if _, err := tx.Exec(r.Context(), `UPDATE time_letters SET status='CARDS_FIXED', open_date=$1, sealed_date=$2, heart=$3, note=$4, stamp=$5, spread_name=$6, cards=$7, deck_code=$8, quota_consumed=true, draft_step='', fail_reason=NULL, updated_at=now()
-			WHERE id=$9 AND user_id=$10 AND `+timeLetterDraftSQL,
-			strings.TrimSpace(req.OpenDate), day, question, note, stamp, "时光胶囊三张牌", mustJSON(cards), deck, id, uid); err != nil {
+		if _, err := tx.Exec(r.Context(), `UPDATE time_letters SET status='CARDS_FIXED', open_date=$1, sealed_date=$2, heart=$3, note=$4, stamp=$5, spread_name=$6, cards=$7, deck_code=$8, quota_consumed=true, draft_step='', fail_reason=NULL, open_timezone=$9, unlock_at=$10, updated_at=now()
+			WHERE id=$11 AND user_id=$12 AND `+timeLetterDraftSQL,
+			strings.TrimSpace(req.OpenDate), day, question, note, stamp, "时光胶囊三张牌", mustJSON(cards), deck, tz, unlockAt, id, uid); err != nil {
 			return err
 		}
 	} else {
-		err = tx.QueryRow(r.Context(), `INSERT INTO time_letters(user_id, slot, status, open_date, sealed_date, heart, note, stamp, spread_name, cards, deck_code, quota_consumed)
-			VALUES ($1,$2,'CARDS_FIXED',$3,$4,$5,$6,$7,$8,$9,$10,true) RETURNING id`,
-			uid, req.Slot, strings.TrimSpace(req.OpenDate), day, question, note, stamp, "时光胶囊三张牌", mustJSON(cards), deck).Scan(&id)
+		err = tx.QueryRow(r.Context(), `INSERT INTO time_letters(user_id, slot, status, open_date, sealed_date, heart, note, stamp, spread_name, cards, deck_code, quota_consumed, open_timezone, unlock_at)
+			VALUES ($1,$2,'CARDS_FIXED',$3,$4,$5,$6,$7,$8,$9,$10,true,$11,$12) RETURNING id`,
+			uid, req.Slot, strings.TrimSpace(req.OpenDate), day, question, note, stamp, "时光胶囊三张牌", mustJSON(cards), deck, tz, unlockAt).Scan(&id)
 		if err != nil {
 			return err
 		}
@@ -366,11 +373,10 @@ func (a *App) appOpenTimeLetter(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeOptionalEmpty(r); err != nil {
 		return err
 	}
-	day := a.timeLetterCalendarDate(r, uid)
 	if row.Status == "OPENED" {
 		return a.writeTimeLetterDetail(w, r, uid, row)
 	}
-	if row.OpenDate > day {
+	if !row.dueAt(time.Now()) {
 		return bizCode("time_letter_not_due", timeLetterLockedMsg)
 	}
 	row, err = a.waitTimeLetterReady(r, uid, row)
@@ -449,9 +455,9 @@ func (a *App) timeLetterActor(r *http.Request) (int64, *timeLetterRow, error) {
 
 func (a *App) loadTimeLetter(ctx context.Context, uid, id int64) (*timeLetterRow, error) {
 	row := &timeLetterRow{}
-	err := a.Store.QueryRow(ctx, `SELECT id, user_id, slot, status, open_date, sealed_date, heart, note, stamp, draft_step, spread_id, spread_name, cards, deck_code, letter_title, letter_paragraphs, letter_sign, letter_lang, fail_reason, reply, replied_at, quota_consumed, opened_at, created_at, updated_at
+	err := a.Store.QueryRow(ctx, `SELECT id, user_id, slot, status, open_date, sealed_date, heart, note, stamp, draft_step, spread_id, spread_name, cards, deck_code, letter_title, letter_paragraphs, letter_sign, letter_lang, fail_reason, reply, replied_at, quota_consumed, opened_at, open_timezone, unlock_at, created_at, updated_at
 		FROM time_letters WHERE id=$1 AND user_id=$2 AND `+timeLetterSavedSQL, id, uid).
-		Scan(&row.ID, &row.UserID, &row.Slot, &row.Status, &row.OpenDate, &row.SealedDate, &row.Heart, &row.Note, &row.Stamp, &row.DraftStep, &row.SpreadID, &row.SpreadName, &row.Cards, &row.DeckCode, &row.LetterTitle, &row.LetterParagraphs, &row.LetterSign, &row.LetterLang, &row.FailReason, &row.Reply, &row.RepliedAt, &row.QuotaConsumed, &row.OpenedAt, &row.CreatedAt, &row.UpdatedAt)
+		Scan(&row.ID, &row.UserID, &row.Slot, &row.Status, &row.OpenDate, &row.SealedDate, &row.Heart, &row.Note, &row.Stamp, &row.DraftStep, &row.SpreadID, &row.SpreadName, &row.Cards, &row.DeckCode, &row.LetterTitle, &row.LetterParagraphs, &row.LetterSign, &row.LetterLang, &row.FailReason, &row.Reply, &row.RepliedAt, &row.QuotaConsumed, &row.OpenedAt, &row.OpenTimezone, &row.UnlockAt, &row.CreatedAt, &row.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, bizCode("time_letter_not_found", timeLetterNotFound)
 	}
@@ -495,8 +501,12 @@ func (a *App) timeLetterSentDate(ctx context.Context, uid int64, row *timeLetter
 	if row == nil {
 		return ""
 	}
+	tz := row.OpenTimezone
+	if tz == "" {
+		tz = userTimezone(ctx, a.Store, uid)
+	}
 	if !row.CreatedAt.IsZero() {
-		return calendarDateFor(row.CreatedAt, userTimezone(ctx, a.Store, uid))
+		return calendarDateFor(row.CreatedAt, tz)
 	}
 	return row.SealedDate
 }
@@ -561,7 +571,6 @@ func (a *App) timeLetterSummary(r *http.Request, uid int64) (map[string]any, err
 }
 
 func (a *App) timeLetterSlots(r *http.Request, uid int64) ([]map[string]any, error) {
-	day := a.timeLetterCalendarDate(r, uid)
 	rows, err := a.Store.Query(r.Context(), `SELECT id, status FROM time_letters WHERE user_id=$1 AND `+timeLetterSlotSQL+` ORDER BY slot`, uid)
 	if err != nil {
 		return nil, err
@@ -598,7 +607,7 @@ func (a *App) timeLetterSlots(r *http.Request, uid int64) ([]map[string]any, err
 		if err != nil {
 			return nil, err
 		}
-		view := a.timeLetterSlotView(r.Context(), row.ID, row.Slot, row.Status, row.OpenDate, a.timeLetterSentDate(r.Context(), uid, row), row.Reply, day)
+		view := a.timeLetterSlotView(r.Context(), row, a.timeLetterSentDate(r.Context(), uid, row))
 		if row.Status == "OPENED" {
 			detail, err := a.timeLetterDetail(r, uid, row)
 			if err != nil {
@@ -635,21 +644,21 @@ func (a *App) timeLetterSlots(r *http.Request, uid int64) ([]map[string]any, err
 	return out, nil
 }
 
-func (a *App) timeLetterSlotView(ctx context.Context, id int64, slot int, status, openDate, sealedDate, reply, day string) map[string]any {
-	mailbox := timeLetterMailboxStatus(status, openDate, reply, day)
+func (a *App) timeLetterSlotView(ctx context.Context, row *timeLetterRow, sealedDate string) map[string]any {
+	mailbox := timeLetterMailboxStatus(row.Status, row.Reply, row.dueAt(time.Now()))
 	return map[string]any{
-		"slot":           slot,
+		"slot":           row.Slot,
 		"empty":          false,
-		"id":             id,
-		"status":         timeLetterAppStatus(status),
+		"id":             row.ID,
+		"status":         timeLetterAppStatus(row.Status),
 		"mailbox_status": mailbox,
-		"status_label":   T(ctx, timeLetterMailboxLabel(status, mailbox)),
-		"open_date":      openDate,
+		"status_label":   T(ctx, timeLetterMailboxLabel(row.Status, mailbox)),
+		"open_date":      row.OpenDate,
 		"sealed_date":    emptyAsNil(sealedDate),
-		"days_left":      timeLetterDaysLeft(openDate, day),
+		"days_left":      row.daysLeft(time.Now()),
 		"can_open":       mailbox == "ready",
 		"can_reply":      mailbox == "read",
-		"locked":         mailbox == "locked" || status != "OPENED",
+		"locked":         mailbox == "locked" || row.Status != "OPENED",
 		"replied":        mailbox == "replied",
 	}
 }
@@ -704,13 +713,13 @@ func (a *App) writeTimeLetterDetail(w http.ResponseWriter, r *http.Request, uid 
 
 func (a *App) timeLetterDetail(r *http.Request, uid int64, row *timeLetterRow) (map[string]any, error) {
 	day := a.timeLetterCalendarDate(r, uid)
-	mailbox := timeLetterMailboxStatus(row.Status, row.OpenDate, row.Reply, day)
+	due := row.dueAt(time.Now())
+	mailbox := timeLetterMailboxStatus(row.Status, row.Reply, due)
 	opened := row.Status == "OPENED"
 	remaining, err := a.timeLetterRemaining(r.Context(), uid)
 	if err != nil {
 		return nil, err
 	}
-	due := row.OpenDate <= day
 	out := map[string]any{
 		"id":                 row.ID,
 		"slot":               row.Slot,
@@ -719,7 +728,7 @@ func (a *App) timeLetterDetail(r *http.Request, uid int64, row *timeLetterRow) (
 		"status_label":       T(r.Context(), timeLetterMailboxLabel(row.Status, mailbox)),
 		"open_date":          row.OpenDate,
 		"sealed_date":        emptyAsNil(a.timeLetterSentDate(r.Context(), uid, row)),
-		"days_left":          timeLetterDaysLeft(row.OpenDate, day),
+		"days_left":          row.daysLeft(time.Now()),
 		"calendar_date":      day,
 		"business_date":      day,
 		"locked":             !opened,
@@ -801,17 +810,56 @@ func validateTimeLetterCards(cards []drawnCard) ([]drawnCard, error) {
 	return cards, nil
 }
 
-func timeLetterMailboxStatus(status, openDate, reply, day string) string {
+func timeLetterMailboxStatus(status, reply string, due bool) string {
 	if status == "OPENED" {
 		if strings.TrimSpace(reply) != "" {
 			return "replied"
 		}
 		return "read"
 	}
-	if openDate <= day {
+	if due {
 		return "ready"
 	}
 	return "locked"
+}
+
+func timeLetterLocation(tz string) *time.Location {
+	if tz == "" {
+		tz = "Asia/Shanghai"
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return time.FixedZone("CST", 8*3600)
+	}
+	return loc
+}
+
+func timeLetterUnlockAt(openDate, tz string) (time.Time, error) {
+	return time.ParseInLocation("2006-01-02", strings.TrimSpace(openDate), timeLetterLocation(tz))
+}
+
+func (row *timeLetterRow) frozenTimezone() string {
+	if row != nil && strings.TrimSpace(row.OpenTimezone) != "" {
+		return row.OpenTimezone
+	}
+	return "Asia/Shanghai"
+}
+
+func (row *timeLetterRow) dueAt(now time.Time) bool {
+	if row == nil {
+		return false
+	}
+	if row.UnlockAt.Valid {
+		return !now.Before(row.UnlockAt.Time)
+	}
+	return row.OpenDate <= calendarDateFor(now, row.frozenTimezone())
+}
+
+func (row *timeLetterRow) daysLeft(now time.Time) int {
+	if row == nil || row.dueAt(now) {
+		return 0
+	}
+	return timeLetterDaysLeft(row.OpenDate, calendarDateFor(now, row.frozenTimezone()))
 }
 
 func timeLetterAppStatus(status string) string {

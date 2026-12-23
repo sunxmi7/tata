@@ -961,6 +961,20 @@ ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS stamp INT NOT NULL DEFAULT 0;
 ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS reply TEXT NOT NULL DEFAULT '';
 ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS replied_at TIMESTAMPTZ;
 ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS draft_step TEXT NOT NULL DEFAULT '';
+ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS open_timezone TEXT NOT NULL DEFAULT '';
+ALTER TABLE time_letters ADD COLUMN IF NOT EXISTS unlock_at TIMESTAMPTZ;
+ALTER TABLE time_letters DROP COLUMN IF EXISTS preview;
+ALTER TABLE time_letters DROP COLUMN IF EXISTS preview_key;
+UPDATE time_letters t
+SET open_timezone = CASE
+  WHEN EXISTS (SELECT 1 FROM pg_timezone_names n WHERE n.name = u.timezone) THEN u.timezone
+  ELSE 'Asia/Shanghai'
+END
+FROM app_users u
+WHERE t.user_id = u.id AND t.quota_consumed = true AND t.open_timezone = '';
+UPDATE time_letters
+SET unlock_at = ((open_date || ' 00:00:00')::timestamp AT TIME ZONE COALESCE(NULLIF(open_timezone, ''), 'Asia/Shanghai'))
+WHERE quota_consumed = true AND unlock_at IS NULL AND open_date ~ '^\d{4}-\d{2}-\d{2}$';
 UPDATE time_letters SET slot = sub.rn
 FROM (
   SELECT id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY id) AS rn

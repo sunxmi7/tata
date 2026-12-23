@@ -9,7 +9,7 @@
 路径、方法、请求体和响应形状来自 `server/internal/tata/routes.go` 及对应 handler，只收录已注册的接口。  
 `design/` 下带日期的对照/PRD 清单是历史快照；若与上列契约冲突，以上列为准（见各文件文首补注）。
 
-2026-12-23：时光胶囊按设计图和流程 HTML 改接口。App 接入说明见 [app-time-letter.md](./app-time-letter.md)，文末附带公开 `GET /api/app/v1/launch`。路径：`GET /time-letters/summary`、`GET/POST /time-letters`、`PUT /time-letters/draft`、`POST /time-letters/{id}/open|reply`。全部须登录。写下问题后可把草稿存到服务端，不扣次。寄出即封存，没有详情轮询，也没有失败重试接口。每人 3 个信箱位置、3 次免费。抽完三张牌提交即扣次。开启日按日历日零点。`sealed_date` 是寄出日期，提交成功当天就返回。拆信前锁定已寄出信件的问题、留言、邮票、牌面和来信。拆信后可回信一次。信件不进入 `GET /readings`、日历和 `GET /quota`。`design/` 里 2026-12-22 的时光来信 PRD 和契约是历史快照。
+2026-12-23：时光胶囊按设计图和流程 HTML 改接口。App 接入说明见 [app-time-letter.md](./app-time-letter.md)，文末附带公开 `GET /api/app/v1/launch`。路径：`GET /time-letters/summary`、`GET/POST /time-letters`、`PUT /time-letters/draft`、`POST /time-letters/{id}/open|reply`。全部须登录。写下问题后可把草稿存到服务端，不扣次。寄出即封存，没有详情轮询，也没有失败重试接口。每人 3 个信箱位置、3 次免费。抽完三张牌提交即扣次。开启日按寄出时账号时区的日历日零点，之后改时区不改这封信的开启时刻。`sealed_date` 是寄出日期，提交成功当天就返回。拆信前锁定已寄出信件的问题、留言、邮票、牌面和来信。拆信后可回信一次。信件不进入 `GET /readings`、日历和 `GET /quota`。`design/` 里 2026-12-22 的时光来信 PRD 和契约是历史快照。
 
 2026-10-28 起 App P0 壳层路径包括：`GET/PUT /api/app/v1/profile`（name/bio/avatar_url、account_display）、`GET /api/app/v1/explore/topics`（11 个探索主题、22 套牌阵）、`POST /api/app/v1/redeem`、`GET /api/app/v1/wallet/ledger`、`POST /api/app/v1/uploads`、`POST /api/app/v1/wishlist`、`POST /api/app/v1/feedback`、`GET/PUT /api/app/v1/notification-preferences`。额度账本的 UI 展示名为「额度」（`display_label`）。
 
