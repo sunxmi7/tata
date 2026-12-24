@@ -28,7 +28,7 @@
 - **占卜列表分页**：`GET /api/app/v1/readings` 改为游标分页，支持 `limit`（默认 20、上限 100）、`before_id`（游标）、`type` 过滤，按 id 降序，返回 `ReadingPage`（`items/has_more/next_cursor/limit`）。
 - **错误码（有界）**：错误包络 `error_code` 供客户端按码分支，不随语言变化。`message` 按 `Accept-Language` / `X-Language` 读 `server/internal/tata/i18n/*.json`，缺省简体中文。已归类 `unauthorized`、`invalid_request_body`、`invalid_path_id`、`reading_not_found`、`reading_deleted`、`reading_forbidden`、`internal`；其余业务错误暂为空字符串，后续增量归类。
 
-`routes.go` 现注册 **197** 条，其中 App（含公开 `GET /uploads/{name}`）**95** 条。时光胶囊 6 条已写入 `openapi-app.yaml` 与 `openapi.yaml`。管理端可查 `GET /api/admin/v1/wishlists`（功能心愿单）、`GET /api/admin/v1/feedback`（反馈意见）。
+`routes.go` 现注册 **199** 条，其中 App（含公开 `GET /uploads/{name}`）**95** 条。商店审核用的公开页是 `GET /agreement/privacy` 和 `GET /agreement/user`，不计入 App 接口。时光胶囊 6 条已写入 `openapi-app.yaml` 与 `openapi.yaml`。管理端可查 `GET /api/admin/v1/wishlists`（功能心愿单）、`GET /api/admin/v1/feedback`（反馈意见）。
 
 管理端兑换码：`GET/POST /api/admin/v1/redeem-codes`、`PUT /redeem-codes/{id}`。优先 `sku_code` 绑定 `iap_skus`（会员/额度包/年运/牌组，核销履约同 IAP）；亦可 `kind=quota`+`amount` 生成运营裸额度码。付费模块可写才能生成或停用。空码自动生成 `XXXX-XXXX`，App 仍走 `POST /api/app/v1/redeem` 核销。
 
@@ -67,7 +67,7 @@
 
 2026-11-16 对照新 UI 补接口：
 - **个人档案**：`PUT /profile` 性别入库为女性 / 男性 / 其他 / 不愿透露；另接受「女」「男」。新增 `explore_preferences`（八项多选）。
-- **用户协议**：公开 `GET /legal`，正文读仓库 `server/internal/tata/legal/*.md`（五语），按语言头返回；管理端只读 `GET /copy/legal`，不可写。
+- **用户协议**：公开 `GET /legal`，正文读仓库 `server/internal/tata/legal/*.md`（五语），按语言头返回；管理端只读 `GET /copy/legal`，不可写。商店审核用公开网页 `GET /agreement/privacy`、`GET /agreement/user`，默认简体中文，可用 `?lang=zh-Hant|en|ja|ko` 切换。
 - **好友邀请**：`GET /invites` 返回 public_id；登录可带 `invite_code`，或 `POST /invites/accept`。成功后双方各加配置 `invite.rewardAmount` 次（默认 3），人数上限 `invite.maxPeople`（默认 5）。`GET /campaigns/rewards` 返回真实到账，fields_confirmed=true。
 - **78 张牌**：`GET /cards?deck=` 对应「查看全部 78 张」。
 - **自定义塔罗牌**：`GET/POST /custom-decks`、`GET/PUT /custom-decks/{id}`、`POST .../use`。图片 `POST /uploads?folder=custom`。

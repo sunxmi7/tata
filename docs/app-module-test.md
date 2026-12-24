@@ -527,7 +527,7 @@ JSON 示例（1×1 png）：
 
 ## 22. 关于塔塔
 
-版本、分享、检查更新走客户端和静态资源。协议走 `GET /legal`。联系我们走公开接口，不用登录。
+版本、分享、检查更新走客户端和静态资源。协议走 `GET /legal`。商店审核用公开页 `GET /agreement/privacy`。联系我们走公开接口，不用登录。
 
 - [ ] `GET /api/app/v1/launch` 返回 `data.launched`；未配置时为 false
 - [ ] 管理端 `GET /api/admin/v1/app-launch` 返回 `data.launched` 与 `data.can_write`；要用管理端 token
@@ -557,6 +557,7 @@ JSON 示例（1×1 png）：
 - [ ] 连续提交 3 封后，第 4 次 `POST /time-letters` 失败。已提交信件到期仍可拆
 - [ ] `GET /readings` 与 `GET /calendar` 不含这些信件
 - [ ] `GET /legal` 隐私政策写明时光胶囊的保存和送模范围
+- [ ] `GET /agreement/privacy` 返回可阅读的隐私政策网页，默认简体中文
 
 ---
 

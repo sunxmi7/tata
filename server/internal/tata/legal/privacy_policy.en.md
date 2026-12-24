@@ -34,7 +34,9 @@ You may voluntarily provide a nickname, avatar, gender, date of birth and explor
 
 **2.3 Device Information**
 
-We collect a device ID to identify a device, determine eligibility for the new-user onboarding experience and prevent the same device from claiming new-user benefits more than once. The device ID is retained only for the period necessary for these purposes and will be deleted in accordance with applicable rules once the purpose has been achieved or the account is closed.
+On Android devices, after you consent, TATA reads the Android ID (AndroidID) through a system interface when a device identifier is first needed and no identifier has been saved locally, converts it on the device into a device identifier (UUID) and stores it. TATA sends the converted identifier to the business server to identify the device, determine eligibility for the new-user onboarding experience, prevent the same device from claiming new-user benefits more than once, and look up guest tarot records and associate those records with the account upon sign-in. On later use, TATA preferentially uses the identifier already saved locally.
+
+On iOS devices, we collect a device ID to identify a device, determine eligibility for the new-user onboarding experience and prevent the same device from claiming new-user benefits more than once. The device ID is retained only for the period necessary for these purposes and will be deleted in accordance with applicable rules once the purpose has been achieved or the account is closed.
 
 **2.4 Tarot and AI Interaction Content**
 
@@ -80,7 +82,11 @@ To provide AI readings, Time Capsule letter generation, account login, data stor
 
 \(4\) Payment services: Apple App Store in-app purchases and Alipay, used to process payments, subscriptions and transaction verification.
 
-\(5\) Mobile analytics: the Umeng Mobile Analytics SDK (Android and iOS), provided by Umeng Tongxin (Beijing) Technology Co., Ltd. (友盟同欣（北京）科技有限公司). To understand how TATA is used and improve the product, we enable this SDK after you consent. It is used to measure app activations, daily active use, retention, page visits, impressions and clicks on entries and campaign pop-ups, and identifiable app-store install sources. In doing so, it processes device and system information, device identifiers, network information and the usage events described above. You may continue to use TATA if you decline. For how Umeng processes personal information, please refer to its privacy policy: https://www.umeng.com/page/policy
+\(5\) Mobile analytics: the Umeng Mobile Analytics SDK (Android and iOS), provided by Umeng Tongxin (Beijing) Technology Co., Ltd. (友盟同欣（北京）科技有限公司). To understand how TATA is used and improve the product, we enable this SDK after you consent. It is used to measure app activations, daily active use, retention, page visits, impressions and clicks on entries and campaign pop-ups, and identifiable app-store install sources.
+
+On Android devices, after you consent, the Umeng Mobile Analytics SDK reads the Android ID (AndroidID) through a system interface and automatically collects device and system information, network information and the usage events described above, to distinguish devices, avoid duplicate counts and measure app usage. After you consent, TATA also enables the Umeng Application Performance Monitoring SDK, which automatically collects crash logs, error stacks, device model and system version when the app crashes or becomes unresponsive, to diagnose faults and improve runtime stability.
+
+On iOS devices, the Umeng Mobile Analytics SDK processes device and system information, device identifiers, network information and the usage events described above. You may continue to use TATA if you decline. For how Umeng processes personal information, please refer to its privacy policy: https://www.umeng.com/page/policy
 
 We process personal information only to the extent necessary to provide the relevant functions. Where personal information is provided to another personal information handler, entrusted for processing, or otherwise requires separate consent by law, we will provide the required notice and fulfill applicable management and consent obligations. We do not use your tarot questions, AI conversations or avatar for advertising, public case studies, model training or product optimization.
 

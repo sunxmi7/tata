@@ -1,6 +1,6 @@
 # 导入 Apifox（App 端）：项目 → 导入 → OpenAPI，选择本文件 docs/openapi-app.yaml。
 # 完整契约（含管理端）见 docs/openapi.yaml。
-# 系统路径（/health、/demo）未收入。管理端仅收入 GET/PUT /api/admin/v1/app-launch，方便 App 联调改上线开关。
+# 系统路径（/health、/demo、/agreement/privacy、/agreement/user）未收入。管理端仅收入 GET/PUT /api/admin/v1/app-launch，方便 App 联调改上线开关。
 # 服务地址默认 http://127.0.0.1:8080。需要登录的接口在 Headers 加 Authorization: Bearer <accessToken>。
 # 分组口径（2026-11-06）：tag 已按 Pixso 定稿「手机界面」总览（节点 619:7）的 UI 模块划分，
 #   导入 Apifox 后文件夹=UI 模块。共用接口（如 /quota、/uploads）挂到多个模块下。
@@ -133,7 +133,7 @@ tags:
   - name: 语言
     description: 语言偏好不上云（Q-B2）。无 profile.locale，客户端本地保存，请求携带 Accept-Language / X-Language。
   - name: 关于塔塔
-    description: 联系我们返回客服微信二维码（GET /contact，公开）。App 是否已经上线见 GET /launch（公开）。管理端读写同一开关走 GET/PUT /api/admin/v1/app-launch，要用管理端 token。版本、分享、检查更新仍由客户端与静态资源承载。用户协议与隐私政策见 GET /legal。
+    description: 联系我们返回客服微信二维码（GET /contact，公开）。App 是否已经上线见 GET /launch（公开）。管理端读写同一开关走 GET/PUT /api/admin/v1/app-launch，要用管理端 token。版本、分享、检查更新仍由客户端与静态资源承载。用户协议与隐私政策见 GET /legal。商店审核用公开网页 GET /agreement/privacy 与 GET /agreement/user，默认简体中文。
   - name: 我的小组件
     description: 桌面/锁屏小组件。首版纯客户端渲染（Q-B14），内容复用今日一牌 POST /daily，不单开同步 path。
   - name: 时光胶囊
