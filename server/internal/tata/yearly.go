@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-// 十二宫 12 张人生领域，不是月份。生成时以这里的 position_meaning 为准，口径按《塔塔年度运势牌阵解读规则》V1.12。
+// 十二宫 12 张人生领域，不是月份。生成时以这里的 position_meaning 为准，口径按《塔塔年度运势牌阵解读规则》V1.14。
 var yearlyHousePositions = []position{
 	{1, "自我", "自我认知、个人表现、整体状态。看自我认识、个人表现和这一年的整体状态。不得扩到其他生活领域。"},
 	{2, "财富", "金钱、资源、消费、价值感。看资源、消费和价值感。不得写成具体收入或投资结果。"},
@@ -28,14 +28,14 @@ var yearlyHousePositions = []position{
 	{12, "潜意识", "内在世界、隐藏模式与自我成长。看内在需求、隐藏模式和自我成长。"},
 }
 
-// 四季 5 张：春夏秋冬后压轴核心。月份只标明时间位置，不预设春开始、夏成长、秋收获、冬沉淀。
-// 5 张都从 78 张里抽，组内不重复，可与十二宫同牌。抽牌顺序春、夏、秋、冬、核心。已生成的旧四季 4 张报告仍可回看。
+// 四季 5 张：春夏秋冬后压轴核心。V1.14 起五个独立牌池：春权杖、夏圣杯、秋宝剑、冬星币、核心大阿尔卡纳。
+// 组内天然不重复，可与十二宫同牌。抽牌顺序春、夏、秋、冬、核心。已生成的旧四季 4 张或混池 5 张报告仍可回看。
 var yearlySeasonPositions = []position{
-	{1, "春", "1–3月。理解年初的状态、条件与关注点。不代表一定开始或积极。这是时间位置，不是新的生活领域。"},
-	{2, "夏", "4–6月。结合春季留下的条件，解释这一阶段的主题和变化。不代表一定成长。这是时间位置，不是新的生活领域。"},
-	{3, "秋", "7–9月。结合前期发展，解释新的处境与判断。不代表一定收获。这是时间位置，不是新的生活领域。"},
-	{4, "冬", "10–12月。承接全年体验，解释年末状态和未完成课题。不代表一定沉淀。这是时间位置，不是新的生活领域。"},
-	{5, "核心", "全年主轴。揭示这一年始终在底层运转的心理底色与核心课题。不代表某一个月份，也不是新的生活领域。"},
+	{1, "春", "1–3月。权杖牌池。看行动、推进方式和精力分配。不代表一定开始或积极。"},
+	{2, "夏", "4–6月。圣杯牌池。看感受、关系和内心回响。不代表一定成长。"},
+	{3, "秋", "7–9月。宝剑牌池。看判断、取舍和沟通边界。不代表一定收获。"},
+	{4, "冬", "10–12月。星币牌池。看现实落地、积累和阶段盘点。不代表一定沉淀。"},
+	{5, "核心", "全年主轴。大阿尔卡纳牌池。揭示这一年始终在底层运转的心理底色与核心课题。不代表某一个月份。"},
 }
 
 const yearlySeasonNeed = 5
@@ -197,6 +197,9 @@ func (a *App) yearlyDraw(w http.ResponseWriter, r *http.Request, kind string) er
 	if err != nil {
 		return err
 	}
+	if kind == "domains" && yearlySeasonCardsReplaceable(existing, row.reportStatus) {
+		return bizCode("yearly_cards_pool", "已保存的四季牌不符合牌池，请重新提交 5 张牌")
+	}
 	if len(existing) >= len(positions) {
 		if kind == "rhythm" {
 			return biz("十二宫牌已固定")
@@ -209,7 +212,27 @@ func (a *App) yearlyDraw(w http.ResponseWriter, r *http.Request, kind string) er
 	}
 	remaining := positions[len(existing):]
 	var drawn []drawnCard
-	if mode == "pick" {
+	if kind == "domains" {
+		n := 1
+		if mode == "pick" {
+			n = len(req.Numbers)
+			if n < 1 || n > len(remaining) {
+				return biz("灵数个数超过剩余牌位")
+			}
+		}
+		drawn = make([]drawnCard, 0, n)
+		for i := 0; i < n; i++ {
+			number := 0
+			if mode == "pick" {
+				number = req.Numbers[i]
+			}
+			card, drawErr := drawYearlySeasonCard(remaining[i], number, mode == "pick")
+			if drawErr != nil {
+				return drawErr
+			}
+			drawn = append(drawn, card)
+		}
+	} else if mode == "pick" {
 		n := len(req.Numbers)
 		if n < 1 || n > len(remaining) {
 			return biz("灵数个数超过剩余牌位")
@@ -299,6 +322,11 @@ func acceptYearlyClientCards(raw json.RawMessage, positions []position) ([]drawn
 			Number:       card.Number,
 		}
 	}
+	if n == yearlySeasonNeed {
+		if err := checkYearlySeasonPools(out); err != nil {
+			return nil, err
+		}
+	}
 	return out, nil
 }
 
@@ -369,9 +397,9 @@ func (a *App) yearlyDrawClientCards(w http.ResponseWriter, r *http.Request, uid 
 		return err
 	}
 	defer tx.Rollback(r.Context())
-	var rhythmJSON, domainJSON string
-	err = tx.QueryRow(r.Context(), `SELECT COALESCE(rhythm_cards,''), COALESCE(domain_cards,'')
-		FROM yearly_reports WHERE user_id=$1 AND year=$2 FOR UPDATE`, uid, year).Scan(&rhythmJSON, &domainJSON)
+	var rhythmJSON, domainJSON, reportStatus string
+	err = tx.QueryRow(r.Context(), `SELECT COALESCE(rhythm_cards,''), COALESCE(domain_cards,''), COALESCE(report_status,'pending')
+		FROM yearly_reports WHERE user_id=$1 AND year=$2 FOR UPDATE`, uid, year).Scan(&rhythmJSON, &domainJSON, &reportStatus)
 	if err != nil {
 		return err
 	}
@@ -389,6 +417,9 @@ func (a *App) yearlyDrawClientCards(w http.ResponseWriter, r *http.Request, uid 
 		return err
 	}
 	save, err := decideYearlyClientCards(kind, existing, submitted)
+	if kind == "domains" && yearlySeasonCardsReplaceable(existing, reportStatus) {
+		save, err = true, nil
+	}
 	if err != nil {
 		return err
 	}
@@ -643,6 +674,7 @@ func (a *App) attachYearlyFlow(ctx context.Context, r *http.Request, uid int64, 
 		view["updated_at"] = row.updatedAt
 	}
 	view["fail_reason"] = localizeString(ctx, nullString(row.failReason))
+	view["season_pools"] = yearlySeasonPoolViews()
 	view["steps"] = []map[string]any{
 		{"key": "rhythm", "title": T(ctx, "抽取十二宫牌阵"), "done": len(houses) == 12, "required": 12, "drawn": len(houses)},
 		{"key": "domains", "title": T(ctx, "抽取四季牌阵"), "done": yearlySeasonsReady(len(seasons), row.reportStatus), "required": seasonNeed, "drawn": len(seasons)},
@@ -737,6 +769,7 @@ func (a *App) yearlyCardsView(ctx context.Context, r *http.Request, raw string) 
 	for _, card := range cards {
 		name, _ := card["name"].(string)
 		card["card_thumbnail"] = absoluteAssetAny(r, resolveCardThumbnail(cfg, name))
+		yearlyAttachPool(card)
 		if name != "" {
 			card["name"] = localizeCardName(ctx, cfg, name)
 		}
@@ -808,6 +841,13 @@ func yearlyDrawReady(row yearlyRow) error {
 	if strings.TrimSpace(row.domainJSON) == "" {
 		return biz("请先抽完四季牌阵")
 	}
+	seasons, err := loadYearlyDrawn(row.domainJSON)
+	if err != nil {
+		return err
+	}
+	if len(seasons) != yearlySeasonNeed {
+		return biz("请先抽完四季牌阵")
+	}
 	return validateYearlyCards(row.rhythmJSON, row.domainJSON)
 }
 
@@ -827,7 +867,10 @@ func validateYearlyCards(houseJSON, seasonJSON string) error {
 	if err := checkYearlySpread(houses, yearlyHousePositions, map[int]bool{}); err != nil {
 		return err
 	}
-	return checkYearlySpread(seasons, yearlySeasonPositions, map[int]bool{})
+	if err := checkYearlySpread(seasons, yearlySeasonSpread(seasons), map[int]bool{}); err != nil {
+		return err
+	}
+	return checkYearlySeasonPools(seasons)
 }
 
 func yearlySeasonSpread(cards []drawnCard) []position {
@@ -956,8 +999,12 @@ func formatYearlySpread(title, cardsJSON string, positions []position) string {
 	}
 	for i, pos := range positions {
 		card := cards[i]
-		fmt.Fprintf(&b, "%d. %s：%s / %s %s card_id=%d\n",
-			pos.Index, pos.Name, pos.Meaning, strings.TrimSpace(card.Name), orientationLabel(card.Orientation), card.CardID)
+		pool := yearlyPoolFull78
+		if seasonPool, ok := yearlySeasonPoolByPosition(pos.Index); ok && (pos.Name == "春" || pos.Name == "夏" || pos.Name == "秋" || pos.Name == "冬" || pos.Name == "核心") {
+			pool = seasonPool.CardPool
+		}
+		fmt.Fprintf(&b, "%d. %s：%s / %s %s card_id=%d card_pool=%s\n",
+			pos.Index, pos.Name, pos.Meaning, strings.TrimSpace(card.Name), orientationLabel(card.Orientation), card.CardID, pool)
 	}
 	return b.String()
 }

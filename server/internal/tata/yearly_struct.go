@@ -122,7 +122,7 @@ func parseYearlyModel(raw string, houses, seasons []drawnCard) (yearlyDetail, er
 	return detail, nil
 }
 
-// yearlyDeliveryIssues reports the V1.12 checks the backend must make.
+// yearlyDeliveryIssues reports the V1.14 checks the backend must make.
 // Each palace and the core card are five paragraphs. Each season is seven.
 func yearlyDeliveryIssues(detail yearlyDetail) []string {
 	var issues []string
@@ -432,7 +432,7 @@ func extractJSONObject(raw string) string {
 	return raw[i : j+1]
 }
 
-// yearlyPalaceKeywordsOK checks V1.12 palace_keywords: exactly two words, each 3 to 4 characters.
+// yearlyPalaceKeywordsOK checks V1.14 palace_keywords: exactly two words, each 3 to 4 characters.
 func yearlyPalaceKeywordsOK(words []string) bool {
 	words = trimWords(words)
 	if len(words) != 2 {
@@ -598,7 +598,7 @@ func yearlyIntro(ctx context.Context, year int) map[string]any {
 				"subtitle": T(ctx, "三步，开启专属于你的年度探索"),
 				"steps": []map[string]string{
 					{"index": "01", "title": T(ctx, "抽取十二宫牌阵"), "body": T(ctx, "用 12 张牌看全年主题与十二领域")},
-					{"index": "02", "title": T(ctx, "抽取四季牌阵"), "body": T(ctx, "用 5 张牌看核心与春夏秋冬的节奏变化")},
+					{"index": "02", "title": T(ctx, "抽取四季牌阵"), "body": T(ctx, "春权杖、夏圣杯、秋宝剑、冬星币，核心抽大阿尔卡纳")},
 					{"index": "03", "title": T(ctx, "生成年度报告"), "body": T(ctx, "获得年度总览、趋势解读与行动建议")},
 				},
 				"footnote": T(ctx, "解锁成功后，按三步生成你的年度报告"),

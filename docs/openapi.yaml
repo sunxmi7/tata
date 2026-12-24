@@ -52,7 +52,7 @@ info:
     2. **开关。** `GET /api/app/v1/iap/config` 不需要登录。只看 `data.alipay_enabled`。为 false 时不要展示支付宝，prepay 与 query 都会返回「支付宝未配置」。`channels` 里出现 `alipay` 只说明服务端认识这个渠道。
     3. **商品。** `GET /api/app/v1/iap/skus` 不需要登录。下单用返回的 `code`（种子月卡 `sub_month`，1990 分；年卡 `sub_year`，8800 分）。`quota_grant` 和 `actual_quota` 不由种子写入。价格以本接口为准。`price_currency` 必须是 CNY。`quota_grant` 为 null 时，付款后 `credit_status=amount_unconfigured`，不加额度。非会员列表没有 `quota_pack`。
     4. **预下单。** `POST /api/app/v1/iap/alipay/prepay`，JSON 里传 `sku_code`，或 `product_id`，或已有 pending 单的 `order_uuid`。单牌再传 `deck_code`，年运可传 `report_year`。成功时 `data.status=pending`，同时 `data.order_str` 已经能拉起。`status=pending` 不是「支付确认中」。拿到非空 `order_str` 后马上交给 `PayTask.payV2`，不要先查单。不要解码、重排、改金额或自己签名。`total_amount` 是元，两位小数字符串，只用于展示；实付以 `order_str` 内已签名的金额为准。
-    5. **查单。** 用户从支付宝回来之后再 `POST /api/app/v1/iap/alipay/query`（`order_uuid` 或 `out_trade_no`）。客户端 SDK 的结果码不发放权益。拉起之前查到 `trade_status=TRADE_NOT_EXIST` 是正常的：`code=0`、`fulfilled=false`、没有 `order`，表示支付宝里还没有这笔交易。不要显示成支付确认中，也不要因此不调用 `PayTask.payV2`。
+    5. **查单。** 用户从支付宝回来之后再 `POST /api/app/v1/iap/alipay/query`（`order_uuid` 或 `out_trade_no`）。客户端 SDK 的结果码不发放权益。拉起之前查到 `trade_status=TRADE_NOT_EXIST` 是正常的：`code=0`、`fulfilled=false`、没有 `order`，表示支付宝里还没有这笔交易。不要显示成支付确认中，也不要因此不调用 `PayTask.payV2`。查单被支付宝网关拒绝时，`code=1`，`message` 为「支付宝查单失败」。不要把支付宝返回的验签原文展示给用户。
        - 未支付：`fulfilled=false`，有 `trade_status`（如 `WAIT_BUYER_PAY`、`TRADE_NOT_EXIST`），没有 `order`。
        - 本次入账：`fulfilled=true`，`idempotent=false`，`trade_status` 为 `TRADE_SUCCESS` 或 `TRADE_FINISHED`。只有 `order.credit_status=credited` 表示权益已发放。
        - 已经发过再查：`fulfilled=true`，`trade_status=TRADE_SUCCESS`，`idempotent=true`，不会再次入账。
@@ -2871,6 +2871,24 @@ components:
           description: domain_cards 的别名。
           items:
             $ref: "#/components/schemas/YearlyCard"
+        season_pools:
+          type: array
+          description: 四季五个独立牌池。App 抽四季前按 numbers 洗牌。
+          items:
+            type: object
+            properties:
+              position:
+                type: integer
+              position_name:
+                type: string
+              card_pool:
+                type: string
+              suit:
+                type: string
+              numbers:
+                type: array
+                items:
+                  type: integer
         intro:
           type: object
           description: 未解锁介绍页的固定文案。pages 为密函、报告内容、三步流程。年份写在 kicker 里。不是生成结果。
@@ -2885,7 +2903,7 @@ components:
         overview_title:
           type: string
           nullable: true
-          description: 总览正文上方的阅读标题。V1.12 新报告会生成。旧报告可能为 null。
+          description: 总览正文上方的阅读标题。V1.14 新报告会生成。旧报告可能为 null。
         theme_body:
           type: string
           nullable: true
@@ -2931,7 +2949,7 @@ components:
               description: 新增。固定为「写给这一年的你」。旧报告可能没有此字段，客户端用这句固定标题即可。
             paragraphs:
               type: array
-              description: 寄语正文。V1.12 新报告只有一段。旧报告可能仍有多段，按数组顺序展示。
+              description: 寄语正文。V1.14 新报告只有一段。旧报告可能仍有多段，按数组顺序展示。
               items:
                 type: string
             sign:
@@ -3008,6 +3026,12 @@ components:
         number:
           type: integer
           description: 客户端 cards 提交时的 1–78 编号。旧的逐张抽牌记录没有此字段。
+        card_pool:
+          type: string
+          description: 十二宫为 full_78。四季为 major_22、wands_14、cups_14、swords_14 或 pentacles_14。
+        suit:
+          type: string
+          description: 仅春夏秋冬。wands / cups / swords / pentacles。前端不要直接展示花学术语。
         summary:
           type: string
           description: 兼容旧界面。新报告仍返回，等于 readings 的第一段。旧报告只有这一句，没有 readings。新界面优先用 readings。报告未生成时没有此字段。
@@ -3031,7 +3055,7 @@ components:
           description: 有依据的一句提醒。没有则不返回。不要单独画成固定栏目，有内容时已在 readings 里。
         readings:
           type: array
-          description: 画面正文，按顺序展示。V1.12 十二宫和核心为正文五段，春夏秋冬为正文七段，段间保留空行；非空的 opportunity_challenge、action_advice 接在后面。旧报告十二宫为两段、四季为一段。
+          description: 画面正文，按顺序展示。V1.14 十二宫和核心为正文五段，春夏秋冬为正文七段，段间保留空行；非空的 opportunity_challenge、action_advice 接在后面。旧报告十二宫为两段、四季为一段。
           items:
             type: string
         related_palaces:
@@ -5947,7 +5971,7 @@ components:
         overview_title:
           type: string
           nullable: true
-          description: 总览正文上方的阅读标题。V1.12 新报告会生成。旧报告可能为 null。
+          description: 总览正文上方的阅读标题。V1.14 新报告会生成。旧报告可能为 null。
         theme_body:
           type: string
           nullable: true
@@ -8127,8 +8151,8 @@ paths:
         入账后刷新 GET /iap/entitlements。同一单再查不会把额度加第二次。
 
         业务失败 HTTP 200，code=1，data=null。message 包括：登录后才能查单、支付宝未配置、请传 order_uuid 或 out_trade_no、订单不存在、订单不属于当前用户、订单金额未配置、
-        支付宝查单失败、支付宝查单响应无效、支付宝返回的 sub_msg（没有则用 msg，再没有则「支付宝查单失败」）、
-        支付宝 app_id 不匹配、支付宝金额无效、支付宝金额与订单不一致、支付宝交易号为空。
+        支付宝查单失败、支付宝查单响应无效、支付宝 app_id 不匹配、支付宝金额无效、支付宝金额与订单不一致、支付宝交易号为空。
+        支付宝网关拒绝查单时，message 固定为「支付宝查单失败」。sub_code、sub_msg 只写服务端日志，不回给 App。
         无效令牌是 HTTP 401。
       requestBody:
         required: true
@@ -9060,7 +9084,7 @@ paths:
       operationId: appYearlyReport
       summary: 年度运势
       description: |
-        必须登录。路径 id 为年份。年卡有效则 unlocked=true，并落 yearly_reports 行。月卡和非会员 unlocked=false，standalone_purchase=true，需购买 yearly_unlock。单独购买价格取已启用的 yearly_unlock SKU（种子 1990 分）。卖点四段取 app_config yearly.{year}.*，未填 content_status=pending。解锁后三步：rhythm（十二宫）→ domains（四季）→ generate。新客户端抽满后一次提交 cards，orientation 原样保存，再次进入、生成和分享都不改方向。旧客户端仍可一次抽一张；mode=pick 配 numbers 时正逆位写成 upright。出生资料仍可写，但不是一步，也不进入解读。新报告按 V1.12 读取 theme_subtitle、overview_title、theme_body、mainline_quote、season_core、annual_card、letter 和牌上的 readings、palace_keywords。十二宫 readings 为五段，核心 readings 为五段，春夏秋冬 readings 为七段，related_palaces 不要渲染。寄语只有一段。正文不设字数下限。界面不要解析 report。已生成的旧四季 4 张报告仍可回看。兼容旧报告、新界面不要再画的字段：advice、energy、share_blessing、牌上的 summary。给 App 的接入说明见 docs/app-yearly.md。
+        必须登录。路径 id 为年份。年卡有效则 unlocked=true，并落 yearly_reports 行。月卡和非会员 unlocked=false，standalone_purchase=true，需购买 yearly_unlock。单独购买价格取已启用的 yearly_unlock SKU（种子 1990 分）。卖点四段取 app_config yearly.{year}.*，未填 content_status=pending。解锁后三步：rhythm（十二宫）→ domains（四季）→ generate。新客户端抽满后一次提交 cards，orientation 原样保存，再次进入、生成和分享都不改方向。旧客户端仍可一次抽一张；mode=pick 配 numbers 时正逆位写成 upright。出生资料仍可写，但不是一步，也不进入解读。新报告按 V1.14 读取 theme_subtitle、overview_title、theme_body、mainline_quote、season_core、annual_card、letter 和牌上的 readings、palace_keywords。十二宫 readings 为五段，核心 readings 为五段，春夏秋冬 readings 为七段，related_palaces 不要渲染。寄语只有一段。正文不设字数下限。界面不要解析 report。season_pools 给出五个独立牌池。已生成的旧四季 4 张或混池 5 张报告仍可回看。兼容旧报告、新界面不要再画的字段：advice、energy、share_blessing、牌上的 summary。给 App 的接入说明见 docs/app-yearly.md。
         演示：`?demo=1`/`ready` 返回短样例（非 LLM 全文）或 `?demo=locked`；也可临时配置 `reports.demo=true`（默认 false；正式环境禁止长期开启）。
       parameters:
         - $ref: "#/components/parameters/Authorization"
@@ -9252,11 +9276,12 @@ paths:
       operationId: appYearlyDomains
       summary: 年运抽四季牌阵
       description: |
-        十二宫抽满后才能抽四季。四季和十二宫可以出现同一张牌，四季内部编号不能重复。抽牌接口本身不扣费。
+        十二宫抽满后才能抽四季。四季和十二宫可以出现同一张牌。四季五个牌池互不重叠。抽牌接口本身不扣费。
         新客户端一次提交 5 张 cards，按客户端编号、牌位、正逆位保存。仍交 4 张返回「四季必须提交 5 张牌」。position 为 1 到 5。季节名由服务端填写，第 5 张为核心。抽牌顺序是春、夏、秋、冬、核心。
-        重复提交相同内容返回原结果。不同牌面返回 yearly_cards_fixed。部分进度冲突返回 yearly_cards_partial，不覆盖。旧记录如果只抽了 4 张、报告还没生成，提交的 5 张里前 4 张必须和已保存牌面一致，才会补上核心牌。
+        牌池强制：春 23–36，夏 37–50，秋 51–64，冬 65–78，核心 1–22。串池返回 yearly_cards_pool。
+        重复提交相同内容返回原结果。不同牌面返回 yearly_cards_fixed。部分进度冲突返回 yearly_cards_partial，不覆盖。旧记录如果只抽了 4 张、报告还没生成：前 4 张符合牌池时，提交的 5 张里前 4 张必须和已保存牌面一致，才会补上核心牌。串池未生成进度可以重新提交 5 张覆盖。
         cards 不合法时不写库，也不降级成随机抽牌。十二宫未抽完返回「请先抽完十二宫牌阵」。
-        旧客户端仍可用 normal 或 pick + numbers。pick 的正逆位由服务端写成 upright。
+        旧客户端仍可用 normal 或 pick + numbers。随机和 pick 都只从当前牌位牌池抽取。pick 的正逆位由服务端写成 upright。
         响应 domain_cards 与 season_cards 相同。生成、再次进入和分享都读已保存的 orientation。
       parameters:
         - $ref: "#/components/parameters/Authorization"
@@ -9277,15 +9302,15 @@ paths:
                 value:
                   mode: pick
                   cards:
-                    - {number: 1, position: 1, orientation: upright}
-                    - {number: 16, position: 2, orientation: reversed}
-                    - {number: 35, position: 3, orientation: upright}
+                    - {number: 23, position: 1, orientation: upright}
+                    - {number: 37, position: 2, orientation: reversed}
+                    - {number: 51, position: 3, orientation: upright}
                     - {number: 68, position: 4, orientation: reversed}
                     - {number: 22, position: 5, orientation: upright}
       responses:
         "200":
           description: |
-            data 为 YearlyReport。domain_cards 与 season_cards 相同。夏是恶魔逆位（number 16），冬是星币四逆位（number 68）。
+            data 为 YearlyReport。domain_cards 与 season_cards 相同。夏是圣杯王牌逆位（number 37），冬是星币四逆位（number 68）。
           content:
             application/json:
               schema:

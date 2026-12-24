@@ -5,10 +5,12 @@
 - **完整契约（App + 管理端）**：[openapi.yaml](./openapi.yaml)
 - **App 会话话术**：[app-conversation.md](./app-conversation.md)
 - **时光胶囊（给 App）**：[app-time-letter.md](./app-time-letter.md)。文末附带公开 `GET /launch`。
-- **年度运势（给 App）**：[app-yearly.md](./app-yearly.md)。V1.12 起新报告 17 张牌，四季 5 张。
+- **年度运势（给 App）**：[app-yearly.md](./app-yearly.md)。V1.14 起新报告 17 张牌，四季 5 张，五个独立牌池。
 
 路径、方法、请求体和响应形状来自 `server/internal/tata/routes.go` 及对应 handler，只收录已注册的接口。  
 `design/` 下带日期的对照/PRD 清单是历史快照；若与上列契约冲突，以上列为准（见各文件文首补注）。
+
+2026-12-24：年度运势按 V1.14 改为四季五个独立牌池。App 接入说明见 [app-yearly.md](./app-yearly.md)。四季一次提交 5 张（春权杖、夏圣杯、秋宝剑、冬星币、核心大阿尔卡纳）。`GET` 返回 `season_pools`。已生成的旧四季 4 张或混池报告仍可回看。
 
 2026-12-23：年度运势按 V1.12 改为 17 张牌。App 接入说明见 [app-yearly.md](./app-yearly.md)。四季一次提交 5 张（春、夏、秋、冬、核心）。新报告读 `overview_title`、`mainline_quote`、`season_core`、`annual_card`，十二宫读 `palace_keywords`。已生成的旧四季 4 张报告仍可回看。
 

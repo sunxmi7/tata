@@ -876,7 +876,7 @@ func (a *App) executeYearly(ctx context.Context, uid int64, year int, row yearly
 	}
 	run.jobID = a.insertAIJob(bg, "yearly", 0, uid, year, 0)
 	bg = mergeAIBill(bg, aiBill{UserID: uid, JobID: run.jobID, Kind: "yearly", ChargeKey: key})
-	// 年报按 V1.12 每次写一个单元。任务名仍是 interpret，沿用解读供应商绑定。
+	// 年报按 V1.14 每次写一个单元。任务名仍是 interpret，沿用解读供应商绑定。
 	text, detail, callErr := a.composeYearly(bg, run, uid, year, row.rhythmJSON, row.domainJSON)
 	if callErr != nil {
 		if inspectionBlocked(callErr) {

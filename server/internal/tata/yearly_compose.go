@@ -10,7 +10,7 @@ import (
 	"tata/server/internal/readingflow"
 )
 
-// composeYearly writes one unit at a time. V1.12 does not set a length target.
+// composeYearly writes one unit at a time. V1.14 does not set a length target.
 // Each unit sees the cards, the yearly thread, and the text already accepted.
 func (a *App) composeYearly(ctx context.Context, run *jobRun, uid int64, year int, houseJSON, seasonJSON string) (string, yearlyDetail, error) {
 	lang := contentLangFromContext(ctx)
@@ -163,7 +163,7 @@ func (a *App) yearlyPalaces(ctx context.Context, run *jobRun, uid int64, year in
 }
 
 func (a *App) yearlyCoreText(ctx context.Context, run *jobRun, uid int64, year int, system, cards, overview string, palaces []yearlyPalaceDoc) (yearlyCoreDoc, error) {
-	ask := fmt.Sprintf("%s\n已接受的总览：\n%s\n已接受的十二宫正文：\n%s\n本次只生成核心。只输出 JSON：{\"season_core\":{...}}。含 position_name、core_keyword、theme_title、main_reading、action_advice、related_palaces。position_name 固定为「核心」。core_keyword 是 2 字节奏词，必须来自这张牌，不要套模板。\nmain_reading 必须正好五个自然段，段与段之间空一行。写清全年内核、日常里怎样显影、容易误读的一面、它如何牵动全年，以及带进四季的观察视角。不要复述总览，不要剧透春夏秋冬的牌名，不要出现宫位名、宫位编号或其他牌名。action_advice 没有新内容就给空字符串。",
+	ask := fmt.Sprintf("%s\n已接受的总览：\n%s\n已接受的十二宫正文：\n%s\n本次只生成核心。这张核心牌来自大阿尔卡纳牌池，统领全年灵魂课题。只输出 JSON：{\"season_core\":{...}}。含 position_name、core_keyword、theme_title、main_reading、action_advice、related_palaces。position_name 固定为「核心」。core_keyword 是 2 字节奏词，必须来自这张牌，不要套模板。\nmain_reading 必须正好五个自然段，段与段之间空一行。写清全年内核、日常里怎样显影、容易误读的一面、它如何牵动春夏秋冬四个维度，以及带进四季的观察视角。不要复述总览，不要剧透春夏秋冬的牌名，不要出现宫位名、宫位编号或其他牌名，不要写元素或牌池术语。action_advice 没有新内容就给空字符串。",
 		cards, overview, palaceFull(palaces))
 	var doc yearlyCoreDoc
 	err := a.yearlyModule(ctx, run, uid, year, system, ask, 4096, func(raw string) error {
@@ -180,7 +180,7 @@ func (a *App) yearlyCoreText(ctx context.Context, run *jobRun, uid int64, year i
 func (a *App) yearlySeasonText(ctx context.Context, run *jobRun, uid int64, year int, system, cards, overview string, palaces []yearlyPalaceDoc, core yearlyCoreDoc) ([]yearlySeasonDoc, error) {
 	var lines []yearlySeasonDoc
 	for _, name := range []string{"春", "夏", "秋", "冬"} {
-		ask := fmt.Sprintf("%s\n已接受的总览：\n%s\n已接受的十二宫正文：\n%s\n已接受的核心：\n%s\n%s\n本次只生成%s季。只输出 JSON：{\"seasons\":[这一季]}。含 season、phase_keyword、theme_title、main_reading、opportunity_challenge、action_advice、related_palaces。phase_keyword 是 2 字阶段词，必须来自本季的牌，不要写成启动、流动、收束、沉淀。\nmain_reading 必须正好七个自然段，段与段之间空一行。七段分别写这一季的主导倾向、起点或前期条件、最相关的现实情境、容易误读的细节、发展后的影响、可以分辨的不同走向、季末仍要观察的事。顺序可以调整，不要写成七句提纲，不要把一句话单独成段。拿掉季节名之后如果放到任意一季都成立，就按本季的牌、核心底色和上一季留下的条件重写。标题和正文不要出现宫位名、宫位编号或其他牌名。related_palaces 只放编号。不要大段复述十二宫或核心。opportunity_challenge 和 action_advice 没有超出正文的新内容就给空字符串。不要用重复凑满七段，不要拆成逐月预测。",
+		ask := fmt.Sprintf("%s\n已接受的总览：\n%s\n已接受的十二宫正文：\n%s\n已接受的核心：\n%s\n%s\n本次只生成%s季。本季牌来自固定花色牌池：春权杖看行动，夏圣杯看情感，秋宝剑看判断，冬星币看现实。只输出 JSON：{\"seasons\":[这一季]}。含 season、phase_keyword、theme_title、main_reading、opportunity_challenge、action_advice、related_palaces。phase_keyword 是 2 字阶段词，必须来自本季的牌，不要写成启动、流动、收束、沉淀。\nmain_reading 必须正好七个自然段，段与段之间空一行。七段分别写这一季的主导倾向、起点或前期条件、最相关的现实情境、容易误读的细节、发展后的影响、可以分辨的不同走向、季末仍要观察的事。顺序可以调整，不要写成七句提纲，不要把一句话单独成段。必须按这张牌在同花色 14 张里的数字或宫廷阶段和正逆位来写，不要套春必起步、夏必恋爱、秋必焦虑、冬必存钱的模板。写清本季怎样落实或考验中央大牌课题，并承接前季条件。秋可回望春的行动，冬可回望夏的情感，有依据才写。不要写火元素、风元素、权杖牌池这类术语。拿掉季节名之后如果放到任意一季都成立，就按本季的牌、核心底色和上一季留下的条件重写。标题和正文不要出现宫位名、宫位编号或其他牌名。related_palaces 只放编号。不要大段复述十二宫或核心。opportunity_challenge 和 action_advice 没有超出正文的新内容就给空字符串。不要用重复凑满七段，不要拆成逐月预测。",
 			cards, overview, palaceFull(palaces), coreBrief(core), seasonBrief(lines), name)
 		var one yearlySeasonDoc
 		err := a.yearlyModule(ctx, run, uid, year, system, ask, 4096, func(raw string) error {

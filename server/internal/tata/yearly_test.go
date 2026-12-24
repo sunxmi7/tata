@@ -67,6 +67,7 @@ func TestYearlyFlowTwelvePlusFour(t *testing.T) {
 	for i := range nums {
 		nums[i] = i + 1
 	}
+	nums[0] = 23
 	var rhythm map[string]any
 	for _, n := range nums {
 		rhythm = create(t, ts, token, "/api/app/v1/yearly-reports/2026/rhythm", map[string]any{
@@ -78,7 +79,7 @@ func TestYearlyFlowTwelvePlusFour(t *testing.T) {
 	}
 	rCards := asYearlyCards(t, rhythm["rhythm_cards"])
 	hCards := asYearlyCards(t, rhythm["house_cards"])
-	if len(rCards) != 12 || rCards[0].PositionName != "自我" || rCards[0].Name != "愚者" || rCards[11].PositionName != "潜意识" {
+	if len(rCards) != 12 || rCards[0].PositionName != "自我" || rCards[0].Name != "权杖王牌" || rCards[11].PositionName != "潜意识" {
 		t.Fatalf("house cards: %#v", rCards)
 	}
 	if len(hCards) != 12 || hCards[0].PositionName != "自我" {
@@ -89,19 +90,19 @@ func TestYearlyFlowTwelvePlusFour(t *testing.T) {
 		t.Fatalf("redraw rhythm: %s", msg)
 	}
 	partial := create(t, ts, token, "/api/app/v1/yearly-reports/2026/domains", map[string]any{
-		"mode": "pick", "numbers": []int{1, 14},
+		"mode": "pick", "numbers": []int{23, 37},
 	})
 	if partial["step"] != "domains" || len(asYearlyCards(t, partial["season_cards"])) != 2 {
 		t.Fatalf("partial seasons: %#v", partial["step"])
 	}
 	domains := partial
 	msg, _ = call(t, ts, token, http.MethodPost, "/api/app/v1/yearly-reports/2026/domains", map[string]any{
-		"mode": "pick", "numbers": []int{1},
+		"mode": "pick", "numbers": []int{23},
 	})
-	if !strings.Contains(msg, "不能重复") {
-		t.Fatalf("duplicate inside seasons: %s", msg)
+	if !strings.Contains(msg, "宝剑") {
+		t.Fatalf("cross pool seasons: %s", msg)
 	}
-	for _, n := range []int{13, 15, 22} {
+	for _, n := range []int{51, 65, 22} {
 		domains = create(t, ts, token, "/api/app/v1/yearly-reports/2026/domains", map[string]any{
 			"mode": "pick", "numbers": []int{n},
 		})
@@ -203,13 +204,13 @@ func TestYearlyPickSubmitsWholeSpread(t *testing.T) {
 		t.Fatalf("second rhythm submit: %s", msg)
 	}
 	domains := create(t, ts, token, "/api/app/v1/yearly-reports/2026/domains", map[string]any{
-		"mode": "pick", "numbers": []int{1, 13, 14, 15, 22},
+		"mode": "pick", "numbers": []int{23, 37, 51, 65, 22},
 	})
 	if domains["step"] != "generate" {
 		t.Fatalf("after one season submit: %#v", domains["step"])
 	}
 	seasons := asYearlyCards(t, domains["season_cards"])
-	if len(seasons) != 5 || seasons[0].PositionName != "春" || seasons[0].Name != "愚者" || seasons[3].PositionName != "冬" || seasons[4].PositionName != "核心" {
+	if len(seasons) != 5 || seasons[0].PositionName != "春" || seasons[0].Name != "权杖王牌" || seasons[3].PositionName != "冬" || seasons[4].PositionName != "核心" {
 		t.Fatalf("batched seasons: %#v", seasons)
 	}
 }
@@ -229,6 +230,7 @@ func TestYearlyClientCardsKeepOrientation(t *testing.T) {
 		}
 		houses[i] = map[string]any{"number": i + 1, "position": i + 1, "orientation": ori}
 	}
+	houses[0]["number"] = 23
 	sent := append([]map[string]any{}, houses...)
 	for i, j := 0, len(sent)-1; i < j; i, j = i+1, j-1 {
 		sent[i], sent[j] = sent[j], sent[i]
@@ -236,9 +238,9 @@ func TestYearlyClientCardsKeepOrientation(t *testing.T) {
 	msg, raw := call(t, ts, token, http.MethodPost, "/api/app/v1/yearly-reports/2026/domains", map[string]any{
 		"mode": "pick",
 		"cards": []map[string]any{
-			{"number": 1, "position": 1, "orientation": "upright"},
-			{"number": 16, "position": 2, "orientation": "reversed"},
-			{"number": 35, "position": 3, "orientation": "upright"},
+			{"number": 23, "position": 1, "orientation": "upright"},
+			{"number": 37, "position": 2, "orientation": "reversed"},
+			{"number": 51, "position": 3, "orientation": "upright"},
 			{"number": 68, "position": 4, "orientation": "reversed"},
 			{"number": 22, "position": 5, "orientation": "upright"},
 		},
@@ -268,7 +270,7 @@ func TestYearlyClientCardsKeepOrientation(t *testing.T) {
 	if len(cards) != 12 || len(alias) != 12 || cards[1].Name != "魔术师" || cards[1].Orientation != "reversed" || cards[1].Number != 2 || cards[1].PositionName != "财富" {
 		t.Fatalf("house orientation: %#v", cards[1])
 	}
-	if cards[0].Orientation != "upright" || cards[0].Name != "愚者" {
+	if cards[0].Orientation != "upright" || cards[0].Name != "权杖王牌" {
 		t.Fatalf("first house: %#v", cards[0])
 	}
 	again := listOne(t, ts, token, "/api/app/v1/yearly-reports/2026")
@@ -296,9 +298,9 @@ func TestYearlyClientCardsKeepOrientation(t *testing.T) {
 	msg, raw = call(t, ts, token, http.MethodPost, "/api/app/v1/yearly-reports/2026/domains", map[string]any{
 		"mode": "pick",
 		"cards": []map[string]any{
-			{"number": 1, "position": 1, "orientation": "upright"},
-			{"number": 16, "position": 2, "orientation": "reversed"},
-			{"number": 35, "position": 3, "orientation": "upright"},
+			{"number": 23, "position": 1, "orientation": "upright"},
+			{"number": 37, "position": 2, "orientation": "reversed"},
+			{"number": 51, "position": 3, "orientation": "upright"},
 			{"number": 68, "position": 4, "orientation": "reversed"},
 		},
 	})
@@ -312,9 +314,9 @@ func TestYearlyClientCardsKeepOrientation(t *testing.T) {
 		"mode": "pick",
 		"cards": []map[string]any{
 			{"number": 68, "position": 4, "orientation": "reversed"},
-			{"number": 35, "position": 3, "orientation": "upright"},
-			{"number": 16, "position": 2, "orientation": "reversed"},
-			{"number": 1, "position": 1, "orientation": "upright"},
+			{"number": 51, "position": 3, "orientation": "upright"},
+			{"number": 37, "position": 2, "orientation": "reversed"},
+			{"number": 23, "position": 1, "orientation": "upright"},
 			{"number": 22, "position": 5, "orientation": "upright"},
 		},
 	})
@@ -323,7 +325,7 @@ func TestYearlyClientCardsKeepOrientation(t *testing.T) {
 	}
 	seasons := asYearlyCards(t, domains["season_cards"])
 	mirror := asYearlyCards(t, domains["domain_cards"])
-	if len(seasons) != 5 || len(mirror) != 5 || seasons[1].Name != "恶魔" || seasons[1].Orientation != "reversed" || seasons[3].Name != "星币四" || seasons[3].Orientation != "reversed" || seasons[4].Name != "世界" {
+	if len(seasons) != 5 || len(mirror) != 5 || seasons[1].Name != "圣杯王牌" || seasons[1].Orientation != "reversed" || seasons[3].Name != "星币四" || seasons[3].Orientation != "reversed" || seasons[4].Name != "世界" {
 		t.Fatalf("season orientation: %#v", seasons)
 	}
 	if seasons[0].CardID != cards[0].CardID {
@@ -504,6 +506,9 @@ func TestYearlyRhythmRandomDraw(t *testing.T) {
 	for _, card := range dCards {
 		if seasonSeen[card.CardID] {
 			t.Fatalf("dup season card: %#v", dCards)
+		}
+		if !yearlyCardInSeasonPool(card.Position, card.CardID) {
+			t.Fatalf("season pool: %#v", card)
 		}
 		seasonSeen[card.CardID] = true
 	}

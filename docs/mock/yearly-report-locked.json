@@ -151,6 +151,125 @@
     "overview_title": null,
     "mainline_quote": null,
     "season_core": null,
-    "annual_card": null
+    "annual_card": null,
+    "season_pools": [
+      {
+        "position": 1,
+        "position_name": "春",
+        "card_pool": "wands_14",
+        "suit": "wands",
+        "numbers": [
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36
+        ]
+      },
+      {
+        "position": 2,
+        "position_name": "夏",
+        "card_pool": "cups_14",
+        "suit": "cups",
+        "numbers": [
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50
+        ]
+      },
+      {
+        "position": 3,
+        "position_name": "秋",
+        "card_pool": "swords_14",
+        "suit": "swords",
+        "numbers": [
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64
+        ]
+      },
+      {
+        "position": 4,
+        "position_name": "冬",
+        "card_pool": "pentacles_14",
+        "suit": "pentacles",
+        "numbers": [
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78
+        ]
+      },
+      {
+        "position": 5,
+        "position_name": "核心",
+        "card_pool": "major_22",
+        "numbers": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22
+        ]
+      }
+    ]
   }
 }

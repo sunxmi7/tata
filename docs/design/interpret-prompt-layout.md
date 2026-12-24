@@ -22,7 +22,7 @@
 | `readingflow/prompts/explore.md` | 探索；不套用第十五章多牌深度，不设字数 |
 | `readingflow.InterpretRulesVersion` | `interpret-rules-1.0.7` |
 
-塔罗师仍用人设短提示（规则适用范围不含塔罗师）。年报不纳入短篇规则包，系统提示是 `readingflow/prompts/yearly.md`（`YearlySystem`，版本 `yearly-rules-1.12.0`），用户材料在 `buildYearlyPrompt`。生成前由 `validateYearlyCards` 核对 17 张牌。V1.12 每宫和核心正文五段、每季正文七段，段间空一行，寄语只留一个短段，不设字数下限。核心牌和四季正文不写宫位编号、宫名或其他牌名。
+塔罗师仍用人设短提示（规则适用范围不含塔罗师）。年报不纳入短篇规则包，系统提示是 `readingflow/prompts/yearly.md`（`YearlySystem`，版本 `yearly-rules-1.14.0`），用户材料在 `buildYearlyPrompt`。生成前由 `validateYearlyCards` 核对 17 张牌和四季五个独立牌池。V1.14 每宫和核心正文五段、每季正文七段，段间空一行，寄语只留一个短段，不设字数下限。核心牌和四季正文不写宫位编号、宫名或其他牌名。
 
 追问（普通占卜、今日、明日、探索）使用 `readingflow/prompts/followup.md`（`FollowupSystem`，版本 `followup-rules-1.0.7`）。用户材料在 `buildFollowupPrompt`。追问不重新抽牌，一次追问只落成一个气泡，不套用普通占卜的篇幅区间。塔罗师追问仍走人设提示，不套用这套追问规则。
 

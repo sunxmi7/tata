@@ -1184,5 +1184,13 @@
   "全年主轴": "Year axis",
   "核心": "Core",
   "四季必须提交 5 张牌": "Submit all 5 season cards",
-  "用 5 张牌看核心与春夏秋冬的节奏变化": "Five cards for the core and the shift through the seasons"
+  "用 5 张牌看核心与春夏秋冬的节奏变化": "Five cards for the core and the shift through the seasons",
+  "春权杖、夏圣杯、秋宝剑、冬星币，核心抽大阿尔卡纳": "Spring Wands, summer Cups, autumn Swords, winter Pentacles, and a Major Arcana core",
+  "春只能从权杖牌中抽取": "Spring can only be drawn from Wands",
+  "夏只能从圣杯牌中抽取": "Summer can only be drawn from Cups",
+  "秋只能从宝剑牌中抽取": "Autumn can only be drawn from Swords",
+  "冬只能从星币牌中抽取": "Winter can only be drawn from Pentacles",
+  "核心只能从大阿尔卡纳中抽取": "The core card can only be drawn from the Major Arcana",
+  "四季牌池不正确": "The season card pool is invalid",
+  "已保存的四季牌不符合牌池，请重新提交 5 张牌": "Saved season cards do not match the pools. Submit 5 cards again"
 }

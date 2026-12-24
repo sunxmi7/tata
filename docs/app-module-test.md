@@ -416,8 +416,10 @@
 
 - [ ] 未解锁就填资料应失败；生日不能是未来；缺出生时间或地点应失败
 - [ ] `POST /api/app/v1/yearly-reports/2026/rhythm` `{"mode":"normal"}`：12 张（自我到潜意识）
-- [ ] `POST /api/app/v1/yearly-reports/2026/domains` `{"mode":"normal"}`：5 张，春/夏/秋/冬/核心
+- [ ] `POST /api/app/v1/yearly-reports/2026/domains` `{"mode":"normal"}`：5 张，春/夏/秋/冬/核心，且分别落在权杖、圣杯、宝剑、星币、大阿尔卡纳
 - [ ] 四季仍交 4 张应失败，`message` 为「四季必须提交 5 张牌」
+- [ ] 四季春位提交愚者应失败，`error_code` 为 `yearly_cards_pool`
+- [ ] `GET /api/app/v1/yearly-reports/2026` 返回 `season_pools`
 - [ ] 步序不能跳：没填资料不能抽节奏，没抽节奏不能抽领域
 - [ ] `POST /api/app/v1/yearly-reports/2026/generate`：走 interpret 供应商；没绑模型会失败，不编造正文
 - [ ] 生成完成后 `GET /api/app/v1/yearly-reports/2026`：`season_cards` 为 5 张；有 `overview_title`、`season_core`、`annual_card`；十二宫有 `palace_keywords`；`letter.paragraphs` 只有一段。不要解析 `report`
