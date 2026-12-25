@@ -48,15 +48,15 @@ func legalPageLanguage(r *http.Request) string {
 func legalPageTitle(kind, lang string) string {
 	titles := map[string]map[string]string{
 		legalDocPrivacy: {
-			"zh-Hans": "塔塔隐私政策",
-			"zh-Hant": "塔塔隱私政策",
+			"zh-Hans": "塔塔Tarot隐私政策",
+			"zh-Hant": "塔塔Tarot隱私政策",
 			"en":      "TATA Privacy Policy",
 			"ja":      "TATA プライバシーポリシー",
 			"ko":      "TATA 개인정보 처리방침",
 		},
 		legalDocAgreement: {
-			"zh-Hans": "塔塔用户服务协议",
-			"zh-Hant": "塔塔用戶服務協議",
+			"zh-Hans": "塔塔Tarot用户服务协议",
+			"zh-Hant": "塔塔Tarot用戶服務協議",
 			"en":      "TATA Terms of Service",
 			"ja":      "TATA 利用規約",
 			"ko":      "TATA 이용약관",
@@ -68,7 +68,7 @@ func legalPageTitle(kind, lang string) string {
 		}
 		return byLang[defaultAppLanguage]
 	}
-	return "塔塔"
+	return "塔塔Tarot"
 }
 
 func legalPageHTML(kind, lang, title, body string) string {

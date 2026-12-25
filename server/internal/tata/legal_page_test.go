@@ -36,8 +36,11 @@ func TestLegalPublicPages(t *testing.T) {
 	t.Cleanup(ts.Close)
 
 	privacy := getHTML(t, ts.URL+"/agreement/privacy")
-	if !strings.Contains(privacy, "<title>塔塔隐私政策</title>") {
+	if !strings.Contains(privacy, "<title>塔塔Tarot隐私政策</title>") {
 		t.Fatalf("privacy title: %s", privacy[:min(200, len(privacy))])
+	}
+	if !strings.Contains(privacy, "欢迎使用塔塔Tarot") || strings.Contains(privacy, "欢迎使用塔塔。") {
+		t.Fatal("privacy page app name does not match 塔塔Tarot")
 	}
 	if !strings.Contains(privacy, "为生成来信，我们会将您提交的问题和抽牌结果传输至千问进行处理。") {
 		t.Fatal("privacy page missing current Time Capsule sentence")
@@ -69,13 +72,16 @@ func TestLegalPublicPages(t *testing.T) {
 	}
 	defer res.Body.Close()
 	body, _ := io.ReadAll(res.Body)
-	if res.StatusCode != http.StatusOK || !strings.Contains(string(body), "塔塔隐私政策") {
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(body), "塔塔Tarot隐私政策") {
 		t.Fatalf("default privacy lang status=%d", res.StatusCode)
 	}
 
 	agree := getHTML(t, ts.URL+"/agreement/user")
-	if !strings.Contains(agree, "<title>塔塔用户服务协议</title>") || !strings.Contains(agree, "用户服务协议") {
+	if !strings.Contains(agree, "<title>塔塔Tarot用户服务协议</title>") || !strings.Contains(agree, "用户服务协议") {
 		t.Fatal("user agreement page mismatch")
+	}
+	if !strings.Contains(agree, "欢迎使用塔塔Tarot") {
+		t.Fatal("user agreement page app name does not match 塔塔Tarot")
 	}
 
 	for _, lang := range []string{"zh-Hans", "zh-Hant", "en", "ja", "ko"} {
