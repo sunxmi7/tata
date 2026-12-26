@@ -15,11 +15,9 @@
 在仓库根目录：
 
 ```bash
-chmod +x scripts/package-deploy.sh scripts/package-prod.sh
+chmod +x scripts/package-prod.sh
 ./scripts/package-prod.sh
 ```
-
-`./scripts/package-deploy.sh` 和 `./scripts/package-prod.sh` 都只打正式环境。
 
 只要其中一块：
 
