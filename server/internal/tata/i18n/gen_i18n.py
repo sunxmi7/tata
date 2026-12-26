@@ -268,6 +268,8 @@ add("春", "Spring", "春", "봄")
 add("夏", "Summer", "夏", "여름")
 add("秋", "Autumn", "秋", "가을")
 add("冬", "Winter", "冬", "겨울")
+add("核心", "Core", "コア", "핵심")
+add("全年主轴", "Year axis", "年間の主軸", "한 해의 중심")
 add("生成年度报告", "Generate yearly report", "年間レポートを生成", "연간 리포트 생성")
 add("年度主题", "Yearly theme", "年間テーマ", "연간 테마")
 add("领域启示", "Area insights", "領域の示唆", "영역 통찰")
@@ -403,7 +405,14 @@ ERRORS = {
     "兑换码生成失败": ("Failed to generate redeem codes", "交換コードの生成に失敗しました", "교환 코드 생성에 실패했습니다"),
     "十二宫牌已固定": ("The 12 house cards are already fixed", "12ハウスのカードは確定済みです", "12하우스 카드가 이미 확정되었습니다"),
     "十二宫必须提交 12 张牌": ("Submit all 12 house cards", "12ハウスは12枚まとめて提出してください", "12하우스는 카드 12장을 한 번에 제출하세요"),
-    "四季必须提交 4 张牌": ("Submit all 4 season cards", "四季は4枚まとめて提出してください", "사계절은 카드 4장을 한 번에 제출하세요"),
+    "四季必须提交 5 张牌": ("Submit all 5 season cards", "四季は5枚まとめて提出してください", "사계절은 카드 5장을 한 번에 제출하세요"),
+    "春只能从权杖牌中抽取": ("Spring can only be drawn from Wands", "春はワンドからのみ引けます", "봄은 완드에서만 뽑을 수 있습니다"),
+    "夏只能从圣杯牌中抽取": ("Summer can only be drawn from Cups", "夏はカップからのみ引けます", "여름은 컵에서만 뽑을 수 있습니다"),
+    "秋只能从宝剑牌中抽取": ("Autumn can only be drawn from Swords", "秋はソードからのみ引けます", "가을은 소드에서만 뽑을 수 있습니다"),
+    "冬只能从星币牌中抽取": ("Winter can only be drawn from Pentacles", "冬はペンタクルからのみ引けます", "겨울은 펜타클에서만 뽑을 수 있습니다"),
+    "核心只能从大阿尔卡纳中抽取": ("The core card can only be drawn from the Major Arcana", "コアは大アルカナからのみ引けます", "핵심은 메이저 아르카나에서만 뽑을 수 있습니다"),
+    "四季牌池不正确": ("The season card pool is invalid", "四季のカードプールが正しくありません", "사계절 카드 풀이 올바르지 않습니다"),
+    "已保存的四季牌不符合牌池，请重新提交 5 张牌": ("Saved season cards do not match the pools. Submit 5 cards again", "保存済みの四季カードがプールと一致しません。5枚を提出し直してください", "저장된 사계절 카드가 풀과 맞지 않습니다. 카드 5장을 다시 제출하세요"),
     "牌位必须从 1 连续排列且不能重复": ("Positions must run from 1 with no duplicates", "位置は1から連続し、重複できません", "위치는 1부터 연속이어야 하며 중복될 수 없습니다"),
     "已有抽牌进度，不能覆盖已保存的牌面": ("Saved cards are in progress and cannot be replaced", "保存済みの抽牌があるため上書きできません", "저장된 카드 진행이 있어 덮어쓸 수 없습니다"),
     "四季牌已固定": ("The season cards are already fixed", "四季のカードは確定済みです", "사계절 카드가 이미 확정되었습니다"),

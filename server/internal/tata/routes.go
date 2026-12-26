@@ -146,6 +146,8 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/app/v1/profile", a.h(a.appGetProfile))
 	mux.HandleFunc("PUT /api/app/v1/profile", a.h(a.appPutProfile))
 	mux.HandleFunc("GET /api/app/v1/legal", a.h(a.appLegal))
+	mux.HandleFunc("GET /agreement/privacy", a.privacyPage)
+	mux.HandleFunc("GET /agreement/user", a.userAgreementPage)
 	mux.HandleFunc("GET /api/app/v1/contact", a.h(a.appContact))
 	mux.HandleFunc("GET /api/app/v1/launch", a.h(a.appLaunch))
 	mux.HandleFunc("GET /api/app/v1/onboarding", a.h(a.appGetOnboarding))

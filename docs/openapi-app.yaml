@@ -1,6 +1,6 @@
 # 导入 Apifox（App 端）：项目 → 导入 → OpenAPI，选择本文件 docs/openapi-app.yaml。
 # 完整契约（含管理端）见 docs/openapi.yaml。
-# 系统路径（/health、/demo）未收入。管理端仅收入 GET/PUT /api/admin/v1/app-launch，方便 App 联调改上线开关。
+# 系统路径（/health、/demo、/agreement/privacy、/agreement/user）未收入。管理端仅收入 GET/PUT /api/admin/v1/app-launch，方便 App 联调改上线开关。
 # 服务地址默认 http://127.0.0.1:8080。需要登录的接口在 Headers 加 Authorization: Bearer <accessToken>。
 # 分组口径（2026-11-06）：tag 已按 Pixso 定稿「手机界面」总览（节点 619:7）的 UI 模块划分，
 #   导入 Apifox 后文件夹=UI 模块。共用接口（如 /quota、/uploads）挂到多个模块下。
@@ -119,7 +119,7 @@ tags:
   - name: 月度报告
     description: 按月汇总探索次数、陪伴天数、关注主题与寄语（寄语截取自当月已完成解读，不编造）。支持保存月报。
   - name: 年度运势
-    description: 年运按 Pixso 1034:13493 四步：解锁卖点 → 填出生日期/时间/地点 → 抽十二宫 12 张（自我到潜意识）→ 抽四季 4 张（春夏秋冬）→ 生成报告。路径仍为 /rhythm 与 /domains。年卡免费解锁。月卡和非会员都能看到并购买 yearly_unlock。卖点四段取 app_config，空则 pending。生成正文走模型，不编造。
+    description: 年运 V1.14：解锁卖点 → 填出生日期/时间/地点 → 抽十二宫 12 张（自我到潜意识）→ 抽四季 5 张（春夏秋冬核心）→ 生成报告。全年 17 张。四季五个独立牌池：春权杖、夏圣杯、秋宝剑、冬星币、核心大阿尔卡纳。报告页四个 Tab：总览、十二宫、四季、寄语。路径仍为 /rhythm 与 /domains。年卡免费解锁。月卡和非会员都能看到并购买 yearly_unlock。卖点四段取 app_config，空则 pending。生成正文走模型，不编造。给 App 的接入说明见 docs/app-yearly.md。
   - name: 功能心愿单
     description: 提交功能心愿（含图片上传）。
   - name: 帮助中心
@@ -133,7 +133,7 @@ tags:
   - name: 语言
     description: 语言偏好不上云（Q-B2）。无 profile.locale，客户端本地保存，请求携带 Accept-Language / X-Language。
   - name: 关于塔塔
-    description: 联系我们返回客服微信二维码（GET /contact，公开）。App 是否已经上线见 GET /launch（公开）。管理端读写同一开关走 GET/PUT /api/admin/v1/app-launch，要用管理端 token。版本、分享、检查更新仍由客户端与静态资源承载。用户协议与隐私政策见 GET /legal。
+    description: 联系我们返回客服微信二维码（GET /contact，公开）。App 是否已经上线见 GET /launch（公开）。管理端读写同一开关走 GET/PUT /api/admin/v1/app-launch，要用管理端 token。版本、分享、检查更新仍由客户端与静态资源承载。用户协议与隐私政策见 GET /legal。商店审核用公开网页 GET /agreement/privacy 与 GET /agreement/user，默认简体中文。
   - name: 我的小组件
     description: 桌面/锁屏小组件。首版纯客户端渲染（Q-B14），内容复用今日一牌 POST /daily，不单开同步 path。
   - name: 时光胶囊
@@ -4179,10 +4179,10 @@ paths:
         必须登录。路径 id 为年份。年卡有效则 unlocked=true，并落 yearly_reports 行。月卡和非会员 unlocked=false，standalone_purchase=true，需购买 yearly_unlock。
         单独购买价格取已启用的 yearly_unlock SKU（种子 1990 分）。卖点四段取 app_config yearly.{year}.*，未填 content_status=pending。
         解锁后三步：rhythm（十二宫）→ domains（四季）→ generate。step 指出当前步。出生资料仍可写，但不是一步，也不进入解读。
-        新客户端在本地洗牌、切牌、逐张翻开，抽满后再调抽牌接口，一次提交整组 cards。十二宫 12 张，四季 4 张。orientation 原样保存：upright 正位，reversed 逆位。再次进入、生成报告和分享都读这一份，不会改方向。牌面图只有正位一张，逆位由客户端按 orientation 转 180 度。
+        新客户端在本地洗牌、切牌、逐张翻开，抽满后再调抽牌接口，一次提交整组 cards。十二宫 12 张，四季 5 张。orientation 原样保存：upright 正位，reversed 逆位。再次进入、生成报告和分享都读这一份，不会改方向。牌面图只有正位一张，逆位由客户端按 orientation 转 180 度。
         旧客户端仍可一次抽一张。mode=pick 配 numbers 时，正逆位由服务端写成 upright。
-        新报告按 V1.11 读取：主题用 theme_title、theme_subtitle、keywords；总览用 theme_body 的自然段，overview_title 为 null；十二宫 readings 为正文五段，四季 readings 为正文七段，段间保留空行，不要并成一段，也不要给机会、挑战、建议单独加小标题。related_palaces 不要渲染，也不要据此显示宫位标签。寄语用 letter.title、letter.paragraphs、letter.sign，只有一段。正文不设字数下限。
-        兼容旧报告、新界面不要再画的字段：advice（新报告为空数组）、energy（新报告不返回）、share_blessing（两段寄语拼在一起）、牌上的 summary（等于第一段正文）。旧报告可能没有 theme_subtitle、overview_title、readings，这些字段为 null 或不出现。
+        新报告按 V1.14 读取：主题用 theme_title、theme_subtitle、keywords；总览用 overview_title、theme_body 的自然段和 mainline_quote；十二宫 readings 为正文五段，并读 palace_keywords（正好 2 个短词，各 3 到 4 字）；四季先读 season_core 与 annual_card，切换器顺序为核心、春、夏、秋、冬，核心 readings 为五段，春夏秋冬 readings 为正文七段，段间保留空行，不要并成一段，也不要给机会、挑战、建议单独加小标题。related_palaces 不要渲染，也不要据此显示宫位标签。寄语用 letter.title、letter.paragraphs、letter.sign，只有一段。正文不设字数下限。界面用这些结构化字段，不要解析 report。season_pools 给出五个独立牌池的 number 范围。已生成的旧四季 4 张或混池 5 张报告仍可回看。未生成、只抽了 4 张的旧记录，前 4 张符合牌池时要先补上第 5 张核心牌才能生成；串池时重新提交 5 张。
+        兼容旧报告、新界面不要再画的字段：advice（新报告为空数组）、energy（新报告不返回）、share_blessing（寄语各段拼在一起）、牌上的 summary（等于第一段正文）。旧报告可能没有 theme_subtitle、overview_title、mainline_quote、season_core、annual_card、readings、palace_keywords，这些字段为 null 或不出现。给 App 的接入说明见 docs/app-yearly.md。
         演示：`?demo=1`/`ready` 返回已生成短样例（非 LLM 全文），`?demo=locked` 返回未解锁卖点页；或临时配置 `reports.demo=true`（默认 false；开启后不再读 yearly_reports.report，正式环境禁止长期开启）。
       parameters:
         - $ref: '#/components/parameters/Authorization'
@@ -4217,8 +4217,8 @@ paths:
       summary: 年运分享报告
       description: |
         必须登录。返回分享图所需品牌、标题、昵称和报告正文。
-        新报告请用 theme_title、theme_subtitle、theme_body、keywords。overview_title 仅旧报告有。信纸用年度运势接口的 letter.paragraphs，不固定段数。
-        兼容旧报告：summary 与 theme_subtitle 相同；blessing 是两段寄语拼在一起、中间无换行，不要再拆；energy 新报告不返回，旧报告可能仍有能量牌。
+        新报告请用 theme_title、theme_subtitle、overview_title、theme_body、keywords。domain_cards 与报告接口相同，新报告含第 5 张核心牌。信纸用年度运势接口的 letter.paragraphs，新报告只有一段。
+        兼容旧报告：summary 与 theme_subtitle 相同；blessing 是寄语各段拼在一起、中间无换行，不要再拆；energy 新报告不返回，旧报告可能仍有能量牌。本接口不返回 letter、mainline_quote、season_core、annual_card。
       parameters:
         - $ref: '#/components/parameters/Authorization'
         - $ref: '#/components/parameters/PathId'
@@ -4437,15 +4437,16 @@ paths:
       operationId: appYearlyDomains
       summary: 年运抽四季牌阵
       description: |
-        十二宫抽满后才能抽四季。四季和十二宫可以出现同一张牌，四季内部编号不能重复。抽牌接口本身不扣费。
+        十二宫抽满后才能抽四季。四季和十二宫可以出现同一张牌。四季五个牌池互不重叠，组内天然不会重复。抽牌接口本身不扣费。
 
-        新客户端抽满 4 张后一次提交 mode=pick 和 cards。规则与十二宫相同：按客户端的编号、牌位、正逆位保存，不重新抽牌。
-        position 必须是 1 到 4。牌名按 number 匹配，季节名按 position 匹配（1 春、2 夏、3 秋、4 冬）。
-        重复提交相同内容返回原结果。已固定后提交不同牌面返回 yearly_cards_fixed。已有部分进度且与提交不一致时返回 yearly_cards_partial，不覆盖。
-        cards 不合法时返回 yearly_cards_count、yearly_cards_number、yearly_cards_duplicate、yearly_cards_position、yearly_cards_orientation 或 yearly_cards_invalid，不写库，也不降级成随机抽牌。
+        新客户端抽满 5 张后一次提交 mode=pick 和 cards。规则与十二宫相同：按客户端的编号、牌位、正逆位保存，不重新抽牌。仍交 4 张返回「四季必须提交 5 张牌」。
+        position 必须是 1 到 5。牌名按 number 匹配，季节名按 position 匹配（1 春、2 夏、3 秋、4 冬、5 核心）。抽牌顺序是春、夏、秋、冬、核心。
+        牌池强制：春 number 23–36，夏 37–50，秋 51–64，冬 65–78，核心 1–22。串池返回 yearly_cards_pool。
+        重复提交相同内容返回原结果。已固定后提交不同牌面返回 yearly_cards_fixed。已有部分进度且与提交不一致时返回 yearly_cards_partial，不覆盖。旧记录如果只抽了春夏秋冬 4 张、报告还没生成：前 4 张符合牌池时，提交的 5 张里前 4 张必须和已保存牌面一致，才会补上核心牌。已保存进度串池且报告未生成时，可以重新提交 5 张覆盖。
+        cards 不合法时返回 yearly_cards_count、yearly_cards_number、yearly_cards_duplicate、yearly_cards_position、yearly_cards_orientation、yearly_cards_pool 或 yearly_cards_invalid，不写库，也不降级成随机抽牌。
         十二宫未抽完返回「请先抽完十二宫牌阵」。
 
-        旧客户端仍可用 mode=normal 随机一张，或 mode=pick 加 numbers。pick 的正逆位由服务端写成 upright。
+        旧客户端仍可用 mode=normal 随机一张，或 mode=pick 加 numbers。随机和 pick 都只从当前牌位的牌池抽取。pick 的正逆位由服务端写成 upright。串池旧进度不能继续逐张抽，需重新提交 5 张。
 
         响应 domain_cards 与 season_cards 相同。生成报告、再次进入和分享都读这组已保存的牌面与 orientation。
       parameters:
@@ -4463,19 +4464,20 @@ paths:
                 value:
                   mode: normal
               确认四季:
-                summary: 新客户端一次提交 4 张
+                summary: 新客户端一次提交 5 张
                 value:
                   mode: pick
                   cards:
-                    - {number: 1, position: 1, orientation: upright}
-                    - {number: 16, position: 2, orientation: reversed}
-                    - {number: 35, position: 3, orientation: upright}
+                    - {number: 23, position: 1, orientation: upright}
+                    - {number: 37, position: 2, orientation: reversed}
+                    - {number: 51, position: 3, orientation: upright}
                     - {number: 68, position: 4, orientation: reversed}
+                    - {number: 22, position: 5, orientation: upright}
       responses:
         '200':
           description: |
             data 为 YearlyReport。domain_cards 与 season_cards 相同。
-            这组请求里夏是恶魔逆位，冬是星币四逆位。重新进入和生成报告后仍然是逆位。
+            这组请求里夏是圣杯王牌逆位，冬是星币四逆位。重新进入和生成报告后仍然是逆位。
           content:
             application/json:
               schema:
@@ -4496,20 +4498,22 @@ paths:
                     data:
                       step: generate
                       season_cards:
-                        - {position: 1, position_name: 春, card_id: 0, name: 愚者, orientation: upright, number: 1}
-                        - {position: 2, position_name: 夏, card_id: 15, name: 恶魔, orientation: reversed, number: 16}
-                        - {position: 3, position_name: 秋, card_id: 34, name: 权杖王后, orientation: upright, number: 35}
-                        - {position: 4, position_name: 冬, card_id: 67, name: 星币四, orientation: reversed, number: 68}
+                        - {position: 1, position_name: 春, card_id: 22, name: 权杖王牌, orientation: upright, number: 23, card_pool: wands_14, suit: wands}
+                        - {position: 2, position_name: 夏, card_id: 36, name: 圣杯王牌, orientation: reversed, number: 37, card_pool: cups_14, suit: cups}
+                        - {position: 3, position_name: 秋, card_id: 50, name: 宝剑王牌, orientation: upright, number: 51, card_pool: swords_14, suit: swords}
+                        - {position: 4, position_name: 冬, card_id: 67, name: 星币四, orientation: reversed, number: 68, card_pool: pentacles_14, suit: pentacles}
+                        - {position: 5, position_name: 核心, card_id: 21, name: 世界, orientation: upright, number: 22, card_pool: major_22}
                       domain_cards:
-                        - {position: 1, position_name: 春, card_id: 0, name: 愚者, orientation: upright, number: 1}
-                        - {position: 2, position_name: 夏, card_id: 15, name: 恶魔, orientation: reversed, number: 16}
-                        - {position: 3, position_name: 秋, card_id: 34, name: 权杖王后, orientation: upright, number: 35}
-                        - {position: 4, position_name: 冬, card_id: 67, name: 星币四, orientation: reversed, number: 68}
+                        - {position: 1, position_name: 春, card_id: 22, name: 权杖王牌, orientation: upright, number: 23, card_pool: wands_14, suit: wands}
+                        - {position: 2, position_name: 夏, card_id: 36, name: 圣杯王牌, orientation: reversed, number: 37, card_pool: cups_14, suit: cups}
+                        - {position: 3, position_name: 秋, card_id: 50, name: 宝剑王牌, orientation: upright, number: 51, card_pool: swords_14, suit: swords}
+                        - {position: 4, position_name: 冬, card_id: 67, name: 星币四, orientation: reversed, number: 68, card_pool: pentacles_14, suit: pentacles}
+                        - {position: 5, position_name: 核心, card_id: 21, name: 世界, orientation: upright, number: 22, card_pool: major_22}
                 四季张数不对:
-                  summary: 不是 4 张，不写库
+                  summary: 不是 5 张，不写库
                   value:
                     code: 1
-                    message: 四季必须提交 4 张牌
+                    message: 四季必须提交 5 张牌
                     error_code: yearly_cards_count
                     data: null
                 四季已固定:
@@ -4527,9 +4531,9 @@ paths:
       operationId: appYearlyGenerate
       summary: 生成年度报告
       description: |
-        必须已抽完十二宫 12 + 四季 4。走 interpret 供应商，按牌面生成报告，不编造。
-        已生成则原样返回。失败可重试，不改已保存的牌面和正逆位。
-        JSON 等完整报告；打字机请用 `/generate/stream`，或本接口加 `Accept: text/event-stream` / `?stream=1`。
+        必须已抽完十二宫 12 + 四季 5。走 interpret 供应商，按牌面生成报告，不编造。已生成的旧四季 4 张报告原样返回。未生成、只抽了 4 张的旧记录不能生成，要先补上核心牌。
+        已生成则原样返回。失败可重试，不改已保存的牌面和正逆位。ready 后用 theme_title、overview_title、theme_body、letter 和牌上的 readings，不要解析 report。
+        JSON 等完整报告；打字机请用 `/generate/stream`，或本接口加 `Accept: text/event-stream` / `?stream=1`。现在的 App 走 JSON 并轮询 GET，不要改去接流式接口。
       parameters:
         - $ref: '#/components/parameters/Authorization'
         - $ref: '#/components/parameters/PathId'
@@ -6648,7 +6652,7 @@ components:
             $ref: '#/components/schemas/YearlyCard'
         domain_cards:
           type: array
-          description: 四季 4 张（春夏秋冬）。未抽为空数组。与 season_cards 同内容。
+          description: 四季 5 张（春夏秋冬核心）。未抽为空数组。与 season_cards 同内容。已生成的旧报告可能仍是 4 张。
           items:
             $ref: '#/components/schemas/YearlyCard'
         season_cards:
@@ -6656,6 +6660,24 @@ components:
           description: domain_cards 的别名。
           items:
             $ref: '#/components/schemas/YearlyCard'
+        season_pools:
+          type: array
+          description: 四季五个独立牌池。App 抽四季前按 numbers 洗牌。
+          items:
+            type: object
+            properties:
+              position:
+                type: integer
+              position_name:
+                type: string
+              card_pool:
+                type: string
+              suit:
+                type: string
+              numbers:
+                type: array
+                items:
+                  type: integer
         intro:
           type: object
           description: 未解锁介绍页的固定文案。pages 为密函、报告内容、三步流程。
@@ -6670,7 +6692,7 @@ components:
         overview_title:
           type: string
           nullable: true
-          description: V1.3 起新报告不再生成总览小标题，此字段为 null。旧报告可能仍有小标题。
+          description: 总览正文上方的阅读标题。V1.14 新报告会生成。旧报告可能为 null。
         theme_body:
           type: string
           nullable: true
@@ -6681,6 +6703,51 @@ components:
           description: 正好 3 个关键词，显示在主题卡上。未生成为 null。
           items:
             type: string
+        mainline_quote:
+          type: string
+          nullable: true
+          description: 总览末尾一句收束。没有则为 null。
+        season_core:
+          type: object
+          nullable: true
+          description: 四季第 5 张核心牌，含牌面和解读，形状同 YearlyCard。与 season_cards 里 position=5 的那张相同。旧四季 4 张报告为 null。
+          properties:
+            position:
+              type: integer
+              description: 固定为 5。
+            position_name:
+              type: string
+              description: 固定为「核心」。
+            position_subtitle:
+              type: string
+              description: 固定为「全年主轴」。
+            name_en:
+              type: string
+              description: 固定为 CORE。
+            core_keyword:
+              type: string
+              description: 2 字节奏词。
+            theme_title:
+              type: string
+            readings:
+              type: array
+              description: 核心正文五段。
+              items:
+                type: string
+        annual_card:
+          type: object
+          nullable: true
+          description: 年度主牌，取自核心牌。点进去四季核心。旧报告为 null。
+          properties:
+            tarot_name:
+              type: string
+              description: 核心牌牌名。
+            orientation:
+              type: string
+              description: upright 或 reversed。
+            card_id:
+              type: integer
+              description: 韦特牌序。
         advice:
           type: array
           nullable: true
@@ -6697,7 +6764,7 @@ components:
               description: 新增。固定为「写给这一年的你」。旧报告可能没有此字段，客户端用这句固定标题即可。
             paragraphs:
               type: array
-              description: 寄语正文。按数组顺序展示，不固定段数。由 letter_content 按换行拆成段。
+              description: 寄语正文。V1.14 新报告只有一段。旧报告可能仍有多段，按数组顺序展示。
               items:
                 type: string
             sign:
@@ -6710,7 +6777,7 @@ components:
         share_blessing:
           type: string
           nullable: true
-          description: 兼容旧报告。新报告把 letter.paragraphs 两段直接拼成一个字符串，中间没有换行。新界面不要用它画信纸，请用 letter.paragraphs。旧报告可能仍是单独一句寄语。
+          description: 兼容旧报告。新报告把 letter.paragraphs 拼成一个字符串，中间没有换行。新界面不要用它画信纸，请用 letter.paragraphs。旧报告可能仍是单独一句寄语。
         energy:
           type: object
           nullable: true
@@ -6718,7 +6785,7 @@ components:
         report:
           type: string
           nullable: true
-          description: 生成结果的原始存储。新报告是 JSON，旧报告仍可能是整段正文。未生成为 null。
+          description: 生成结果的原始存储。新报告是 JSON，旧报告仍可能是整段正文。未生成为 null。界面用 theme_title、overview_title、theme_body、letter 和牌上的 readings，不要解析这段正文。
         report_status:
           type: string
           enum: [pending, generating, ready, failed]
@@ -6758,10 +6825,10 @@ components:
       properties:
         position:
           type: integer
-          description: 位置序号。十二宫 1–12，四季 1–4。
+          description: 位置序号。十二宫 1–12，四季 1–5。
         position_name:
           type: string
-          description: 位置名，十二宫为自我到潜意识，四季为春夏秋冬。
+          description: 位置名，十二宫为自我到潜意识，四季为春夏秋冬核心。
         card_id:
           type: integer
           description: 韦特牌序。
@@ -6774,9 +6841,15 @@ components:
         number:
           type: integer
           description: 客户端 cards 提交时的 1–78 编号。旧的逐张抽牌记录没有此字段。
+        card_pool:
+          type: string
+          description: 十二宫为 full_78。四季为 major_22、wands_14、cups_14、swords_14 或 pentacles_14。
+        suit:
+          type: string
+          description: 仅春夏秋冬。wands / cups / swords / pentacles。前端不要直接展示花学术语。
         summary:
           type: string
-          description: 兼容旧报告。新报告仍返回：十二宫等于 main_reading，四季等于那一段解释。旧报告只有这一句，没有 readings。新界面优先用 readings。报告未生成时没有此字段。
+          description: 兼容旧界面。新报告仍返回，等于 readings 的第一段。旧报告只有这一句，没有 readings。新界面优先用 readings。报告未生成时没有此字段。
         section_label:
           type: string
           description: 新增。仅十二宫，且报告生成后才有。值为「宫位名 + 运势解析」，如「事业运势解析」。四季没有。
@@ -6797,20 +6870,34 @@ components:
           description: 有依据的一句提醒。没有则不返回。不要单独画成固定栏目，有内容时已在 readings 里。
         readings:
           type: array
-          description: 画面正文，按顺序展示。V1.3 依次为 main_reading，以及非空的 opportunity_challenge、action_advice，不固定段数。旧报告十二宫为两段、四季为一段。
+          description: 画面正文，按顺序展示。V1.14 十二宫和核心为正文五段，春夏秋冬为正文七段，段间保留空行；非空的 opportunity_challenge、action_advice 接在后面。旧报告十二宫为两段、四季为一段。
           items:
             type: string
         related_palaces:
           type: array
-          description: 新增。仅四季。和本季有呼应的十二宫编号，范围 1–12。没有则为空或不返回。当前画面不单独展示。
+          description: 仅四季，含核心牌。和本牌有呼应的十二宫编号，范围 1–12。没有则为空或不返回。当前画面不单独展示，也不要据此显示宫位标签。
           items:
             type: integer
+        palace_keywords:
+          type: array
+          description: 仅十二宫。正好 2 个短词，各 3 到 4 字，供牌面下方速览。
+          items:
+            type: string
+        phase_keyword:
+          type: string
+          description: 仅春夏秋冬。2 字阶段词，来自本季牌面。
+        core_keyword:
+          type: string
+          description: 仅核心牌。2 字节奏词。
+        position_subtitle:
+          type: string
+          description: 仅核心牌。固定为「全年主轴」。
         name_en:
           type: string
-          description: 四季英文名 SPRING / SUMMER / AUTUMN / WINTER。画面写成「春 · SPRING」。十二宫没有此字段。
+          description: 四季英文名 SPRING / SUMMER / AUTUMN / WINTER / CORE。画面写成「春 · SPRING」。十二宫没有此字段。
         months:
           type: string
-          description: 四季时间范围，如 1–3月。十二宫没有。当前画面不单独展示月份。
+          description: 四季时间范围，如 1–3月。核心牌没有月份。十二宫没有。
         card_thumbnail:
           type: string
           description: 牌面缩略图 URL。未配置时为内置默认牌背。
@@ -6846,7 +6933,7 @@ components:
             type: integer
         cards:
           type: array
-          description: 抽满后一次提交的完整牌面。十二宫 12 张，四季 4 张。有此字段时以客户端牌面为准。
+          description: 抽满后一次提交的完整牌面。十二宫 12 张，四季 5 张。有此字段时以客户端牌面为准。
           items:
             type: object
             additionalProperties: false
@@ -9268,7 +9355,7 @@ components:
         overview_title:
           type: string
           nullable: true
-          description: V1.3 起新报告不再生成总览小标题，此字段为 null。旧报告可能仍有。
+          description: 总览正文上方的阅读标题。V1.14 新报告会生成。旧报告可能为 null。
         theme_body:
           type: string
           nullable: true
@@ -9286,7 +9373,7 @@ components:
         blessing:
           type: string
           nullable: true
-          description: 兼容旧报告。新报告是两段寄语直接拼接，中间没有换行。信纸请用年度运势接口的 letter.paragraphs。旧报告可能仍是单独一句。
+          description: 兼容旧报告。新报告是寄语各段直接拼接，中间没有换行。信纸请用年度运势接口的 letter.paragraphs。旧报告可能仍是单独一句。
         energy:
           type: object
           nullable: true

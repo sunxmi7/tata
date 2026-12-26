@@ -24,9 +24,202 @@
         "summary": "这一宫宜稳住节奏，再看下一步。",
         "section_label": "自我运势解析",
         "theme_title": "先看清自己再出发",
-        "main_reading": "这一宫宜稳住节奏，再看下一步。",
-        "second_reading": "机会在于把已经看清的事做成一件小事。留意不要只停在感觉上。",
-        "readings": ["这一宫宜稳住节奏，再看下一步。", "机会在于把已经看清的事做成一件小事。留意不要只停在感觉上。"]
+        "palace_keywords": [
+          "看清自己",
+          "稳住节奏"
+        ],
+        "readings": [
+          "这一宫宜稳住节奏，再看下一步。",
+          "先看清自己再出发。这一宫先把眼前的处境看清楚，再决定下一步把力气放在哪里。",
+          "支持你的条件已经在日常里出现，只是还没有被认真用上。先抓住一件能验证的小事。",
+          "容易走偏的地方，是把一时的感觉当成全年结论。停下来核对事实，判断会更稳。",
+          "这一宫不要求一次做完所有改变。把已经看清的部分落到具体安排里，后面的选择会清楚一些。"
+        ],
+        "card_pool": "full_78"
+      },
+      {
+        "position": 2,
+        "position_name": "财富",
+        "card_id": 1,
+        "name": "魔术师",
+        "orientation": "upright",
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。",
+        "section_label": "财富运势解析",
+        "theme_title": "资源要主动组合",
+        "palace_keywords": [
+          "主动组合",
+          "量力而行"
+        ],
+        "readings": [
+          "这一宫宜稳住节奏，再看下一步。",
+          "资源要主动组合。这一宫先把眼前的处境看清楚，再决定下一步把力气放在哪里。",
+          "支持你的条件已经在日常里出现，只是还没有被认真用上。先抓住一件能验证的小事。",
+          "容易走偏的地方，是把一时的感觉当成全年结论。停下来核对事实，判断会更稳。",
+          "这一宫不要求一次做完所有改变。把已经看清的部分落到具体安排里，后面的选择会清楚一些。"
+        ],
+        "card_pool": "full_78"
+      },
+      {
+        "position": 3,
+        "position_name": "沟通",
+        "card_id": 3,
+        "name": "女皇",
+        "orientation": "reversed",
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。",
+        "section_label": "沟通运势解析",
+        "theme_title": "表达比猜测更有用",
+        "palace_keywords": [
+          "把话说清",
+          "留有余地"
+        ],
+        "readings": [
+          "这一宫宜稳住节奏，再看下一步。",
+          "表达比猜测更有用。这一宫先把眼前的处境看清楚，再决定下一步把力气放在哪里。",
+          "支持你的条件已经在日常里出现，只是还没有被认真用上。先抓住一件能验证的小事。",
+          "容易走偏的地方，是把一时的感觉当成全年结论。停下来核对事实，判断会更稳。",
+          "这一宫不要求一次做完所有改变。把已经看清的部分落到具体安排里，后面的选择会清楚一些。"
+        ],
+        "card_pool": "full_78"
+      },
+      {
+        "position": 4,
+        "position_name": "家庭",
+        "card_id": 4,
+        "name": "皇帝",
+        "orientation": "upright",
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。",
+        "section_label": "家庭运势解析",
+        "theme_title": "先把生活根基放稳",
+        "palace_keywords": [
+          "安顿根基",
+          "先顾家里"
+        ],
+        "readings": [
+          "这一宫宜稳住节奏，再看下一步。",
+          "先把生活根基放稳。这一宫先把眼前的处境看清楚，再决定下一步把力气放在哪里。",
+          "支持你的条件已经在日常里出现，只是还没有被认真用上。先抓住一件能验证的小事。",
+          "容易走偏的地方，是把一时的感觉当成全年结论。停下来核对事实，判断会更稳。",
+          "这一宫不要求一次做完所有改变。把已经看清的部分落到具体安排里，后面的选择会清楚一些。"
+        ],
+        "card_pool": "full_78"
+      },
+      {
+        "position": 5,
+        "position_name": "创造",
+        "card_id": 6,
+        "name": "恋人",
+        "orientation": "upright",
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。",
+        "section_label": "创造运势解析",
+        "theme_title": "兴致还在，就可以试",
+        "palace_keywords": [
+          "允许试错",
+          "保留兴致"
+        ],
+        "readings": [
+          "这一宫宜稳住节奏，再看下一步。",
+          "兴致还在，就可以试。这一宫先把眼前的处境看清楚，再决定下一步把力气放在哪里。",
+          "支持你的条件已经在日常里出现，只是还没有被认真用上。先抓住一件能验证的小事。",
+          "容易走偏的地方，是把一时的感觉当成全年结论。停下来核对事实，判断会更稳。",
+          "这一宫不要求一次做完所有改变。把已经看清的部分落到具体安排里，后面的选择会清楚一些。"
+        ],
+        "card_pool": "full_78"
+      },
+      {
+        "position": 6,
+        "position_name": "日常",
+        "card_id": 8,
+        "name": "力量",
+        "orientation": "reversed",
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。",
+        "section_label": "日常运势解析",
+        "theme_title": "日常节奏需要被看见",
+        "palace_keywords": [
+          "排好次序",
+          "别硬撑着"
+        ],
+        "readings": [
+          "这一宫宜稳住节奏，再看下一步。",
+          "日常节奏需要被看见。这一宫先把眼前的处境看清楚，再决定下一步把力气放在哪里。",
+          "支持你的条件已经在日常里出现，只是还没有被认真用上。先抓住一件能验证的小事。",
+          "容易走偏的地方，是把一时的感觉当成全年结论。停下来核对事实，判断会更稳。",
+          "这一宫不要求一次做完所有改变。把已经看清的部分落到具体安排里，后面的选择会清楚一些。"
+        ],
+        "card_pool": "full_78"
+      },
+      {
+        "position": 7,
+        "position_name": "伴侣",
+        "card_id": 9,
+        "name": "隐者",
+        "orientation": "reversed",
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。",
+        "section_label": "伴侣运势解析",
+        "theme_title": "关系里先把期待说清",
+        "palace_keywords": [
+          "说清期待",
+          "守住边界"
+        ],
+        "readings": [
+          "这一宫宜稳住节奏，再看下一步。",
+          "关系里先把期待说清。这一宫先把眼前的处境看清楚，再决定下一步把力气放在哪里。",
+          "支持你的条件已经在日常里出现，只是还没有被认真用上。先抓住一件能验证的小事。",
+          "容易走偏的地方，是把一时的感觉当成全年结论。停下来核对事实，判断会更稳。",
+          "这一宫不要求一次做完所有改变。把已经看清的部分落到具体安排里，后面的选择会清楚一些。"
+        ],
+        "card_pool": "full_78"
+      },
+      {
+        "position": 8,
+        "position_name": "深层",
+        "card_id": 13,
+        "name": "死神",
+        "orientation": "upright",
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。",
+        "section_label": "深层运势解析",
+        "theme_title": "该放下的可以放下",
+        "palace_keywords": [
+          "必要告别",
+          "重新分配"
+        ],
+        "readings": [
+          "这一宫宜稳住节奏，再看下一步。",
+          "该放下的可以放下。这一宫先把眼前的处境看清楚，再决定下一步把力气放在哪里。",
+          "支持你的条件已经在日常里出现，只是还没有被认真用上。先抓住一件能验证的小事。",
+          "容易走偏的地方，是把一时的感觉当成全年结论。停下来核对事实，判断会更稳。",
+          "这一宫不要求一次做完所有改变。把已经看清的部分落到具体安排里，后面的选择会清楚一些。"
+        ],
+        "card_pool": "full_78"
+      },
+      {
+        "position": 9,
+        "position_name": "远行",
+        "card_id": 16,
+        "name": "星星",
+        "orientation": "upright",
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。",
+        "section_label": "远行运势解析",
+        "theme_title": "视野回来之后再走远",
+        "palace_keywords": [
+          "打开视野",
+          "慢慢求证"
+        ],
+        "readings": [
+          "这一宫宜稳住节奏，再看下一步。",
+          "视野回来之后再走远。这一宫先把眼前的处境看清楚，再决定下一步把力气放在哪里。",
+          "支持你的条件已经在日常里出现，只是还没有被认真用上。先抓住一件能验证的小事。",
+          "容易走偏的地方，是把一时的感觉当成全年结论。停下来核对事实，判断会更稳。",
+          "这一宫不要求一次做完所有改变。把已经看清的部分落到具体安排里，后面的选择会清楚一些。"
+        ],
+        "card_pool": "full_78"
       },
       {
         "position": 10,
@@ -35,48 +228,199 @@
         "name": "战车",
         "orientation": "upright",
         "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
-        "summary": "稳中有进，累积将带来更大的突破。"
+        "summary": "稳中有进，累积将带来更大的突破。",
+        "section_label": "事业运势解析",
+        "theme_title": "方向明确就适合推进",
+        "palace_keywords": [
+          "方向明确",
+          "小步推进"
+        ],
+        "readings": [
+          "稳中有进，累积将带来更大的突破。",
+          "方向明确就适合推进。这一宫先把眼前的处境看清楚，再决定下一步把力气放在哪里。",
+          "支持你的条件已经在日常里出现，只是还没有被认真用上。先抓住一件能验证的小事。",
+          "容易走偏的地方，是把一时的感觉当成全年结论。停下来核对事实，判断会更稳。",
+          "这一宫不要求一次做完所有改变。把已经看清的部分落到具体安排里，后面的选择会清楚一些。"
+        ],
+        "card_pool": "full_78"
+      },
+      {
+        "position": 11,
+        "position_name": "社群",
+        "card_id": 19,
+        "name": "太阳",
+        "orientation": "upright",
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。",
+        "section_label": "社群运势解析",
+        "theme_title": "同伴会带来正反馈",
+        "palace_keywords": [
+          "找对同伴",
+          "接住支持"
+        ],
+        "readings": [
+          "这一宫宜稳住节奏，再看下一步。",
+          "同伴会带来正反馈。这一宫先把眼前的处境看清楚，再决定下一步把力气放在哪里。",
+          "支持你的条件已经在日常里出现，只是还没有被认真用上。先抓住一件能验证的小事。",
+          "容易走偏的地方，是把一时的感觉当成全年结论。停下来核对事实，判断会更稳。",
+          "这一宫不要求一次做完所有改变。把已经看清的部分落到具体安排里，后面的选择会清楚一些。"
+        ],
+        "card_pool": "full_78"
+      },
+      {
+        "position": 12,
+        "position_name": "潜意识",
+        "card_id": 18,
+        "name": "月亮",
+        "orientation": "reversed",
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "summary": "这一宫宜稳住节奏，再看下一步。",
+        "section_label": "潜意识运势解析",
+        "theme_title": "把模糊不安摊开看",
+        "palace_keywords": [
+          "摊开不安",
+          "向内看清"
+        ],
+        "readings": [
+          "这一宫宜稳住节奏，再看下一步。",
+          "把模糊不安摊开看。这一宫先把眼前的处境看清楚，再决定下一步把力气放在哪里。",
+          "支持你的条件已经在日常里出现，只是还没有被认真用上。先抓住一件能验证的小事。",
+          "容易走偏的地方，是把一时的感觉当成全年结论。停下来核对事实，判断会更稳。",
+          "这一宫不要求一次做完所有改变。把已经看清的部分落到具体安排里，后面的选择会清楚一些。"
+        ],
+        "card_pool": "full_78"
       }
     ],
     "domain_cards": [
       {
         "position": 1,
         "position_name": "春",
-        "card_id": 17,
-        "name": "审判",
+        "card_id": 22,
+        "name": "权杖王牌",
         "orientation": "upright",
         "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
         "name_en": "SPRING",
         "months": "1–3月",
         "summary": "年初适合定下一个能开始的方向。",
         "theme_title": "先迈出那一步",
-        "main_reading": "年初适合定下一个能开始的方向。",
-        "readings": ["年初适合定下一个能开始的方向。"],
-        "related_palaces": [1]
+        "phase_keyword": "复盘",
+        "readings": [
+          "年初适合定下一个能开始的方向。",
+          "先迈出那一步。这一阶段先看清手里已有的条件，再决定推进还是等待。",
+          "最相关的现实情境，往往出现在已经开始却还没收口的事情上。",
+          "容易误读的细节，是把短暂起伏当成整季定论。先分清哪些只是过程。",
+          "如果按现在的节奏走下去，影响会慢慢显出来，不必急着一次改完。",
+          "可以分辨的走向不止一种。差别在于你是否把已经看清的部分落到行动里。",
+          "季末仍要观察的，是哪些事已经可以放下，哪些还需要再给一点时间。"
+        ],
+        "card_pool": "wands_14",
+        "suit": "wands"
+      },
+      {
+        "position": 2,
+        "position_name": "夏",
+        "card_id": 36,
+        "name": "圣杯王牌",
+        "orientation": "upright",
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "name_en": "SUMMER",
+        "months": "4–6月",
+        "summary": "这一季宜把力气用在已经开始的事上。",
+        "theme_title": "窗口打开时接住",
+        "phase_keyword": "转向",
+        "readings": [
+          "这一季宜把力气用在已经开始的事上。",
+          "窗口打开时接住。这一阶段先看清手里已有的条件，再决定推进还是等待。",
+          "最相关的现实情境，往往出现在已经开始却还没收口的事情上。",
+          "容易误读的细节，是把短暂起伏当成整季定论。先分清哪些只是过程。",
+          "如果按现在的节奏走下去，影响会慢慢显出来，不必急着一次改完。",
+          "可以分辨的走向不止一种。差别在于你是否把已经看清的部分落到行动里。",
+          "季末仍要观察的，是哪些事已经可以放下，哪些还需要再给一点时间。"
+        ],
+        "card_pool": "cups_14",
+        "suit": "cups"
+      },
+      {
+        "position": 3,
+        "position_name": "秋",
+        "card_id": 50,
+        "name": "宝剑王牌",
+        "orientation": "reversed",
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "name_en": "AUTUMN",
+        "months": "7–9月",
+        "summary": "这一季适合看看成果，并做必要调整。",
+        "theme_title": "看见成果再校准",
+        "phase_keyword": "调整",
+        "readings": [
+          "这一季适合看看成果，并做必要调整。",
+          "看见成果再校准。这一阶段先看清手里已有的条件，再决定推进还是等待。",
+          "最相关的现实情境，往往出现在已经开始却还没收口的事情上。",
+          "容易误读的细节，是把短暂起伏当成整季定论。先分清哪些只是过程。",
+          "如果按现在的节奏走下去，影响会慢慢显出来，不必急着一次改完。",
+          "可以分辨的走向不止一种。差别在于你是否把已经看清的部分落到行动里。",
+          "季末仍要观察的，是哪些事已经可以放下，哪些还需要再给一点时间。"
+        ],
+        "card_pool": "swords_14",
+        "suit": "swords"
       },
       {
         "position": 4,
         "position_name": "冬",
-        "card_id": 21,
-        "name": "世界",
+        "card_id": 64,
+        "name": "星币王牌",
         "orientation": "upright",
         "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
         "name_en": "WINTER",
         "months": "10–12月",
-        "summary": "年末适合收束，把这一年慢慢放稳。"
+        "summary": "年末适合收束，把这一年慢慢放稳。",
+        "theme_title": "把这一年慢慢放稳",
+        "phase_keyword": "放稳",
+        "readings": [
+          "年末适合收束，把这一年慢慢放稳。",
+          "把这一年慢慢放稳。这一阶段先看清手里已有的条件，再决定推进还是等待。",
+          "最相关的现实情境，往往出现在已经开始却还没收口的事情上。",
+          "容易误读的细节，是把短暂起伏当成整季定论。先分清哪些只是过程。",
+          "如果按现在的节奏走下去，影响会慢慢显出来，不必急着一次改完。",
+          "可以分辨的走向不止一种。差别在于你是否把已经看清的部分落到行动里。",
+          "季末仍要观察的，是哪些事已经可以放下，哪些还需要再给一点时间。"
+        ],
+        "card_pool": "pentacles_14",
+        "suit": "pentacles"
+      },
+      {
+        "position": 5,
+        "position_name": "核心",
+        "position_subtitle": "全年主轴",
+        "card_id": 11,
+        "name": "正义",
+        "orientation": "upright",
+        "card_thumbnail": "https://dev.tarot.himoou.com/uploads/card-default.png",
+        "name_en": "CORE",
+        "summary": "这一年始终在练习把力气放回真正重要的事。",
+        "theme_title": "先认清贯穿全年的那件事",
+        "core_keyword": "定调",
+        "readings": [
+          "这一年始终在练习把力气放回真正重要的事。",
+          "先认清贯穿全年的那件事。这一阶段先看清手里已有的条件，再决定推进还是等待。",
+          "最相关的现实情境，往往出现在已经开始却还没收口的事情上。",
+          "容易误读的细节，是把短暂起伏当成整季定论。先分清哪些只是过程。",
+          "如果按现在的节奏走下去，影响会慢慢显出来，不必急着一次改完。"
+        ],
+        "card_pool": "major_22"
       }
     ],
     "theme_title": "在变化中，找到平衡",
-    "theme_subtitle": "这一年，你将在观察与等待中，走向更清晰的选择。",
-    "overview_title": "十六张牌，看同一年",
-    "theme_body": "这一年不是单独看某一宫，也不是只看某一个季节。\n先抓住这条主线，再看每一张牌。",
+    "theme_subtitle": "这一年宜在观察与选择之间，慢慢看清自己的方向。",
+    "overview_title": "先看清这一年真正要面对的选择",
+    "theme_body": "这一年，你将在观察与等待中，走向更清晰的选择。",
     "keywords": [
       "平衡",
       "成长",
       "新生"
     ],
-    "summary": "这一年，你将在观察与等待中，走向更清晰的选择。",
-    "blessing": "这一年，你走过许多旅程，也更了解自己。愿你在变化中保持笃定。",
+    "summary": "这一年宜在观察与选择之间，慢慢看清自己的方向。",
+    "blessing": "这一年先看清已经松动的部分，再决定把力气放在哪里。",
     "energy": null,
     "reading_count": 0,
     "top_themes": [],

@@ -147,7 +147,7 @@ POST /api/app/v1/daily
 | `locked` | 去解锁，不要生成 |
 | `profile` | `PUT /yearly-reports/2026/profile`，出生日期、时间、地点必填 |
 | `rhythm` | `POST /yearly-reports/2026/rhythm`，十二宫 12 张 |
-| `domains` | `POST /yearly-reports/2026/domains`，四季 4 张 |
+| `domains` | `POST /yearly-reports/2026/domains`，四季 5 张（春权杖、夏圣杯、秋宝剑、冬星币、核心大阿尔卡纳） |
 | `generate` | 可以生成 |
 | `generating` | 正在生成，轮询 |
 | `ready` | 已完成 |
@@ -168,14 +168,14 @@ GET /api/app/v1/yearly-reports/2026
 
 | `report_status` | App |
 |---|---|
-| `generating` | 继续。`report` 有片段就先显示，同时看 `step=generating` |
-| `ready` | 停止，展示 `report` |
+| `generating` | 继续。这时还没有 `readings`、`letter`，不要把 `report` 当正文画 |
+| `ready` | 停止。用 `theme_title`、`overview_title`、`theme_body`、`letter` 和牌上的 `readings`，不要解析 `report` |
 | `failed` | 停止。展示失败后允许再点生成，还是同一个 `POST .../generate`，不新扣费 |
 | `pending` | 还没开始生成，不要把它当成生成中 |
 
 会员点生成会扣一次额度。已经单独解锁的非会员不再扣这次额度。资料、十二宫或四季没齐时，`code` 为 1，例如「请先填写基本信息」，不要轮询。
 
-已经 `ready` 时再 `POST .../generate`，直接返回全文，不重新生成。
+已经 `ready` 时再 `POST .../generate`，直接返回已生成报告，不重新生成。
 
 ---
 

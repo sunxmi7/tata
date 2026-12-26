@@ -404,7 +404,7 @@
 
 登录。路径 id 是**年份**，测 2026。
 
-顺序：读卖点 → 解锁 → 资料（出生日期/时间/地点）→ 十二宫 12 张 → 四季 4 张 → 生成。
+顺序：读卖点 → 解锁 → 资料（出生日期/时间/地点）→ 十二宫 12 张 → 四季 5 张 → 生成。
 
 - [ ] `GET /api/app/v1/yearly-reports/2026`：未解锁 unlocked=false，step 指向卖点
 - [ ] `POST /api/app/v1/yearly-reports/2026/unlock`：无年卡时，已定价会提示走内购；未定价「年卡未开通，单独购买价格未配置」
@@ -416,9 +416,13 @@
 
 - [ ] 未解锁就填资料应失败；生日不能是未来；缺出生时间或地点应失败
 - [ ] `POST /api/app/v1/yearly-reports/2026/rhythm` `{"mode":"normal"}`：12 张（自我到潜意识）
-- [ ] `POST /api/app/v1/yearly-reports/2026/domains` `{"mode":"normal"}`：4 张，春/夏/秋/冬
+- [ ] `POST /api/app/v1/yearly-reports/2026/domains` `{"mode":"normal"}`：5 张，春/夏/秋/冬/核心，且分别落在权杖、圣杯、宝剑、星币、大阿尔卡纳
+- [ ] 四季仍交 4 张应失败，`message` 为「四季必须提交 5 张牌」
+- [ ] 四季春位提交愚者应失败，`error_code` 为 `yearly_cards_pool`
+- [ ] `GET /api/app/v1/yearly-reports/2026` 返回 `season_pools`
 - [ ] 步序不能跳：没填资料不能抽节奏，没抽节奏不能抽领域
 - [ ] `POST /api/app/v1/yearly-reports/2026/generate`：走 interpret 供应商；没绑模型会失败，不编造正文
+- [ ] 生成完成后 `GET /api/app/v1/yearly-reports/2026`：`season_cards` 为 5 张；有 `overview_title`、`season_core`、`annual_card`；十二宫有 `palace_keywords`；`letter.paragraphs` 只有一段。不要解析 `report`
 
 ---
 
@@ -523,7 +527,7 @@ JSON 示例（1×1 png）：
 
 ## 22. 关于塔塔
 
-版本、分享、检查更新走客户端和静态资源。协议走 `GET /legal`。联系我们走公开接口，不用登录。
+版本、分享、检查更新走客户端和静态资源。协议走 `GET /legal`。商店审核用公开页 `GET /agreement/privacy`。联系我们走公开接口，不用登录。
 
 - [ ] `GET /api/app/v1/launch` 返回 `data.launched`；未配置时为 false
 - [ ] 管理端 `GET /api/admin/v1/app-launch` 返回 `data.launched` 与 `data.can_write`；要用管理端 token
@@ -553,6 +557,7 @@ JSON 示例（1×1 png）：
 - [ ] 连续提交 3 封后，第 4 次 `POST /time-letters` 失败。已提交信件到期仍可拆
 - [ ] `GET /readings` 与 `GET /calendar` 不含这些信件
 - [ ] `GET /legal` 隐私政策写明时光胶囊的保存和送模范围
+- [ ] `GET /agreement/privacy` 返回可阅读的隐私政策网页，默认简体中文
 
 ---
 
