@@ -749,7 +749,7 @@ func (a *App) appAlipayQuery(w http.ResponseWriter, r *http.Request) error {
 		}
 		logAlipay("query", order.uuid, order.outTradeNo, order.skuCode, "", subCode, subMsg, false)
 		if ge != nil {
-			return biz(ge.Error())
+			return biz("支付宝查单失败")
 		}
 		return err
 	}

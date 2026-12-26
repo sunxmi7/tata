@@ -252,6 +252,34 @@ func TestAlipayQueryUnpaidThenCredit(t *testing.T) {
 	}
 }
 
+func TestAlipayQueryGatewayErrorHidesAlipayMessage(t *testing.T) {
+	store, _ := newMergeServer(t)
+	app := testApp(store)
+	app.Alipay = &mockAlipay{
+		ready: true, appID: "app-test", orderStr: "signed-order-str",
+		queryErr: &alipayGatewayError{
+			SubCode: "isv.invalid-signature",
+			SubMsg:  "验签出错，建议检查签名字符串或签名私钥与应用公钥是否匹配",
+		},
+	}
+	ts := httptest.NewServer(app.Handler())
+	t.Cleanup(ts.Close)
+
+	email := fmt.Sprintf("alipay-q-sign-%d@tata.local", time.Now().UnixNano())
+	token := register(t, ts, email)
+	skuCode := insertPricedIAPSKU(t, store, "month_subscription", fmt.Sprintf("test.alipay.qsign.%d", time.Now().UnixNano()), 600, 60)
+	prepay := create(t, ts, token, "/api/app/v1/iap/alipay/prepay", map[string]any{"sku_code": skuCode})
+	orderUUID, _ := prepay["order_uuid"].(string)
+
+	msg, raw := call(t, ts, token, http.MethodPost, "/api/app/v1/iap/alipay/query", map[string]any{"order_uuid": orderUUID})
+	if msg != "支付宝查单失败" {
+		t.Fatalf("query message=%q body=%s", msg, raw)
+	}
+	if strings.Contains(string(raw), "验签出错") || strings.Contains(string(raw), "isv.invalid-signature") {
+		t.Fatalf("leaked alipay error: %s", raw)
+	}
+}
+
 func TestAlipayNotifyRejectsBadAmount(t *testing.T) {
 	store, _ := newMergeServer(t)
 	app := testApp(store)
