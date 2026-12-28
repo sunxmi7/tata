@@ -415,7 +415,12 @@ func (a *App) appSyncOnboarding(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	// 新注册才走引导那一次。老账号换设备：记录不当成引导解读，解读时改扣免费次数。
-	onboard := eligible && !used
+	// 会员走额度池，不当成不能追问的新人引导解读。
+	member, err := hasActiveMembership(r.Context(), a.Store, uid)
+	if err != nil {
+		return err
+	}
+	onboard := eligible && !used && !member
 	var existing int64
 	err = a.Store.QueryRow(r.Context(), `SELECT id FROM readings
 		WHERE deleted_at IS NULL AND type='normal' AND status<>'COMPLETED' AND NOT quota_settled
