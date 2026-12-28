@@ -1597,6 +1597,16 @@ func (a *App) settleTokenUsage(ctx context.Context, bill aiBill, prompt, complet
 		}
 		return
 	}
+	if bill.ReadingID > 0 && (bill.Kind == "interpret" || bill.Kind == "detect" || bill.Kind == "rewrite") {
+		open, oerr := openOnboardReading(ctx, a.Store, bill.ReadingID, bill.UserID)
+		if oerr != nil {
+			log.Printf("token quota: %v", oerr)
+			return
+		}
+		if open {
+			return
+		}
+	}
 	if bill.Kind == "yearly" {
 		yearSub, err := a.hasYearSubscription(ctx, bill.UserID)
 		if err != nil {

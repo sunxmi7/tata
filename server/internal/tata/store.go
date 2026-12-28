@@ -1173,6 +1173,13 @@ WHERE reading_trial_used=FALSE AND (
   EXISTS (SELECT 1 FROM device_experiences d WHERE d.user_id=u.id AND d.consumed)
   OR EXISTS (SELECT 1 FROM quota_charges c WHERE c.user_id=u.id AND c.entitlement='onboard_trial')
 );
+-- 会员解读已经按 play 扣过非引导权益时，去掉误标的新人引导，避免追问被拒。
+UPDATE readings r SET onboard_experience=FALSE
+WHERE r.onboard_experience
+  AND EXISTS (
+    SELECT 1 FROM quota_charges c
+    WHERE c.reading_id=r.id AND c.charge_key='play' AND c.entitlement<>'onboard_trial'
+  );
 ALTER TABLE device_experiences ADD COLUMN IF NOT EXISTS guide_completed BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE device_experiences ADD COLUMN IF NOT EXISTS gender TEXT NOT NULL DEFAULT '';
 ALTER TABLE device_experiences ADD COLUMN IF NOT EXISTS birth_date TEXT NOT NULL DEFAULT '';
@@ -1515,7 +1522,7 @@ COMMENT ON COLUMN app_users.cancelled_at IS '软删除时刻。行和占卜记�
 COMMENT ON TABLE quota_charges IS '单次解读扣费。entitlement=daily_free/invite_reward/admin_grant_free/member_quota/ai_trial/onboard_trial。';
 COMMENT ON TABLE device_experiences IS '设备只决定引导出不出现。第一次查询展示引导并记下 guide_offered，之后即使没建档案、卸载重装，只要 device_id 不变就不再展示。user_id 在登录或完成引导时回填，领取新人解读时写成实际消耗账号。';
 COMMENT ON COLUMN app_users.onboard_trial_eligible IS '仅本次登录新注册的账号为真，才有新人引导那一次免费解读。老账号换设备不再领，改扣免费次数；没有次数则不解读。';
-COMMENT ON COLUMN readings.onboard_experience IS '新人引导那一次解读，只给新注册账号。AI 成功后才扣账号资格，失败不扣。老账号换设备的引导解读不标这个，按普通占卜扣免费次数。';
+COMMENT ON COLUMN readings.onboard_experience IS '新人引导那一次解读，只给新注册且当前不是会员的账号。AI 成功后才扣账号资格，失败不扣。会员普通占卜不标这个。老账号换设备的引导解读不标这个，按普通占卜扣免费次数。';
 COMMENT ON COLUMN readings.device_id IS '登录前的进度按设备保存。登录时把同一设备、尚未归属账号的记录挂到该账号。';
 COMMENT ON TABLE quota_paywall IS '付费墙暂停点。IAP 入账后可 resume。';
 COMMENT ON TABLE quota_use IS '每日免费占用（同一 reading 唯一）。条数受 quota_settings.daily_free_count 限制。并账后写入 daily_free_*。';

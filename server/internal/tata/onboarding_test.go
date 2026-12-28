@@ -1,6 +1,7 @@
 package tata
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"net/http"
@@ -428,6 +429,94 @@ func TestReturningAccountOnboardingChargesFreeCount(t *testing.T) {
 	}
 	if left != 0 {
 		t.Fatalf("admin grant left=%d", left)
+	}
+}
+
+func TestMemberQuickReadingIsNotStarterAndCanFollowup(t *testing.T) {
+	store, ts := newMergeServer(t)
+	token, uid := registerUser(t, ts, store, "memberquick")
+	setMember(t, store, uid, "month")
+	setQuota(t, store, uid, 20)
+	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "最近有什么值得我留意的新机会？", "type": "normal", "source": "preset"})
+	id := asID(reading["id"])
+	var onboard bool
+	if err := store.QueryRow(t.Context(), `SELECT onboard_experience FROM readings WHERE id=$1`, id).Scan(&onboard); err != nil {
+		t.Fatal(err)
+	}
+	if onboard {
+		t.Fatal("member quick reading was marked as starter")
+	}
+	completeReading(t, store, id)
+	if _, err := store.Exec(t.Context(), `INSERT INTO quota_charges(user_id, reading_id, charge_key, entitlement, amount, bucket)
+		VALUES ($1,$2,'play',$3,13,'quota')`, uid, id, entQuota); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Exec(t.Context(), `UPDATE readings SET quota_settled=TRUE WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	msg, raw := call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/followups", id), map[string]any{"text": "再看清楚一点", "continuation": true})
+	if strings.Contains(msg, "新人体验不能追问") {
+		t.Fatalf("member followup blocked as starter: %s %s", msg, raw)
+	}
+}
+
+func TestPaidReadingClearsMisflaggedStarterFollowup(t *testing.T) {
+	store, ts := newMergeServer(t)
+	token, uid := registerUser(t, ts, store, "misflag")
+	reading := create(t, ts, token, "/api/app/v1/readings", map[string]any{"question": "第一次解读", "type": "normal"})
+	id := asID(reading["id"])
+	var onboard bool
+	if err := store.QueryRow(t.Context(), `SELECT onboard_experience FROM readings WHERE id=$1`, id).Scan(&onboard); err != nil {
+		t.Fatal(err)
+	}
+	if !onboard {
+		t.Fatal("new account reading was not a starter reading")
+	}
+	completeReading(t, store, id)
+	if _, err := store.Exec(t.Context(), `INSERT INTO quota_charges(user_id, reading_id, charge_key, entitlement, amount, bucket)
+		VALUES ($1,$2,'play',$3,13,'quota')`, uid, id, entQuota); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&App{Store: store}).consumeOnboardIfReady(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.QueryRow(t.Context(), `SELECT onboard_experience FROM readings WHERE id=$1`, id).Scan(&onboard); err != nil {
+		t.Fatal(err)
+	}
+	if onboard {
+		t.Fatal("paid reading kept the starter flag")
+	}
+	setMember(t, store, uid, "month")
+	msg, raw := call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/followups", id), map[string]any{"text": "再问一句", "continuation": true})
+	if strings.Contains(msg, "新人体验不能追问") {
+		t.Fatalf("paid starter flag still blocked followup: %s %s", msg, raw)
+	}
+}
+
+func TestStarterInterpretDoesNotChargeMemberTokens(t *testing.T) {
+	store, ts := newMergeServer(t)
+	var prev sql.NullInt64
+	if err := store.QueryRow(t.Context(), `SELECT tokens_per_quota FROM quota_settings WHERE id=1`).Scan(&prev); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Exec(context.Background(), `UPDATE quota_settings SET tokens_per_quota=$1 WHERE id=1`, prev)
+	})
+	if _, err := store.Exec(t.Context(), `UPDATE quota_settings SET tokens_per_quota=1000 WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	_, uid := registerUser(t, ts, store, "startertoken")
+	setMember(t, store, uid, "month")
+	setQuota(t, store, uid, 10)
+	var readingID int64
+	if err := store.QueryRow(t.Context(), `INSERT INTO readings(user_id, type, status, onboard_experience)
+		VALUES ($1,'normal','CARDS_FIXED',TRUE) RETURNING id`, uid).Scan(&readingID); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Store: store}
+	app.settleTokenUsage(t.Context(), aiBill{UserID: uid, ReadingID: readingID, Kind: "interpret", ChargeKey: chargeKeyPlay}, 1500, 500, 2000)
+	if quotaOf(t, store, uid) != 10 {
+		t.Fatalf("starter reading charged member tokens, balance=%d", quotaOf(t, store, uid))
 	}
 }
 

@@ -1020,11 +1020,19 @@ func (a *App) prepareOnboard(ctx context.Context, tx Tx, uid int64, kind, device
 		return false, nil
 	}
 	if uid > 0 {
-		var used bool
-		if err := tx.QueryRow(ctx, `SELECT reading_trial_used FROM app_users WHERE id=$1 FOR UPDATE`, uid).Scan(&used); err != nil {
+		var used, eligible bool
+		if err := tx.QueryRow(ctx, `SELECT reading_trial_used, onboard_trial_eligible FROM app_users WHERE id=$1 FOR UPDATE`, uid).Scan(&used, &eligible); err != nil {
 			return false, err
 		}
-		if used {
+		if used || !eligible {
+			return false, nil
+		}
+		member, err := hasActiveMembership(ctx, tx, uid)
+		if err != nil {
+			return false, err
+		}
+		// 会员走额度池，不当成不能追问的新人引导解读。
+		if member {
 			return false, nil
 		}
 		var open int
@@ -1072,6 +1080,18 @@ func (a *App) consumeOnboardIfReady(ctx context.Context, readingID int64) error 
 	var status string
 	err := a.Store.QueryRow(ctx, `SELECT user_id, onboard_experience, status FROM readings WHERE id=$1`, readingID).Scan(&uid, &onboard, &status)
 	if err != nil || !onboard || !uid.Valid || status != "COMPLETED" {
+		return err
+	}
+	already, ent, err := playAlready(ctx, a.Store, readingID)
+	if err != nil {
+		return err
+	}
+	if already && ent == entOnboard {
+		return nil
+	}
+	// 会员 token 已经按 play 扣过额度时，这条是付费解读，不能再写成 onboard_trial。
+	if already && ent != "" && ent != entOnboard {
+		_, err := a.Store.Exec(ctx, `UPDATE readings SET onboard_experience=FALSE, updated_at=now() WHERE id=$1`, readingID)
 		return err
 	}
 	tx, err := a.Store.Begin(ctx)

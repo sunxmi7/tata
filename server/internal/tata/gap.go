@@ -523,7 +523,14 @@ func rejectFreeFollowup(ctx context.Context, q *Store, uid, readingID int64, kin
 		return err
 	}
 	if onboard {
-		return biz("新人体验不能追问")
+		already, ent, err := playAlready(ctx, q, readingID)
+		if err != nil {
+			return err
+		}
+		// 已经按会员或其他付费权益扣过的记录，按普通占卜追问。
+		if !already || ent == "" || ent == entOnboard {
+			return biz("新人体验不能追问")
+		}
 	}
 	switch kind {
 	case "tarotist":
