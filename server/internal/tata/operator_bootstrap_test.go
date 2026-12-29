@@ -163,14 +163,34 @@ func TestSecureOperatorsRetiresLegacyDefaults(t *testing.T) {
 	if msg, _ := call(t, ts, old["accessToken"].(string), http.MethodGet, "/api/admin/v1/user/info", nil); msg != "401" {
 		t.Fatal("old access token still works")
 	}
-	if got := operatorLogin(t, ts, "admin", boot); int64(got["id"].(float64)) != adminID {
-		t.Fatalf("expected the same admin row, got %v", got["id"])
+	if got := operatorLogin(t, ts, "admin", boot); int64(got["id"].(float64)) == adminID {
+		t.Fatal("restored admin reused the retired operator id")
+	}
+	var oldDisabled bool
+	if err := app.Store.QueryRow(ctx, `SELECT disabled FROM operators WHERE id=$1`, adminID).Scan(&oldDisabled); err != nil || !oldDisabled {
+		t.Fatalf("retired admin row: disabled=%v err=%v", oldDisabled, err)
 	}
 	operatorLoginFails(t, ts, "readonly", "readonly123")
 
 	// 已有可用管理员时，配置不会覆盖密码。
 	if err := app.SecureOperators(ctx, "another-bootstrap-pass"); err != nil {
 		t.Fatal(err)
+	}
+	operatorLogin(t, ts, "admin", boot)
+}
+
+func TestSecureOperatorsOldTokenStaysDeadWithoutSessions(t *testing.T) {
+	app, ts := isolatedOperatorApp(t)
+	app.KV = nil
+	ctx := t.Context()
+	addTestOperator(t, app.Store, "admin", "admin123", "admin")
+	old := operatorLogin(t, ts, "admin", "admin123")
+	const boot = "bootstrap-pass-for-test"
+	if err := app.SecureOperators(ctx, boot); err != nil {
+		t.Fatal(err)
+	}
+	if msg, _ := call(t, ts, old["accessToken"].(string), http.MethodGet, "/api/admin/v1/user/info", nil); msg != "401" {
+		t.Fatalf("old access token without session store: %q", msg)
 	}
 	operatorLogin(t, ts, "admin", boot)
 }

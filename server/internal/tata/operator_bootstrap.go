@@ -56,16 +56,33 @@ func (a *App) SecureOperators(ctx context.Context, bootstrapPassword string) err
 	if err != nil {
 		return err
 	}
-	tag, err := a.Store.Exec(ctx, `
-INSERT INTO operators(username, password_hash, role) VALUES ('admin', $1, 'admin')
-ON CONFLICT (username) DO UPDATE SET password_hash=EXCLUDED.password_hash, disabled=false
-WHERE operators.password_hash=$2 AND operators.role='admin'`, string(hash), retiredPasswordHash)
+	// 旧行保持停用，另建一行 admin。访问令牌只认操作员 id，
+	// 旧令牌即使没被 Redis 清掉，也会因为旧行已停用而被拒绝。
+	tx, err := a.Store.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
+	defer tx.Rollback(ctx)
+	var oldID int64
+	var oldHash, oldRole string
+	err = tx.QueryRow(ctx, `SELECT id, password_hash, role FROM operators WHERE username='admin' FOR UPDATE`).Scan(&oldID, &oldHash, &oldRole)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return err
+	case oldHash == retiredPasswordHash && oldRole == "admin":
+		if _, err := tx.Exec(ctx, `UPDATE operators SET username='retired-admin-' || id::text, disabled=true WHERE id=$1`, oldID); err != nil {
+			return err
+		}
+	default:
 		log.Printf("operators: admin 账号已存在且不是旧默认账号，未应用 admin.bootstrapPassword")
 		return nil
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO operators(username, password_hash, role) VALUES ('admin', $1, 'admin')`, string(hash)); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
 	}
 	log.Printf("operators: 已用 admin.bootstrapPassword 启用 admin 账号")
 	return nil

@@ -75,4 +75,4 @@ App 和后台是同一个 Go 二进制。管理端是静态文件，由线上 Ng
 5. 安卓下载先改 Nginx：把 `scripts/nginx-android-download.conf` 里的片段放进对应站点。正式回源端口看正式 `config.yaml` 的 `server.address`（当前是 `:6666`）。`/_android_pkg/` 的 `alias` 要指到该环境的 `server/uploads/`。
 6. 正式 `config.yaml` 补上 `server.clientMaxBodySize: "384MB"`、`server.readTimeout: "10m"`、`server.writeTimeout: "0"`。`upload.accelPrefix` 先留空，Go 会自己传文件并支持断点续传。
 7. Nginx reload 且 `/_android_pkg/` 已生效后，再把 `upload.accelPrefix` 改成 `/_android_pkg` 并重启正式 Go 进程。这一步之后由 Nginx 直接发安装包。
-8. 发布前在正式 `config.yaml` 加上 `admin.bootstrapPassword`（至少 12 个字符，最多 72 字节）。启动时仍在使用旧默认密码的 `admin`、`readonly` 会被停用，会话失效。没有可用管理员时，用这个密码创建或恢复 `admin`；不填则管理端暂时无法登录，App 接口照常。已改过密码的账号不受影响。需要只读账号时，登录后重新创建。
+8. 发布前在正式 `config.yaml` 加上 `admin.bootstrapPassword`（至少 12 个字符，最多 72 字节）。启动时仍在使用旧默认密码的 `admin`、`readonly` 会被停用，会话失效。没有可用管理员时，用这个密码新建 `admin`；原来那行旧默认账号保持停用，已经签发的旧令牌不能再用。不填则管理端暂时无法登录，App 接口照常。已改过密码的账号不受影响。需要只读账号时，登录后重新创建。
