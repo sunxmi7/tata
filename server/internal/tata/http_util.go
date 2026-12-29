@@ -3,6 +3,7 @@ package tata
 import (
 	"context"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -93,6 +94,9 @@ type App struct {
 	// 邀请奖励。启动时从 config invite 读入；0 表示未配置，按默认 3 次、5 人。
 	InviteRewardAmount int
 	InviteMaxPeople    int
+
+	// appleJWSRoots 仅测试注入；nil 时使用内置 Apple 根证书。
+	appleJWSRoots *x509.CertPool
 
 	jobsOnce sync.Once
 	jobsHub  *jobHub

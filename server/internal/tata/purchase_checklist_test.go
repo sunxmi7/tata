@@ -211,7 +211,8 @@ func TestMembershipPurchasesQueueInOrder(t *testing.T) {
 }
 
 func TestYearPassFollowsMembership(t *testing.T) {
-	store, ts := newMergeServer(t)
+	store, app, ts := newMergeApp(t)
+	enableTestAppleNotifications(app)
 	token, uid := registerUser(t, ts, store, "yearpass")
 	original := fmt.Sprintf("orig-year-%d", time.Now().UnixNano())
 	monthTxn := "m-" + original
@@ -267,15 +268,16 @@ func TestYearPassFollowsMembership(t *testing.T) {
 		"notificationType": "EXPIRED",
 		"notificationUUID": "exp-1",
 		"data": map[string]any{
+			"bundleId":    testAppleBundle,
 			"environment": "Sandbox",
-			"signedTransactionInfo": fakeSignedTxn(t, map[string]any{
+			"signedTransactionInfo": signedAppleJWS(t, map[string]any{
 				"transactionId": yearTxn, "originalTransactionId": original,
-				"productId": "tarot.himoou.member.year", "environment": "Sandbox",
+				"productId": "tarot.himoou.member.year", "bundleId": testAppleBundle, "environment": "Sandbox",
 				"expiresDate": time.Now().Add(-time.Hour).UnixMilli(),
 			}),
 		},
 	}
-	note := create(t, ts, "", "/api/app/v1/apple/notifications", map[string]any{"signedPayload": fakeSignedTxn(t, payload)})
+	note := create(t, ts, "", "/api/app/v1/apple/notifications", map[string]any{"signedPayload": signedAppleJWS(t, payload)})
 	if note["action"] != "expired" {
 		t.Fatalf("expire: %#v", note)
 	}
@@ -300,7 +302,8 @@ func TestYearPassFollowsMembership(t *testing.T) {
 }
 
 func TestAppleMonthRefundLeavesUpgradedYear(t *testing.T) {
-	store, ts := newMergeServer(t)
+	store, app, ts := newMergeApp(t)
+	enableTestAppleNotifications(app)
 	token, uid := registerUser(t, ts, store, "iosupgrade")
 	original := fmt.Sprintf("orig-up-%d", time.Now().UnixNano())
 	monthTxn := "m-" + original
@@ -321,14 +324,15 @@ func TestAppleMonthRefundLeavesUpgradedYear(t *testing.T) {
 			"notificationType": "REFUND",
 			"notificationUUID": uuid,
 			"data": map[string]any{
+				"bundleId":    testAppleBundle,
 				"environment": "Sandbox",
-				"signedTransactionInfo": fakeSignedTxn(t, map[string]any{
+				"signedTransactionInfo": signedAppleJWS(t, map[string]any{
 					"transactionId": txn, "originalTransactionId": original,
-					"productId": "tarot.himoou.member.year", "environment": "Sandbox",
+					"productId": "tarot.himoou.member.year", "bundleId": testAppleBundle, "environment": "Sandbox",
 				}),
 			},
 		}
-		return create(t, ts, "", "/api/app/v1/apple/notifications", map[string]any{"signedPayload": fakeSignedTxn(t, payload)})
+		return create(t, ts, "", "/api/app/v1/apple/notifications", map[string]any{"signedPayload": signedAppleJWS(t, payload)})
 	}
 	if note := refund(monthTxn, "refund-month"); note["action"] != "refunded" {
 		t.Fatalf("month refund: %#v", note)
@@ -387,7 +391,8 @@ func TestYearlyReportYearIsFrozenAtCreate(t *testing.T) {
 }
 
 func TestLateCreditUsesCreateOrderDeckAndYear(t *testing.T) {
-	store, ts := newMergeServer(t)
+	store, app, ts := newMergeApp(t)
+	enableTestAppleNotifications(app)
 	token, uid := registerUser(t, ts, store, "latecredit")
 	order := create(t, ts, token, "/api/app/v1/iap/orders", map[string]any{
 		"sku_code": "unlock_yearly", "report_year": 2024,
@@ -399,15 +404,16 @@ func TestLateCreditUsesCreateOrderDeckAndYear(t *testing.T) {
 		"notificationType": "SUBSCRIBED",
 		"notificationUUID": "late-1",
 		"data": map[string]any{
+			"bundleId":    testAppleBundle,
 			"environment": "Sandbox",
-			"signedTransactionInfo": fakeSignedTxn(t, map[string]any{
+			"signedTransactionInfo": signedAppleJWS(t, map[string]any{
 				"transactionId": txn, "originalTransactionId": txn,
-				"productId": product, "environment": "Sandbox",
+				"productId": product, "bundleId": testAppleBundle, "environment": "Sandbox",
 				"appAccountToken": uuid,
 			}),
 		},
 	}
-	note := create(t, ts, "", "/api/app/v1/apple/notifications", map[string]any{"signedPayload": fakeSignedTxn(t, payload)})
+	note := create(t, ts, "", "/api/app/v1/apple/notifications", map[string]any{"signedPayload": signedAppleJWS(t, payload)})
 	if note["action"] != "fulfilled" {
 		t.Fatalf("late credit: %#v", note)
 	}
@@ -415,7 +421,7 @@ func TestLateCreditUsesCreateOrderDeckAndYear(t *testing.T) {
 	if err := store.QueryRow(t.Context(), `SELECT unlocked FROM yearly_reports WHERE user_id=$1 AND year=2024`, uid).Scan(&unlocked); err != nil || !unlocked {
 		t.Fatalf("late year err=%v unlocked=%v", err, unlocked)
 	}
-	again := create(t, ts, "", "/api/app/v1/apple/notifications", map[string]any{"signedPayload": fakeSignedTxn(t, payload)})
+	again := create(t, ts, "", "/api/app/v1/apple/notifications", map[string]any{"signedPayload": signedAppleJWS(t, payload)})
 	snap, _ := again["order"].(map[string]any)
 	if snap["grant_result"] != "already_processed" {
 		t.Fatalf("repeat notify: %#v", again)

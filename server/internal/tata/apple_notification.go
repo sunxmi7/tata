@@ -12,7 +12,8 @@ import (
 )
 
 // Apple Server Notifications V2（公开回调，无 Bearer）。
-// 验签：生产应校验 JWS；一期先解析 payload，并在配置 Ready 时校验 bundleId。
+// 验签：signedPayload 与 signedTransactionInfo 都必须通过 Apple 根证书验签；
+// 带交易的通知还要求 bundleId 与 apple.iap.bundleId 一致，且环境被允许。
 // 退款/续订与权益对齐；幂等依赖 transactionId。
 
 type appleNotificationBody struct {
@@ -40,20 +41,13 @@ func (a *App) appleIAPNotifications(w http.ResponseWriter, r *http.Request) erro
 	if err := json.Unmarshal(raw, &req); err != nil || strings.TrimSpace(req.SignedPayload) == "" {
 		return biz("通知体无效")
 	}
-	payloadBytes, err := decodeJWSPayload(req.SignedPayload)
+	payloadBytes, err := a.verifyAppleJWS(req.SignedPayload)
 	if err != nil {
 		return biz("通知验签失败")
 	}
 	var note appleNotificationPayload
 	if err := json.Unmarshal(payloadBytes, &note); err != nil {
 		return biz("通知内容无效")
-	}
-	if a.AppleStore != nil && a.AppleStore.Ready() {
-		want := a.AppleStore.BundleID()
-		got := strings.TrimSpace(note.Data.BundleID)
-		if want != "" && got != "" && want != got {
-			return biz("通知 Bundle ID 不匹配")
-		}
 	}
 	if strings.TrimSpace(note.Data.SignedTransactionInfo) == "" {
 		// TEST 通知等无交易体：确认可达即可
@@ -64,12 +58,27 @@ func (a *App) appleIAPNotifications(w http.ResponseWriter, r *http.Request) erro
 		})
 		return nil
 	}
-	txn, err := decodeAppleSignedTransaction(note.Data.SignedTransactionInfo)
+	// Apple 用同一套证书为所有开发者签名，验签之外还必须绑定本应用与环境。
+	bundleID := ""
+	if a.AppleStore != nil {
+		bundleID = a.AppleStore.BundleID()
+	}
+	if bundleID == "" {
+		return biz("苹果 IAP 未配置")
+	}
+	if err := a.checkAppleNotificationScope(bundleID, note.Data.BundleID, note.Data.Environment); err != nil {
+		return err
+	}
+	txnBytes, err := a.verifyAppleJWS(note.Data.SignedTransactionInfo)
+	if err != nil {
+		return biz("通知验签失败")
+	}
+	txn, err := parseAppleTransaction(txnBytes)
 	if err != nil {
 		return err
 	}
-	if env := strings.TrimSpace(note.Data.Environment); env != "" {
-		txn.Environment = env
+	if err := a.checkAppleNotificationScope(bundleID, txn.BundleID, txn.Environment); err != nil {
+		return err
 	}
 	result, err := a.handleAppleNotification(r.Context(), note.NotificationType, note.Subtype, txn)
 	if err != nil {
@@ -79,6 +88,23 @@ func (a *App) appleIAPNotifications(w http.ResponseWriter, r *http.Request) erro
 	return nil
 }
 
+// checkAppleNotificationScope 的环境规则与 appleStoreHosts 一致：preferSandbox=false 时只接受 Production。
+func (a *App) checkAppleNotificationScope(wantBundle, bundleID, env string) error {
+	if strings.TrimSpace(bundleID) != wantBundle {
+		return biz("通知 Bundle ID 不匹配")
+	}
+	switch strings.TrimSpace(env) {
+	case iapEnvProduction:
+		return nil
+	case iapEnvSandbox:
+		if a.AppleStore.PreferSandbox() {
+			return nil
+		}
+	}
+	return biz("通知环境不匹配")
+}
+
+// handleAppleNotification 只接受 appleIAPNotifications 验签并核对过的交易。
 func (a *App) handleAppleNotification(ctx context.Context, nType, subtype string, txn *appleStoreTxn) (map[string]any, error) {
 	nType = strings.ToUpper(strings.TrimSpace(nType))
 	out := map[string]any{
