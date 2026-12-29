@@ -139,7 +139,7 @@ func TestOccupiedIdentityDoesNotMoveDailyOrSubscription(t *testing.T) {
 }
 
 func TestBindConflictDoesNotSilentlyMerge(t *testing.T) {
-	store, ts := newMergeServer(t)
+	store, app, ts := newMergeApp(t)
 	stamp := time.Now().UnixNano()
 	cases := []struct {
 		kind  string
@@ -178,7 +178,7 @@ func TestBindConflictDoesNotSilentlyMerge(t *testing.T) {
 		if err := store.QueryRow(t.Context(), `INSERT INTO app_users(wechat_openid) VALUES ($1) RETURNING id`, wechatA).Scan(&idA); err != nil {
 			t.Fatal(err)
 		}
-		tokenA, err := (&App{Store: store, JWTSecret: []byte("test-secret")}).signAccess("app", idA, "")
+		tokenA, err := app.signAccess("app", idA, "")
 		if err != nil {
 			t.Fatal(err)
 		}

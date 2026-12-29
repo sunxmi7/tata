@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"context"
+	"errors"
+	"os"
 	"strings"
 
 	"github.com/gogf/gf/v2/frame/g"
@@ -10,16 +12,45 @@ import (
 	"tata/server/internal/tata"
 )
 
+const (
+	jwtSecretEnv = "TATA_JWT_SECRET"
+	// legacyJWTSecret 是曾经写死在代码里的签名密钥，已公开，禁止再使用。
+	legacyJWTSecret = "tata-demo-jwt-secret-change-me"
+	minJWTSecretLen = 32
+)
+
+// loadJWTSecret 读取访问令牌的 HS256 签名密钥。环境变量优先，其次是配置文件 jwt.secret。
+// 没有可用密钥时返回错误，服务拒绝启动。
+func loadJWTSecret(fromConfig string) ([]byte, error) {
+	secret := strings.TrimSpace(os.Getenv(jwtSecretEnv))
+	if secret == "" {
+		secret = strings.TrimSpace(fromConfig)
+	}
+	switch {
+	case secret == "":
+		return nil, errors.New("缺少 JWT 签名密钥：请设置环境变量 " + jwtSecretEnv + " 或配置 jwt.secret（可用 openssl rand -hex 32 生成）")
+	case secret == legacyJWTSecret:
+		return nil, errors.New("JWT 签名密钥不能使用已公开的旧密钥，请重新生成")
+	case len(secret) < minJWTSecretLen:
+		return nil, errors.New("JWT 签名密钥至少需要 32 字节（可用 openssl rand -hex 32 生成）")
+	}
+	return []byte(secret), nil
+}
+
 var Main = gcmd.Command{
 	Name:  "tata",
 	Usage: "tata",
 	Brief: "塔塔后端，GoFrame + Eino",
 	Func: func(ctx context.Context, parser *gcmd.Parser) (err error) {
+		jwtSecret, err := loadJWTSecret(g.Cfg().MustGet(ctx, "jwt.secret").String())
+		if err != nil {
+			return err
+		}
 		store, err := tata.Open(ctx, "", []byte("0123456789abcdef0123456789abcdef"))
 		if err != nil {
 			return err
 		}
-		app := &tata.App{Store: store, JWTSecret: []byte("tata-demo-jwt-secret-change-me")}
+		app := &tata.App{Store: store, JWTSecret: jwtSecret}
 		signSecret := strings.TrimSpace(g.Cfg().MustGet(ctx, "upload.cardSignSecret").String())
 		if signSecret == "" {
 			signSecret = string(app.JWTSecret)

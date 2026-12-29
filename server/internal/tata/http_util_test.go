@@ -58,9 +58,8 @@ func TestSessionDropRejectsToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+old)
-	sub, _, err = a.parseAccess(req, "app")
-	if err != nil || sub != 7 {
-		t.Fatalf("legacy token: %v sub=%d", err, sub)
+	if _, _, err := a.parseAccess(req, "app"); err == nil {
+		t.Fatal("legacy token without jti should be rejected when KV is available")
 	}
 }
 
