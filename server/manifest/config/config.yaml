@@ -75,7 +75,7 @@ apple:
     # 旧 verifyReceipt（恢复购买过渡，对齐 lumi）；一期主路径仍为 Server API
     sharedSecret: ""
     excludeOldTransactions: true
-    realVerify: true      # 生产建议 true；未配齐密钥时不会生效
+    realVerify: true      # 须为 true 且密钥齐全才能验单；否则拒绝验单
     preferSandbox: false  # 沙箱联调改为 true（优先 api.storekit-sandbox.itunes.apple.com）
     # products: lumi 已废弃；tata 以 iap_skus.app_store_product_id 为准，不在此写死
 

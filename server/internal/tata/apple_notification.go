@@ -73,6 +73,12 @@ func (a *App) appleIAPNotifications(w http.ResponseWriter, r *http.Request) erro
 	}
 	result, err := a.handleAppleNotification(r.Context(), note.NotificationType, note.Subtype, txn)
 	if err != nil {
+		// 苹果只在非 2xx 时重投。回查交易暂时失败要回 503，避免丢掉续订。
+		var be *bizError
+		if errors.As(err, &be) && (be.code == "apple_not_found" || be.code == "apple_retryable") {
+			writeErrCodeLang(w, r.Context(), http.StatusServiceUnavailable, be.code, be.msg)
+			return nil
+		}
 		return err
 	}
 	writeOK(w, result)

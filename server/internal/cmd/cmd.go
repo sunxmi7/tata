@@ -142,10 +142,10 @@ var Main = gcmd.Command{
 			if app.AppleStore.RealVerifyEnabled() {
 				g.Log().Info(ctx, "apple iap real verify enabled")
 			} else {
-				g.Log().Info(ctx, "apple iap credentials present but realVerify=false (local mapping)")
+				g.Log().Warning(ctx, "apple iap credentials present but realVerify=false; iap verify rejected")
 			}
 		} else {
-			g.Log().Info(ctx, "apple iap server api disabled (unconfigured); local mapping only")
+			g.Log().Info(ctx, "apple iap server api disabled (unconfigured); iap verify rejected")
 		}
 		app.Alipay = tata.NewAlipayClient(tata.AlipayConfig{
 			Enabled:                     g.Cfg().MustGet(ctx, "alipay.enabled").Bool(),

@@ -245,6 +245,7 @@ func newMergeApp(t *testing.T) (*Store, *App, *httptest.Server) {
 	}
 	protectLiveAIConfig(t, store)
 	app := testApp(store)
+	app.AppleStore = newFixtureAppleStore()
 	ts := httptest.NewServer(app.Handler())
 	rememberTestApp(ts.URL, app, t)
 	t.Cleanup(ts.Close)
