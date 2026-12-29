@@ -1,9 +1,12 @@
 package tata
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -66,6 +69,20 @@ func assertNoIAPCredit(t *testing.T, store *Store, uid int64) {
 	}
 }
 
+func postAppleNotification(t *testing.T, ts *httptest.Server, body any) int {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.Post(ts.URL+"/api/app/v1/apple/notifications", "application/json", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	return res.StatusCode
+}
+
 func fixtureNotification(t *testing.T, nType string, txn map[string]any) map[string]any {
 	t.Helper()
 	return map[string]any{"signedPayload": fakeSignedTxn(t, map[string]any{
@@ -96,6 +113,7 @@ func TestIAPRejectsPurchasesWithoutStoreVerification(t *testing.T) {
 		{"no client", "app_store", appleProduct, "苹果 IAP 未配置", nil},
 		{"default config", "app_store", appleProduct, "苹果 IAP 未配置", NewAppleStoreClient(AppleIAPConfig{RealVerify: true})},
 		{"realVerify off", "app_store", appleProduct, "苹果 IAP 未配置", NewAppleStoreClient(creds)},
+		{"invalid key", "app_store", appleProduct, "苹果 IAP 私钥无效", NewAppleStoreClient(func() AppleIAPConfig { c := creds; c.RealVerify = true; return c }())},
 		{"play", "play", playProduct, "暂不支持 Play 验单", nil},
 		{"play with apple on", "play", playProduct, "暂不支持 Play 验单", newFixtureAppleStore()},
 	}
@@ -118,8 +136,8 @@ func TestIAPRejectsPurchasesWithoutStoreVerification(t *testing.T) {
 					"transactionId": txn, "productId": c.product,
 					"appAccountToken": order["order_uuid"], "expiresDate": expires.UnixMilli(),
 				})
-				if msg, _ := call(t, ts, "", http.MethodPost, "/api/app/v1/apple/notifications", note); msg != c.want {
-					t.Fatalf("notification: got %q want %q", msg, c.want)
+				if status := postAppleNotification(t, ts, note); status != http.StatusServiceUnavailable {
+					t.Fatalf("notification status %d want 503", status)
 				}
 			}
 			assertNoIAPCredit(t, store, uid)
@@ -143,8 +161,14 @@ func TestIAPIgnoresClientAndNotificationClaims(t *testing.T) {
 
 	// A notification for a transaction Apple does not know credits nothing.
 	app.AppleStore = &mockAppleStore{real: true}
-	if msg, _ := call(t, ts, "", http.MethodPost, "/api/app/v1/apple/notifications", note); msg != "苹果交易不存在" {
-		t.Fatalf("unknown notification: %q", msg)
+	if status := postAppleNotification(t, ts, note); status != http.StatusServiceUnavailable {
+		t.Fatalf("unknown notification status %d want 503", status)
+	}
+
+	// Config that cannot verify must not acknowledge the notification.
+	app.AppleStore = nil
+	if status := postAppleNotification(t, ts, note); status != http.StatusServiceUnavailable {
+		t.Fatalf("unconfigured notification status %d want 503", status)
 	}
 
 	// A real transaction that belongs to nobody cannot be claimed through a forged token.

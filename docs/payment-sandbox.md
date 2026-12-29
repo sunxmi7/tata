@@ -65,7 +65,7 @@
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/api/app/v1/apple/notifications` | ASN V2 `signedPayload`。订阅、续订等入账类通知会回查 Server API，以苹果返回为准；回查暂时失败返回 HTTP 503，等待苹果重投 |
+| POST | `/api/app/v1/apple/notifications` | ASN V2 `signedPayload`。订阅、续订等入账类通知会回查 Server API，以苹果返回为准；回查失败或验单暂时不可用时返回 HTTP 503，等待苹果重投 |
 | POST | `/api/app/v1/payment/alipay/notify` | 表单通知；成功回纯文本 `success` |
 
 ## Sandbox 验收建议
