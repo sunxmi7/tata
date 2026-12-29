@@ -19,7 +19,7 @@ func TestAcceptance(t *testing.T) {
 	if dsn == "" {
 		dsn = "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable"
 	}
-	store, err := Open(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
+	store, err := openTestStore(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,8 +31,8 @@ func TestAcceptance(t *testing.T) {
 	ts := httptest.NewServer(app.Handler())
 	defer ts.Close()
 
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
-	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": "readonly123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
+	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": testReadonlyPassword})
 	codes := get(t, ts, ro.access, "/api/admin/v1/auth/codes")
 	if strings.Contains(string(codes), "write") {
 		t.Fatal("readonly has write code")

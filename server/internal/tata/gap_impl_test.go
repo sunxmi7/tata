@@ -478,7 +478,7 @@ func TestPublicIDStableAndEmailFallback(t *testing.T) {
 
 func TestSpreadRecommended(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	token, _ := registerUser(t, ts, store, "spredrec")
 	_ = ensureTimeFlow(t, store)
 	t.Cleanup(func() {
@@ -587,7 +587,7 @@ func recommendHas(t *testing.T, payload map[string]any, name string) bool {
 
 func TestAdminExploreThemeFields(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	name := fmt.Sprintf("探索主题表单%d", time.Now().UnixNano())
 	key := fmt.Sprintf("theme_%d", time.Now().UnixNano())
 	created := create(t, ts, admin.access, "/api/admin/v1/spreads", map[string]any{
@@ -626,7 +626,7 @@ func TestAdminExploreThemeFields(t *testing.T) {
 
 func TestAdminSpreadQuickQuestions(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	token := register(t, ts, fmt.Sprintf("qq_%d@example.com", time.Now().UnixNano()))
 
 	var yesID int64
@@ -1065,7 +1065,7 @@ func timeFlowSpreadID(t *testing.T, ts *httptest.Server, token string) float64 {
 
 func timeFlowSpread(t *testing.T, ts *httptest.Server, token string) (float64, []any) {
 	t.Helper()
-	spreads := list(t, ts, login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"}).access, "/api/admin/v1/spreads")
+	spreads := list(t, ts, login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword}).access, "/api/admin/v1/spreads")
 	for _, s := range spreads {
 		if s["name"] == "时间流" {
 			return s["id"].(float64), s["positions"].([]any)
@@ -1090,7 +1090,7 @@ func messageList(t *testing.T, body map[string]any) []map[string]any {
 
 func TestConventionalFlowCoversEveryType(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	vendor := create(t, ts, admin.access, "/api/admin/v1/vendors", map[string]any{
 		"name": "常规流程", "base_url": ts.URL + "/demo/openai/v1", "api_key": "demo", "models": []string{"demo"}, "enabled": true,
 	})

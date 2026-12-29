@@ -8,8 +8,8 @@ import (
 
 func TestAdminCardsCatalog(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
-	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": "readonly123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
+	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": testReadonlyPassword})
 	t.Cleanup(func() {
 		_, _ = store.Exec(context.Background(), `DELETE FROM cards WHERE id >= 78 OR name LIKE '测试牌-%'`)
 		_, _ = store.Exec(context.Background(), `UPDATE cards SET yi='' WHERE name='愚者'`)

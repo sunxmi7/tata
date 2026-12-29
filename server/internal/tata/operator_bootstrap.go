@@ -1,0 +1,113 @@
+package tata
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log"
+	"unicode/utf8"
+
+	"golang.org/x/crypto/bcrypt"
+)
+
+// legacyOperatorPasswords 是旧版本启动时写入的固定密码，只用来识别并作废这些账号。
+var legacyOperatorPasswords = []struct{ username, password string }{
+	{"admin", "admin123"},
+	{"readonly", "readonly123"},
+}
+
+// retiredPasswordHash 不是合法的 bcrypt 哈希，任何密码都无法通过校验。
+// 保留这个标记，之后配置初始密码时还能找回同一行 admin。
+const retiredPasswordHash = "!retired-default-password"
+
+const (
+	minBootstrapPasswordLen = 12
+	maxBootstrapPasswordLen = 72 // bcrypt 上限
+)
+
+// SecureOperators 在对外服务前调用。
+// 仍在使用旧固定密码的账号会被停用、作废密码并撤销会话。
+// 没有可用管理员且配置了 bootstrapPassword 时，用它创建或恢复 admin。
+// 已改过密码的账号不受影响。
+func (a *App) SecureOperators(ctx context.Context, bootstrapPassword string) error {
+	if bootstrapPassword != "" &&
+		(utf8.RuneCountInString(bootstrapPassword) < minBootstrapPasswordLen || len(bootstrapPassword) > maxBootstrapPasswordLen) {
+		return fmt.Errorf("admin.bootstrapPassword 长度须为 %d 个字符以上且不超过 %d 字节", minBootstrapPasswordLen, maxBootstrapPasswordLen)
+	}
+	for _, legacy := range legacyOperatorPasswords {
+		if err := a.retireLegacyOperator(ctx, legacy.username, legacy.password); err != nil {
+			return err
+		}
+	}
+
+	var active int
+	if err := a.Store.QueryRow(ctx, `SELECT count(*) FROM operators WHERE role='admin' AND NOT disabled AND password_hash<>$1`, retiredPasswordHash).Scan(&active); err != nil {
+		return err
+	}
+	if active > 0 {
+		return nil
+	}
+	if bootstrapPassword == "" {
+		log.Printf("operators: 没有可用的管理员，请配置 admin.bootstrapPassword 后重启")
+		return nil
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(bootstrapPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	tag, err := a.Store.Exec(ctx, `
+INSERT INTO operators(username, password_hash, role) VALUES ('admin', $1, 'admin')
+ON CONFLICT (username) DO UPDATE SET password_hash=EXCLUDED.password_hash, disabled=false
+WHERE operators.password_hash=$2 AND operators.role='admin'`, string(hash), retiredPasswordHash)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		log.Printf("operators: admin 账号已存在且不是旧默认账号，未应用 admin.bootstrapPassword")
+		return nil
+	}
+	log.Printf("operators: 已用 admin.bootstrapPassword 启用 admin 账号")
+	return nil
+}
+
+func (a *App) retireLegacyOperator(ctx context.Context, username, password string) error {
+	var id int64
+	var hash string
+	err := a.Store.QueryRow(ctx, `SELECT id, password_hash FROM operators WHERE username=$1`, username).Scan(&id, &hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if hash == retiredPasswordHash {
+		// 上次若在作废后、清会话前中断，这里补清。
+		a.dropSessions("admin", id)
+		return nil
+	}
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
+		return nil
+	}
+	tx, err := a.Store.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `UPDATE operators SET password_hash=$1, disabled=true WHERE id=$2 AND password_hash=$3`, retiredPasswordHash, id, hash)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked=true WHERE audience='admin' AND subject_id=$1 AND NOT revoked`, id); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	a.dropSessions("admin", id)
+	log.Printf("operators: %s 仍在使用旧默认密码，已停用并作废该密码", username)
+	return nil
+}

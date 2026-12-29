@@ -9,8 +9,8 @@ import (
 
 func TestAdminPurgeUserRemovesDataAndFreesIdentity(t *testing.T) {
 	store, app, ts := newMergeApp(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
-	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": "readonly123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
+	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": testReadonlyPassword})
 
 	email := uniqueEmail("purge")
 	otp := sendEmailCode(t, ts, "", email, "login")

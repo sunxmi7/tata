@@ -15,7 +15,7 @@ func TestUploadOSSUnconfigured(t *testing.T) {
 	}
 
 	store, local := newMergeServer(t)
-	admin := login(t, local, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, local, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	msg, _ := call(t, local, admin.access, http.MethodPost, "/api/admin/v1/uploads", map[string]any{
 		"filename": "dot.png", "content_type": "image/png", "content_base64": tinyPNG,
 	})
@@ -26,7 +26,7 @@ func TestUploadOSSUnconfigured(t *testing.T) {
 	ossApp := &App{Store: store, JWTSecret: []byte("test-secret"), Upload: NewUploader(UploadConfig{Driver: "oss"})}
 	ossTS := httptest.NewServer(ossApp.Handler())
 	t.Cleanup(ossTS.Close)
-	ossAdmin := login(t, ossTS, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	ossAdmin := login(t, ossTS, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	msg, _ = call(t, ossTS, ossAdmin.access, http.MethodPost, "/api/admin/v1/uploads", map[string]any{
 		"filename": "dot.png", "content_type": "image/png", "content_base64": tinyPNG,
 	})

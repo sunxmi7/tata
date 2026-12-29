@@ -29,7 +29,7 @@ func TestInspectionBlockedClearsPartial(t *testing.T) {
 	if dsn == "" {
 		dsn = "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable"
 	}
-	store, err := Open(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
+	store, err := openTestStore(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Skipf("no database: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestAuditTrailAccessLoginBlockAndSwitch(t *testing.T) {
 	if dsn == "" {
 		dsn = "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable"
 	}
-	store, err := Open(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
+	store, err := openTestStore(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Skipf("no database: %v", err)
 	}
@@ -152,7 +152,7 @@ func TestAuditTrailAccessLoginBlockAndSwitch(t *testing.T) {
 		t.Fatal("model log delete should be rejected")
 	}
 
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	offReq, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/admin/v1/security/ai-generation", strings.NewReader(`{"enabled":false}`))
 	offReq.Header.Set("Content-Type", "application/json")
 	offReq.Header.Set("Authorization", "Bearer "+admin.access)
@@ -204,7 +204,7 @@ func TestLoginAuditWechatAppleLogout(t *testing.T) {
 	if dsn == "" {
 		dsn = "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable"
 	}
-	store, err := Open(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
+	store, err := openTestStore(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Skipf("no database: %v", err)
 	}
@@ -311,7 +311,7 @@ func TestLoginAuditWechatAppleLogout(t *testing.T) {
 		t.Fatal("apple audit stored the subject")
 	}
 
-	_, raw = post("/api/admin/v1/auth/login", "trace-admin-for-logout", "", `{"username":"admin","password":"admin123"}`)
+	_, raw = post("/api/admin/v1/auth/login", "trace-admin-for-logout", "", `{"username":"admin","password":"`+testAdminPassword+`"}`)
 	var adm struct {
 		Code int `json:"code"`
 		Data struct {
@@ -335,7 +335,7 @@ func TestCancelAndReadingDeleteAudit(t *testing.T) {
 	if dsn == "" {
 		dsn = "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable"
 	}
-	store, err := Open(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
+	store, err := openTestStore(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Skipf("no database: %v", err)
 	}
@@ -445,7 +445,7 @@ func TestRateLimitWritesAudit(t *testing.T) {
 	if dsn == "" {
 		dsn = "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable"
 	}
-	store, err := Open(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
+	store, err := openTestStore(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Skipf("no database: %v", err)
 	}
@@ -549,7 +549,7 @@ func TestAdminReadingTakedownAudit(t *testing.T) {
 	if dsn == "" {
 		dsn = "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable"
 	}
-	store, err := Open(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
+	store, err := openTestStore(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Skipf("no database: %v", err)
 	}
@@ -565,7 +565,7 @@ func TestAdminReadingTakedownAudit(t *testing.T) {
 		t.Fatalf("reading: %#v", reading)
 	}
 	path := "/api/admin/v1/readings/" + fmtID(readingID) + "/takedown"
-	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": "readonly123"})
+	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": testReadonlyPassword})
 	if msg, _ := doCall(t, ts, ro.access, http.MethodPost, path, map[string]any{}); msg == "" {
 		t.Fatal("readonly takedown succeeded")
 	}
@@ -574,7 +574,7 @@ func TestAdminReadingTakedownAudit(t *testing.T) {
 		t.Fatalf("readonly changed reading err=%v deleted=%v", err, deleted)
 	}
 
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	var operatorID int64
 	if err := store.QueryRow(t.Context(), `SELECT id FROM operators WHERE username='admin'`).Scan(&operatorID); err != nil {
 		t.Fatal(err)
@@ -636,7 +636,7 @@ func TestAdminTraceChain(t *testing.T) {
 	if dsn == "" {
 		dsn = "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable"
 	}
-	store, err := Open(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
+	store, err := openTestStore(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Skipf("no database: %v", err)
 	}
@@ -663,7 +663,7 @@ func TestAdminTraceChain(t *testing.T) {
 		_, _ = store.Exec(context.Background(), `UPDATE ai_jobs SET status='failed', error_text='trace test', finished_at=now() WHERE id=$1`, jobID)
 	})
 
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	getTrace := func(token, id string) (int, []byte) {
 		t.Helper()
 		req, err := http.NewRequest(http.MethodGet, ts.URL+"/api/admin/v1/security/trace/"+id, nil)

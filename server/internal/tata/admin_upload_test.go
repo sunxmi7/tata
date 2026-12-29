@@ -14,8 +14,8 @@ import (
 
 func TestAdminUpload(t *testing.T) {
 	_, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
-	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": "readonly123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
+	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": testReadonlyPassword})
 
 	msg, _ := call(t, ts, ro.access, http.MethodPost, "/api/admin/v1/uploads", map[string]any{
 		"filename": "dot.png", "content_type": "image/png", "content_base64": tinyPNG,
@@ -110,7 +110,7 @@ func TestAdminUpload(t *testing.T) {
 func TestAppAvatarUploadSkipsSizeLimit(t *testing.T) {
 	store, ts := newMergeServer(t)
 	token, _ := registerUser(t, ts, store, "avatar-size")
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	big := bytes.Repeat([]byte("a"), uploadMaxBytes+1)
 
 	url, msg := uploadMultipart(t, ts, token, "/api/app/v1/uploads", "photo.jpg", big)

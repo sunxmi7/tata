@@ -12,8 +12,8 @@ import (
 
 func TestAdminCopyConfigurable(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
-	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": "readonly123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
+	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": testReadonlyPassword})
 	t.Cleanup(func() {
 		_, _ = store.Exec(context.Background(), `UPDATE iap_skus SET copy='' WHERE code='sub_year'`)
 		_, _ = store.Exec(context.Background(), `DELETE FROM app_config WHERE key LIKE 'yearly.2026.%' OR key LIKE 'card.愚者.%' OR key LIKE 'card.魔术师.%' OR key='card.thumbnail_template' OR key='card.thumbnail_default'`)
@@ -214,7 +214,7 @@ func TestAdminCopyConfigurable(t *testing.T) {
 
 func TestDeckCatalogConfigurable(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	t.Cleanup(func() {
 		_, _ = store.Exec(context.Background(), `DELETE FROM deck_faces WHERE deck_code<>'rider-waite'`)
 		_, _ = store.Exec(context.Background(), `DELETE FROM decks WHERE code<>'rider-waite'`)
@@ -460,7 +460,7 @@ func TestDefaultCardThumbnailFile(t *testing.T) {
 
 func TestHistoryKeepsDrawDeck(t *testing.T) {
 	store, app, ts := newMergeApp(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	token, _ := registerUser(t, ts, store, "deckfreeze"+fmt.Sprint(time.Now().UnixNano()))
 	must(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/decks", map[string]any{
 		"code": "test-deck", "name": "测试牌面", "enabled": true,

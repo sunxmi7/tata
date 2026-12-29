@@ -133,7 +133,7 @@ func TestYearlyFlowTwelvePlusFour(t *testing.T) {
 		t.Fatalf("generate without vendor: %s", msg)
 	}
 
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	vendor := create(t, ts, admin.access, "/api/admin/v1/vendors", map[string]any{
 		"name": "年运演示", "base_url": ts.URL + "/demo/openai/v1", "api_key": "k", "models": []string{"demo"}, "enabled": true,
 	})
@@ -398,7 +398,7 @@ func TestYearlyDeadWorkerResumesFromJob(t *testing.T) {
 	if _, err := store.Exec(t.Context(), `DELETE FROM bindings WHERE task='interpret'`); err != nil {
 		t.Fatal(err)
 	}
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	vendor := create(t, ts, admin.access, "/api/admin/v1/vendors", map[string]any{
 		"name": "年运续跑演示", "base_url": ts.URL + "/demo/openai/v1", "api_key": "k", "models": []string{"demo"}, "enabled": true,
 	})

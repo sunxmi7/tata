@@ -10,7 +10,7 @@ import (
 
 func TestPriceLedgersStaySeparate(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	token, uid := registerUser(t, ts, store, "ledger")
 
 	spreads := appSpreadItems(t, ts, token)

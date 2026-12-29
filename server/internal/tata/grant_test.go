@@ -12,8 +12,8 @@ import (
 
 func TestAdminGrantDiamondsAndFreeCount(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
-	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": "readonly123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
+	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": testReadonlyPassword})
 	_, uid := registerUser(t, ts, store, "grant")
 	var operatorID int64
 	if err := store.QueryRow(t.Context(), `SELECT id FROM operators WHERE username='admin'`).Scan(&operatorID); err != nil {
@@ -147,7 +147,7 @@ func TestAdminGrantLeavesIAPOrderAndPaywall(t *testing.T) {
 	store, ts := newMergeServer(t)
 	resetDiamondCost(t, store)
 	setDiamondCost(t, store, 2)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	token, uid := registerUser(t, ts, store, "grant-iap")
 	grant := 4
 	product := fmt.Sprintf("test.grant.month.%d", time.Now().UnixNano())
@@ -264,7 +264,7 @@ func TestAdminGrantFreeCountSpendsBeforeDiamonds(t *testing.T) {
 	store, ts := newMergeServer(t)
 	resetDiamondCost(t, store)
 	setDiamondCost(t, store, 3)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	token, uid := registerUser(t, ts, store, "grant-spend")
 	exhaustFreePlay(t, ts, store, token)
 	setQuota(t, store, uid, 10)
@@ -364,7 +364,7 @@ func TestMergeFoldsDiamondBalances(t *testing.T) {
 	if orderFingerprint(t, store, orderID) != beforeOrder {
 		t.Fatalf("bind rewrote iap order\nbefore %s\nafter  %s", beforeOrder, orderFingerprint(t, store, orderID))
 	}
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	msg, _ = call(t, ts, admin.access, http.MethodPost, "/api/admin/v1/grants", map[string]any{
 		"user_id": idB, "quota": 1, "quota_bucket": "pack", "note": "不能补给被合并账号",
 	})

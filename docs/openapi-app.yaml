@@ -582,7 +582,7 @@ paths:
         - $ref: '#/components/parameters/AdminAuthorization'
       description: |
         管理端接口，给 App 联调改上线开关用。App 自己读开关仍走公开的 GET /api/app/v1/launch。
-        需要管理端 token：先 POST /api/admin/v1/auth/login，本地种子 `admin` / `admin123`。
+        需要管理端 token：先 POST /api/admin/v1/auth/login。初始管理员 `admin` 的密码由配置 `admin.bootstrapPassword` 设置。
         App 登录拿到的 accessToken 不能调这条，会 HTTP 401。
         内容模块可读。未配置时 launched 为 false。can_write 表示当前账号能否修改。
       responses:
@@ -607,8 +607,8 @@ paths:
         - $ref: '#/components/parameters/AdminAuthorization'
       description: |
         管理端接口，给 App 联调改上线开关用。内容模块可写才能改。
-        需要管理端 token：先 POST /api/admin/v1/auth/login，本地种子 `admin` / `admin123`。
-        只读账号 `readonly` / `readonly123` 会返回「只读账号不能修改」。
+        需要管理端 token：先 POST /api/admin/v1/auth/login。初始管理员 `admin` 的密码由配置 `admin.bootstrapPassword` 设置。
+        只读账号会返回「只读账号不能修改」。
         请求体必须带 launched。缺字段返回「请设置是否已上线」。
         改完后 App GET /api/app/v1/launch 立即读到新值。
       requestBody:
@@ -4864,7 +4864,7 @@ components:
       required: true
       description: |
         填 `Bearer ` + 管理端登录返回的 accessToken。Bearer 后面有一个空格。
-        先 POST /api/admin/v1/auth/login。本地种子 admin / admin123。
+        先 POST /api/admin/v1/auth/login。初始管理员 admin 的密码由配置 admin.bootstrapPassword 设置。
         App 的 accessToken 不能用在管理端接口上。
       schema:
         type: string

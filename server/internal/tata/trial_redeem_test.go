@@ -16,7 +16,7 @@ func TestTrialRedeemCode(t *testing.T) {
 	}
 	restoreMonth()
 	t.Cleanup(restoreMonth)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 
 	if _, err := store.Exec(t.Context(), `UPDATE iap_skus SET enabled=FALSE WHERE code='sub_month'`); err != nil {
 		t.Fatal(err)

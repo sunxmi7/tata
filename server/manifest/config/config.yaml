@@ -21,6 +21,13 @@ redis:
     address: "127.0.0.1:63799"
     db: 0
 
+# 管理端初始管理员。服务不再预置固定密码的账号。
+# 没有可用管理员时，启动会用这个密码创建（或恢复因旧默认密码被停用的）admin 账号。
+# 至少 12 个字符，最多 72 字节。已有可用管理员时忽略。生效后可以清空。
+# 只填在各环境自己的 config.yaml 里，勿提交真实密码。
+admin:
+  bootstrapPassword: ""
+
 # 个推（GeTui）。enabled=false 或凭证空时只落站内信、不真连个推。
 getui:
   enabled: false

@@ -13,7 +13,7 @@ func TestPushAndInbox(t *testing.T) {
 	if dsn == "" {
 		dsn = "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable"
 	}
-	store, err := Open(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
+	store, err := openTestStore(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Skipf("no database: %v", err)
 	}
@@ -47,7 +47,7 @@ func TestPushAndInbox(t *testing.T) {
 	}
 
 	// 管理端群发 → 站内信
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	bc := create(t, ts, admin.access, "/api/admin/v1/push/broadcast", map[string]any{
 		"title": "双十一优惠", "body": "塔塔币 5 折", "target": "tata://campaign/1", "audience": "all",
 	})

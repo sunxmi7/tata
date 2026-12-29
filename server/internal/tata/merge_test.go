@@ -42,7 +42,7 @@ func TestDecideSubscriptions(t *testing.T) {
 
 func TestAccountsStayIndependent(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	stamp := time.Now().UnixNano()
 	emailA := fmt.Sprintf("merge-a-%d@tata.local", stamp)
 	emailB := fmt.Sprintf("merge-b-%d@tata.local", stamp)
@@ -239,7 +239,7 @@ func newMergeApp(t *testing.T) (*Store, *App, *httptest.Server) {
 	if dsn == "" {
 		dsn = "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable"
 	}
-	store, err := Open(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
+	store, err := openTestStore(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Fatal(err)
 	}
