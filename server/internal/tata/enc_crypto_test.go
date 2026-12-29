@@ -3,6 +3,8 @@ package tata
 import (
 	"bytes"
 	"crypto/hmac"
+	"crypto/mlkem"
+	"crypto/mlkem/mlkemtest"
 	"testing"
 )
 
@@ -56,28 +58,57 @@ func TestEncTestVectors(t *testing.T) {
 	if got := encB64Encode(shared); got != "lmOqHal-hIqRSkNtBBY9-7iRePEH8bW3ftOFQgM4KFQ" {
 		t.Fatalf("shared %s", got)
 	}
-	kReq, kResp, err := encDeriveKeys(shared, clientNonce, serverNonce)
+	kemKey, err := mlkem.NewDecapsulationKey768(encVecBytes(0x60, mlkem.SeedSize))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := encB64Encode(kReq); got != "yOUVEPcjWMUXfYw7l5SAZPytyp6uWq89GwRsDC17tHw" {
+	kemPubStr := encB64Encode(kemKey.EncapsulationKey().Bytes())
+	kemShared, kemCT, err := mlkemtest.Encapsulate768(kemKey.EncapsulationKey(), encVecBytes(0xa0, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kemCTStr := encB64Encode(kemCT)
+	if got := encSHA256Hex(kemPubStr); got != "1eab63c721e5de6493d261b7c93ea0001c48ab640c5938c60ddcd0193b426bd0" {
+		t.Fatalf("kem_pub sha256 %s", got)
+	}
+	if got := encSHA256Hex(kemCTStr); got != "68f14d5893ec2fa8cb58d93967739f87ebebfb2fe944a872433fc4163fc5a245" {
+		t.Fatalf("kem_ct sha256 %s", got)
+	}
+	if got := encB64Encode(kemShared); got != "Den-QNNhxCki4kn5Fff-eSV9RFC1gy2yq3Ap5piH8Ss" {
+		t.Fatalf("kem shared %s", got)
+	}
+	if dec, err := kemKey.Decapsulate(kemCT); err != nil || !bytes.Equal(dec, kemShared) {
+		t.Fatalf("decapsulate: %v", err)
+	}
+	if _, _, err := encDeriveKeys(nil, shared, clientNonce, serverNonce); err == nil {
+		t.Fatal("derive must require the ML-KEM secret")
+	}
+	kReq, kResp, err := encDeriveKeys(kemShared, shared, clientNonce, serverNonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := encB64Encode(kReq); got != "mfYPJlnbgxQ7TbBxuefYtgLy2c67QENVghrr9hT2Qzk" {
 		t.Fatalf("k_req %s", got)
 	}
-	if got := encB64Encode(kResp); got != "dORn8V0w_cBf3e6RNf0OCtuSlUhalYhBgPCgmGKUvdo" {
+	if got := encB64Encode(kResp); got != "kPtpvvAGpw3BcN_AUkhEulBnRBJ-S-JbEamhqhYIRTo" {
 		t.Fatalf("k_resp %s", got)
 	}
 
 	cPubStr := "j0DFrbaPJWJK5bIU6nZ6bslNgp09e14a0bpvPiE4KF8"
 	cNonceStr := "AAECAwQFBgcICQoLDA0ODw"
 	sNonceStr := "EBESExQVFhcYGRobHB0eHw"
-	msg := encHandshakeSignMessage(kid, 1, cPubStr, encB64Encode(sPub), cNonceStr, sNonceStr, 1766040000)
+	msg := encHandshakeSignMessage(kid, 1, cPubStr, encB64Encode(sPub), kemPubStr, kemCTStr, cNonceStr, sNonceStr, 1766040000)
 	sig, err := encSignEd25519(edSeed, msg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := encB64Encode(sig); got != "4Litc87wF3cV0s5kSl_GeBFuZuv0irOSQhQzEPjlTRqgwKKSoSXpeNumNy_W9g9ipDvlZs1dWV6DumZkLcSDDA" {
+	if got := encB64Encode(sig); got != "HEhByy92Yvgpvqr7-O_kGl6UY-x4XcMGC-74lz8fAQkRUFX1ltlFSsj7UXJ_TvXuVTsGLhretuuripF7bdx_Aw" {
 		t.Fatalf("sig %s", got)
 	}
+
+	// 业务层 MAC / 密文向量沿用原来的固定密钥，与握手派生无关。
+	kReq, _ = encB64Decode("yOUVEPcjWMUXfYw7l5SAZPytyp6uWq89GwRsDC17tHw")
+	kResp, _ = encB64Decode("dORn8V0w_cBf3e6RNf0OCtuSlUhalYhBgPCgmGKUvdo")
 
 	if reqNonceB64 != "AAECAwQFBgcICQoL" {
 		t.Fatalf("req nonce b64 %s", reqNonceB64)

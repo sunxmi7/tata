@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ecdh"
 	"crypto/ed25519"
+	"crypto/mlkem"
 	"crypto/rand"
 	"encoding/json"
 	"io"
@@ -67,16 +68,40 @@ func TestEncAllowPlaintextPassthrough(t *testing.T) {
 	}
 }
 
+func testKEMKey(t *testing.T) (*mlkem.DecapsulationKey768, string) {
+	t.Helper()
+	dk, err := mlkem.GenerateKey768()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dk, encB64Encode(dk.EncapsulationKey().Bytes())
+}
+
+func testKEMDecap(t *testing.T, dk *mlkem.DecapsulationKey768, ctB64 string) []byte {
+	t.Helper()
+	ct, err := encB64Decode(ctB64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, err := dk.Decapsulate(ct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return shared
+}
+
 func TestEncHandshakeAndEncryptedGET(t *testing.T) {
 	app := testEncApp(t)
 	clientPriv, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
+	kemKey, kemPubB64 := testKEMKey(t)
 	clientNonce := make([]byte, 16)
 	_, _ = rand.Read(clientNonce)
 	hsBody, _ := json.Marshal(map[string]any{
 		"key_ver":      1,
+		"kem_pub":      kemPubB64,
 		"c_pub":        encB64Encode(clientPriv.PublicKey().Bytes()),
 		"client_nonce": encB64Encode(clientNonce),
 	})
@@ -96,6 +121,7 @@ func TestEncHandshakeAndEncryptedGET(t *testing.T) {
 			Kid         string `json:"kid"`
 			KeyVer      int    `json:"key_ver"`
 			SPub        string `json:"s_pub"`
+			KEMCT       string `json:"kem_ct"`
 			ServerNonce string `json:"server_nonce"`
 			Exp         int64  `json:"exp"`
 			Sig         string `json:"sig"`
@@ -120,13 +146,13 @@ func TestEncHandshakeAndEncryptedGET(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kReq, kResp, err := encDeriveKeys(shared, clientNonce, serverNonce)
+	kReq, kResp, err := encDeriveKeys(testKEMDecap(t, kemKey, hsEnv.Data.KEMCT), shared, clientNonce, serverNonce)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cPubB64 := encB64Encode(clientPriv.PublicKey().Bytes())
 	msg := encHandshakeSignMessage(hsEnv.Data.Kid, hsEnv.Data.KeyVer,
-		cPubB64, hsEnv.Data.SPub,
+		cPubB64, hsEnv.Data.SPub, kemPubB64, hsEnv.Data.KEMCT,
 		encB64Encode(clientNonce), hsEnv.Data.ServerNonce, hsEnv.Data.Exp)
 	sig, err := encB64Decode(hsEnv.Data.Sig)
 	if err != nil || len(sig) != ed25519.SignatureSize {
@@ -216,11 +242,12 @@ func TestEncPOSTDecrypt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	kemKey, kemPubB64 := testKEMKey(t)
 	clientNonce := make([]byte, 16)
 	_, _ = rand.Read(clientNonce)
 	cPubB64 := encB64Encode(clientPriv.PublicKey().Bytes())
 	hsBody, _ := json.Marshal(map[string]any{
-		"key_ver": 1, "c_pub": cPubB64, "client_nonce": encB64Encode(clientNonce),
+		"key_ver": 1, "kem_pub": kemPubB64, "c_pub": cPubB64, "client_nonce": encB64Encode(clientNonce),
 	})
 	hsReq := httptest.NewRequest(http.MethodPost, "/api/app/v1/crypto/handshake", bytes.NewReader(hsBody))
 	hsReq.Header.Set("Authorization", "Bearer test-token")
@@ -236,6 +263,7 @@ func TestEncPOSTDecrypt(t *testing.T) {
 		Data struct {
 			Kid         string `json:"kid"`
 			SPub        string `json:"s_pub"`
+			KEMCT       string `json:"kem_ct"`
 			ServerNonce string `json:"server_nonce"`
 			Exp         int64  `json:"exp"`
 		} `json:"data"`
@@ -259,7 +287,7 @@ func TestEncPOSTDecrypt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kReq, _, err := encDeriveKeys(shared, clientNonce, serverNonce)
+	kReq, _, err := encDeriveKeys(testKEMDecap(t, kemKey, hsEnv.Data.KEMCT), shared, clientNonce, serverNonce)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,10 +329,11 @@ func TestEncPOSTDecrypt(t *testing.T) {
 func TestEncSessionTokenMismatch(t *testing.T) {
 	app := testEncApp(t)
 	clientPriv, _ := ecdh.X25519().GenerateKey(rand.Reader)
+	_, kemPubB64 := testKEMKey(t)
 	clientNonce := make([]byte, 16)
 	_, _ = rand.Read(clientNonce)
 	hsBody, _ := json.Marshal(map[string]any{
-		"key_ver": 1, "c_pub": encB64Encode(clientPriv.PublicKey().Bytes()), "client_nonce": encB64Encode(clientNonce),
+		"key_ver": 1, "kem_pub": kemPubB64, "c_pub": encB64Encode(clientPriv.PublicKey().Bytes()), "client_nonce": encB64Encode(clientNonce),
 	})
 	hsReq := httptest.NewRequest(http.MethodPost, "/api/app/v1/crypto/handshake", bytes.NewReader(hsBody))
 	hsReq.Header.Set("Authorization", "Bearer token-a")
@@ -347,5 +376,82 @@ func TestDropEncSessions(t *testing.T) {
 	app.dropSessions("app", uid)
 	if _, ok, _ := app.KV.Get(encSessKey(kid)); ok {
 		t.Fatal("enc session still present")
+	}
+}
+
+func TestEncHandshakeRejectsWithoutValidKEM(t *testing.T) {
+	clientPriv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, kemPubB64 := testKEMKey(t)
+	kemPub, _ := encB64Decode(kemPubB64)
+	nonCanonical := bytes.Clone(kemPub)
+	nonCanonical[0], nonCanonical[1] = 0xff, 0xff // 系数超出模数，FIPS 203 校验应拒绝
+	other, err := mlkem.GenerateKey1024()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{
+		"classical only": "",
+		"bad base64":     "!!!",
+		"truncated":      encB64Encode(kemPub[:len(kemPub)-1]),
+		"non canonical":  encB64Encode(nonCanonical),
+		"other kem":      encB64Encode(other.EncapsulationKey().Bytes()),
+	}
+	for name, kem := range cases {
+		t.Run(name, func(t *testing.T) {
+			app := testEncApp(t)
+			body := map[string]any{
+				"key_ver": 1, "c_pub": encB64Encode(clientPriv.PublicKey().Bytes()),
+				"client_nonce": encB64Encode(encVecBytes(0, 16)),
+			}
+			if kem != "" {
+				body["kem_pub"] = kem
+			}
+			hsBody, _ := json.Marshal(body)
+			rr := httptest.NewRecorder()
+			if err := app.appCryptoHandshake(rr, httptest.NewRequest(http.MethodPost, "/api/app/v1/crypto/handshake", bytes.NewReader(hsBody))); err != nil {
+				t.Fatal(err)
+			}
+			var env map[string]any
+			_ = json.Unmarshal(rr.Body.Bytes(), &env)
+			if rr.Code != http.StatusBadRequest || env["error_code"] != "ENC_FORMAT" || env["data"] != nil {
+				t.Fatalf("%d %s", rr.Code, rr.Body.String())
+			}
+		})
+	}
+}
+
+func TestEncRejectsLegacySession(t *testing.T) {
+	app := testEncApp(t)
+	auth := "Bearer test-token"
+	kid := "11111111-2222-3333-4444-555555555555"
+	kReq := encVecBytes(1, 32)
+	payload, _ := encSession{
+		TokenSHA: encSHA256Hex(auth), KReqB64: encB64Encode(kReq), KRespB64: encB64Encode(encVecBytes(2, 32)),
+		Exp: time.Now().Unix() + 600, KeyVer: 1,
+	}.marshal()
+	_ = app.KV.Set(encSessKey(kid), payload, time.Hour)
+
+	h := app.enc(func(w http.ResponseWriter, r *http.Request) { t.Fatal("business should not run") })
+	ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	nonce := encB64Encode(encVecBytes(0, 12))
+	req := httptest.NewRequest(http.MethodGet, "/api/app/v1/quota", nil)
+	req.Header.Set("Authorization", auth)
+	req.Header.Set("X-Enc-Ver", "1")
+	req.Header.Set("X-Enc-Kid", kid)
+	req.Header.Set("X-Enc-Ts", ts)
+	req.Header.Set("X-Enc-Nonce", nonce)
+	req.Header.Set("X-Enc-Mac", encB64Encode(encHMAC(kReq, encReqAAD("GET", "/api/app/v1/quota", "", ts, nonce, encSHA256Hex(auth)))))
+	rr := httptest.NewRecorder()
+	h(rr, req)
+	var env map[string]any
+	_ = json.Unmarshal(rr.Body.Bytes(), &env)
+	if rr.Code != 440 || env["error_code"] != "ENC_SESSION_EXPIRED" {
+		t.Fatalf("%d %s", rr.Code, rr.Body.String())
+	}
+	if _, ok, _ := app.KV.Get(encSessKey(kid)); ok {
+		t.Fatal("legacy enc session still present")
 	}
 }

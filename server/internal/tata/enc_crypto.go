@@ -5,6 +5,7 @@ import (
 	"crypto/cipher"
 	"crypto/ed25519"
 	"crypto/hmac"
+	"crypto/mlkem"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -19,6 +20,7 @@ import (
 
 const (
 	encProtoVer       = "1"
+	encKexSuite       = "X25519MLKEM768" // 唯一接受的握手密钥交换套件，不回落到纯 X25519
 	encSessTTLSec     = int64(1800)
 	encReplayTTLSec   = 120
 	encTSWindowMS     = int64(60_000)
@@ -44,19 +46,23 @@ func encSHA256Hex(s string) string {
 	return fmt.Sprintf("%x", sum[:])
 }
 
-func encDeriveKeys(shared, clientNonce, serverNonce []byte) (kReq, kResp []byte, err error) {
-	if len(shared) != 32 || len(clientNonce) != 16 || len(serverNonce) != 16 {
+// encDeriveKeys 把 ML-KEM-768 与 X25519 两段共享密钥按 TLS X25519MLKEM768 的顺序拼接后派生会话密钥。
+func encDeriveKeys(kemShared, x25519Shared, clientNonce, serverNonce []byte) (kReq, kResp []byte, err error) {
+	if len(kemShared) != mlkem.SharedKeySize || len(x25519Shared) != 32 || len(clientNonce) != 16 || len(serverNonce) != 16 {
 		return nil, nil, errors.New("derive input length")
 	}
+	shared := make([]byte, 0, 64)
+	shared = append(shared, kemShared...)
+	shared = append(shared, x25519Shared...)
 	salt := make([]byte, 0, 32)
 	salt = append(salt, clientNonce...)
 	salt = append(salt, serverNonce...)
 	kReq = make([]byte, 32)
-	if _, err = io.ReadFull(hkdf.New(sha256.New, shared, salt, []byte("tata-enc-v1-req")), kReq); err != nil {
+	if _, err = io.ReadFull(hkdf.New(sha256.New, shared, salt, []byte("tata-enc-v2-req")), kReq); err != nil {
 		return nil, nil, err
 	}
 	kResp = make([]byte, 32)
-	if _, err = io.ReadFull(hkdf.New(sha256.New, shared, salt, []byte("tata-enc-v1-resp")), kResp); err != nil {
+	if _, err = io.ReadFull(hkdf.New(sha256.New, shared, salt, []byte("tata-enc-v2-resp")), kResp); err != nil {
 		return nil, nil, err
 	}
 	return kReq, kResp, nil
@@ -81,13 +87,16 @@ func encX25519Public(priv []byte) ([]byte, error) {
 	return out, nil
 }
 
-func encHandshakeSignMessage(kid string, keyVer int, cPub, sPub, clientNonce, serverNonce string, exp int64) string {
+func encHandshakeSignMessage(kid string, keyVer int, cPub, sPub, kemPub, kemCT, clientNonce, serverNonce string, exp int64) string {
 	return strings.Join([]string{
-		"TATA-ENC-v1",
+		"TATA-ENC-v2",
+		"kex=" + encKexSuite,
 		"kid=" + kid,
 		"key_ver=" + strconv.Itoa(keyVer),
 		"c_pub=" + cPub,
 		"s_pub=" + sPub,
+		"kem_pub=" + kemPub,
+		"kem_ct=" + kemCT,
 		"client_nonce=" + clientNonce,
 		"server_nonce=" + serverNonce,
 		"exp=" + strconv.FormatInt(exp, 10),

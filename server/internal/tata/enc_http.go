@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ecdh"
 	"crypto/hmac"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
@@ -125,7 +126,7 @@ func (a *App) serveEncrypted(w http.ResponseWriter, r *http.Request, next http.H
 		writeEncErr(w, 440, "ENC_SESSION_EXPIRED", "加密会话已过期")
 		return
 	}
-	if time.Now().Unix() > sess.Exp {
+	if time.Now().Unix() > sess.Exp || sess.Kex != encKexSuite {
 		_ = kv.Del(encSessKey(kid))
 		writeEncErr(w, 440, "ENC_SESSION_EXPIRED", "加密会话已过期")
 		return
@@ -288,6 +289,7 @@ func (a *App) appCryptoHandshake(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
 		KeyVer      int    `json:"key_ver"`
 		CPub        string `json:"c_pub"`
+		KEMPub      string `json:"kem_pub"`
 		ClientNonce string `json:"client_nonce"`
 	}
 	rawBody, err := io.ReadAll(io.LimitReader(r.Body, 1<<16))
@@ -316,6 +318,18 @@ func (a *App) appCryptoHandshake(w http.ResponseWriter, r *http.Request) error {
 		writeEncErr(w, http.StatusBadRequest, "ENC_FORMAT", "加密头不正确")
 		return nil
 	}
+	// 混合握手必须带 ML-KEM-768 公钥；缺失或非法一律拒绝，不回落到纯 X25519。
+	kemPubRaw := strings.TrimSpace(req.KEMPub)
+	kemPub, err := encB64Decode(kemPubRaw)
+	if err != nil {
+		writeEncErr(w, http.StatusBadRequest, "ENC_FORMAT", "加密头不正确")
+		return nil
+	}
+	kemKey, err := mlkem.NewEncapsulationKey768(kemPub)
+	if err != nil {
+		writeEncErr(w, http.StatusBadRequest, "ENC_FORMAT", "加密头不正确")
+		return nil
+	}
 
 	curve := ecdh.X25519()
 	sPriv, err := curve.GenerateKey(rand.Reader)
@@ -333,19 +347,21 @@ func (a *App) appCryptoHandshake(w http.ResponseWriter, r *http.Request) error {
 		writeEncErr(w, http.StatusBadRequest, "ENC_FORMAT", "加密头不正确")
 		return nil
 	}
+	kemShared, kemCT := kemKey.Encapsulate()
 	serverNonce := make([]byte, 16)
 	if _, err := rand.Read(serverNonce); err != nil {
 		return err
 	}
-	kReq, kResp, err := encDeriveKeys(shared, clientNonce, serverNonce)
+	kReq, kResp, err := encDeriveKeys(kemShared, shared, clientNonce, serverNonce)
 	if err != nil {
 		return err
 	}
 	kid := uuid.NewString()
 	exp := time.Now().Unix() + encSessTTLSec
 	sPubB64 := encB64Encode(sPub)
+	kemCTB64 := encB64Encode(kemCT)
 	serverNonceB64 := encB64Encode(serverNonce)
-	msg := encHandshakeSignMessage(kid, req.KeyVer, cPubRaw, sPubB64, cNonceRaw, serverNonceB64, exp)
+	msg := encHandshakeSignMessage(kid, req.KeyVer, cPubRaw, sPubB64, kemPubRaw, kemCTB64, cNonceRaw, serverNonceB64, exp)
 	sig, err := encSignEd25519(seed, msg)
 	if err != nil {
 		return err
@@ -364,6 +380,7 @@ func (a *App) appCryptoHandshake(w http.ResponseWriter, r *http.Request) error {
 		KRespB64: encB64Encode(kResp),
 		Exp:      exp,
 		KeyVer:   req.KeyVer,
+		Kex:      encKexSuite,
 	}
 	payload, err := sess.marshal()
 	if err != nil {
@@ -381,6 +398,7 @@ func (a *App) appCryptoHandshake(w http.ResponseWriter, r *http.Request) error {
 		"kid":          kid,
 		"key_ver":      req.KeyVer,
 		"s_pub":        sPubB64,
+		"kem_ct":       kemCTB64,
 		"server_nonce": serverNonceB64,
 		"exp":          exp,
 		"sig":          encB64Encode(sig),
