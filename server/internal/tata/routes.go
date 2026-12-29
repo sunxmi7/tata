@@ -307,8 +307,9 @@ func (a *App) adminActor(r *http.Request, write bool) (actor, error) {
 		return actor{}, err
 	}
 	var disabled bool
-	err = a.Store.QueryRow(r.Context(), `SELECT disabled FROM operators WHERE id=$1`, id).Scan(&disabled)
-	if err != nil || disabled {
+	var hash string
+	err = a.Store.QueryRow(r.Context(), `SELECT disabled, password_hash FROM operators WHERE id=$1`, id).Scan(&disabled, &hash)
+	if err != nil || disabled || hash == retiredPasswordHash {
 		return actor{}, authFail{}
 	}
 	if err := a.checkAdminAccess(r, id, role, write); err != nil {

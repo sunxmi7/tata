@@ -103,9 +103,9 @@ func (a *App) adminRefresh(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusUnauthorized, "刷新令牌无效")
 		return
 	}
-	var role string
+	var role, hash string
 	var disabled bool
-	if err := a.Store.QueryRow(r.Context(), `SELECT role, disabled FROM operators WHERE id=$1`, sub).Scan(&role, &disabled); err != nil || disabled {
+	if err := a.Store.QueryRow(r.Context(), `SELECT role, disabled, password_hash FROM operators WHERE id=$1`, sub).Scan(&role, &disabled, &hash); err != nil || disabled || hash == retiredPasswordHash {
 		writeErr(w, r, http.StatusUnauthorized, "账号已停用")
 		return
 	}
@@ -1133,10 +1133,13 @@ func (a *App) adminUpdateOperator(w http.ResponseWriter, r *http.Request) error 
 	if id == act.id && req.Disabled != nil && *req.Disabled {
 		return biz("不能停用自己")
 	}
-	var role string
-	err = a.Store.QueryRow(r.Context(), `SELECT role FROM operators WHERE id=$1`, id).Scan(&role)
+	var role, hash string
+	err = a.Store.QueryRow(r.Context(), `SELECT role, password_hash FROM operators WHERE id=$1`, id).Scan(&role, &hash)
 	if err != nil {
 		return biz("操作员不存在")
+	}
+	if hash == retiredPasswordHash && (req.Disabled == nil || !*req.Disabled) {
+		return biz("该账号已作废，不能重新启用")
 	}
 	disabled := req.Disabled != nil && *req.Disabled
 	tag, err := a.Store.Exec(r.Context(), `UPDATE operators SET disabled=$1 WHERE id=$2`, disabled, id)

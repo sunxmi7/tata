@@ -195,6 +195,55 @@ func TestSecureOperatorsOldTokenStaysDeadWithoutSessions(t *testing.T) {
 	operatorLogin(t, ts, "admin", boot)
 }
 
+func TestSecureOperatorsRetiredRowStaysDead(t *testing.T) {
+	app, ts := isolatedOperatorApp(t)
+	app.KV = nil
+	ctx := t.Context()
+	oldID := addTestOperator(t, app.Store, "admin", "admin123", "admin")
+	old := operatorLogin(t, ts, "admin", "admin123")
+	const boot = "bootstrap-pass-for-test"
+	if err := app.SecureOperators(ctx, boot); err != nil {
+		t.Fatal(err)
+	}
+	fresh := operatorLogin(t, ts, "admin", boot)
+	msg, _ := call(t, ts, fresh["accessToken"].(string), http.MethodPut, "/api/admin/v1/operators/"+fmt.Sprint(oldID), map[string]any{"disabled": false})
+	if msg != "该账号已作废，不能重新启用" {
+		t.Fatalf("re-enable retired admin: %q", msg)
+	}
+	if _, err := app.Store.Exec(ctx, `UPDATE operators SET disabled=false WHERE id=$1`, oldID); err != nil {
+		t.Fatal(err)
+	}
+	if msg, _ := call(t, ts, old["accessToken"].(string), http.MethodGet, "/api/admin/v1/user/info", nil); msg != "401" {
+		t.Fatalf("old token after manual re-enable: %q", msg)
+	}
+	if err := app.SecureOperators(ctx, boot); err != nil {
+		t.Fatal(err)
+	}
+	var disabled bool
+	if err := app.Store.QueryRow(ctx, `SELECT disabled FROM operators WHERE id=$1`, oldID).Scan(&disabled); err != nil || !disabled {
+		t.Fatalf("retired row not disabled again: %v %v", disabled, err)
+	}
+}
+
+func TestSecureOperatorsConcurrentBootstrap(t *testing.T) {
+	app, ts := isolatedOperatorApp(t)
+	const boot = "bootstrap-pass-for-test"
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() { errs <- app.SecureOperators(context.Background(), boot) }()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var n int
+	if err := app.Store.QueryRow(t.Context(), `SELECT count(*) FROM operators WHERE username='admin' AND NOT disabled`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("admin rows: %d %v", n, err)
+	}
+	operatorLogin(t, ts, "admin", boot)
+}
+
 func TestSecureOperatorsBootstrap(t *testing.T) {
 	app, ts := isolatedOperatorApp(t)
 	ctx := t.Context()

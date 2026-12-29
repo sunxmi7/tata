@@ -18,8 +18,11 @@ var legacyOperatorPasswords = []struct{ username, password string }{
 }
 
 // retiredPasswordHash 不是合法的 bcrypt 哈希，任何密码都无法通过校验。
-// 保留这个标记，之后配置初始密码时还能找回同一行 admin。
+// 带这个标记的账号不能登录，也不能再启用。
 const retiredPasswordHash = "!retired-default-password"
+
+// operatorBootstrapLock 串行化启动时的账号作废和初始管理员创建。
+const operatorBootstrapLock = 0x746174616f70
 
 const (
 	minBootstrapPasswordLen = 12
@@ -34,6 +37,21 @@ func (a *App) SecureOperators(ctx context.Context, bootstrapPassword string) err
 	if bootstrapPassword != "" &&
 		(utf8.RuneCountInString(bootstrapPassword) < minBootstrapPasswordLen || len(bootstrapPassword) > maxBootstrapPasswordLen) {
 		return fmt.Errorf("admin.bootstrapPassword 长度须为 %d 个字符以上且不超过 %d 字节", minBootstrapPasswordLen, maxBootstrapPasswordLen)
+	}
+	// 咨询锁绑在一条连接上。缺失的 admin 行锁不住，并发启动时后插入的一方会撞上唯一约束。
+	conn, err := a.Store.DB.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, operatorBootstrapLock); err != nil {
+		return err
+	}
+	defer conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock($1)`, operatorBootstrapLock)
+
+	// 已作废的账号即使被改回启用，也重新停用，旧令牌不能再用。
+	if _, err := a.Store.Exec(ctx, `UPDATE operators SET disabled=true WHERE password_hash=$1 AND NOT disabled`, retiredPasswordHash); err != nil {
+		return err
 	}
 	for _, legacy := range legacyOperatorPasswords {
 		if err := a.retireLegacyOperator(ctx, legacy.username, legacy.password); err != nil {
