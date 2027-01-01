@@ -115,6 +115,7 @@ package_server() {
   chmod +x "$PROD_DEPLOY/server/tata-linux-amd64"
   ls -lh "$PROD_DEPLOY/server/tata-linux-amd64"
   file "$PROD_DEPLOY/server/tata-linux-amd64"
+  echo "提醒: 重启前确认已配置 TATA_JWT_SECRET 或 config.yaml 的 jwt.secret，否则服务拒绝启动（见 docs/package-deploy.md）。"
 }
 
 package_admin() {

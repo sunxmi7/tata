@@ -137,7 +137,7 @@ func sessionIndexKey(aud string, sub int64) string {
 	return "tata:session-index:" + aud + ":" + strconv.FormatInt(sub, 10)
 }
 
-// dropSessions 删掉这个账号还没过期的访问令牌。旧令牌没有 jti，不受影响。
+// dropSessions 删掉这个账号还没过期的访问令牌。
 func (a *App) dropSessions(aud string, sub int64) {
 	kv := a.kv()
 	if kv == nil || sub <= 0 {
@@ -183,12 +183,15 @@ func (a *App) parseAccess(r *http.Request, aud string) (sub int64, role string, 
 	if s, ok := claims["role"].(string); ok {
 		role = s
 	}
-	if jti, _ := claims["jti"].(string); jti != "" {
-		if kv := a.kv(); kv != nil {
-			got, ok, err := kv.Get(sessionKey(aud, jti))
-			if err != nil || !ok || got != strconv.FormatInt(sub, 10) {
-				return 0, "", authFail{}
-			}
+	// 启用会话存储时，令牌必须带 jti 且会话仍有效，否则无法被 dropSessions 撤销。
+	if kv := a.kv(); kv != nil {
+		jti, _ := claims["jti"].(string)
+		if jti == "" {
+			return 0, "", authFail{}
+		}
+		got, ok, err := kv.Get(sessionKey(aud, jti))
+		if err != nil || !ok || got != strconv.FormatInt(sub, 10) {
+			return 0, "", authFail{}
 		}
 	}
 	return sub, role, nil

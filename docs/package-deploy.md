@@ -66,6 +66,28 @@ TATA_DEPLOY_PROD=/path/to/tata-prod ./scripts/package-prod.sh
 
 App 和后台是同一个 Go 二进制。管理端是静态文件，由线上 Nginx 提供。
 
+## JWT 签名密钥（必填）
+
+重启新版本之前，必须配置访问令牌的签名密钥，否则服务拒绝启动。
+
+```bash
+openssl rand -hex 32
+```
+
+二选一：
+
+- 给进程设置环境变量 `TATA_JWT_SECRET`（优先）。
+- 写进部署目录自己的 `server/manifest/config/config.yaml`：
+
+```yaml
+jwt:
+  secret: "<上一步生成的值>"
+```
+
+已有 `jwt:` 段时，把 `secret` 加在该段下面。密钥至少 32 字节，不能沿用旧代码里写死的演示密钥，也不要提交到仓库。
+
+更换密钥后，已签发的访问令牌全部失效，App 用户需要重新登录。`upload.cardSignSecret` 为空时，已发出的牌图签名链接也会失效。管理端的 refresh token 存在数据库里，不受换密钥影响；如需一并作废，执行 `UPDATE refresh_tokens SET revoked=true;`。
+
 ## 编完之后
 
 1. 看脚本打印的 `file` 结果，确认是 Linux amd64。
