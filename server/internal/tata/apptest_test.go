@@ -132,5 +132,7 @@ func testApp(store *Store) *App {
 		WeChat:    passthroughWeChat{},
 		Apple:     passthroughApple{},
 		KV:        newMemoryKV(),
+
+		appleJWSRoots: defaultTestAppleChain().roots,
 	}
 }

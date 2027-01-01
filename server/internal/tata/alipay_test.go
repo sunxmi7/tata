@@ -9,7 +9,6 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/base64"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -465,7 +464,8 @@ func TestCreateOrderAppleSkeleton(t *testing.T) {
 }
 
 func TestAppleNotificationRefund(t *testing.T) {
-	store, ts := newMergeServer(t)
+	store, app, ts := newMergeApp(t)
+	enableTestAppleNotifications(app)
 	email := fmt.Sprintf("asn-%d@tata.local", time.Now().UnixNano())
 	token := register(t, ts, email)
 	grant := 4
@@ -481,13 +481,13 @@ func TestAppleNotificationRefund(t *testing.T) {
 		"data": map[string]any{
 			"bundleId":    "com.tata.app",
 			"environment": "Sandbox",
-			"signedTransactionInfo": fakeSignedTxn(t, map[string]any{
+			"signedTransactionInfo": signedAppleJWS(t, map[string]any{
 				"transactionId": txn, "originalTransactionId": "orig-" + txn,
 				"productId": product, "bundleId": "com.tata.app", "environment": "Sandbox",
 			}),
 		},
 	}
-	outer := fakeSignedTxn(t, payload)
+	outer := signedAppleJWS(t, payload)
 	out := create(t, ts, "", "/api/app/v1/apple/notifications", map[string]any{"signedPayload": outer})
 	if out["action"] != "refunded" {
 		t.Fatalf("asn: %#v", out)
@@ -1117,13 +1117,4 @@ func membershipOf(t *testing.T, store *Store, uid int64) (kind, pending string, 
 		return kind, pending, exp, raw.Time, true
 	}
 	return kind, pending, exp, time.Time{}, false
-}
-
-func fakeSignedTxn(t *testing.T, payload any) string {
-	t.Helper()
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return "eyJhbGciOiJFUzI1NiJ9." + base64.RawURLEncoding.EncodeToString(raw) + ".sig"
 }

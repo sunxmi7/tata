@@ -65,7 +65,7 @@
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/api/app/v1/apple/notifications` | ASN V2 `signedPayload` |
+| POST | `/api/app/v1/apple/notifications` | ASN V2 `signedPayload`。外层与 `signedTransactionInfo` 都按 Apple Root CA - G3 验签；带交易的通知要求已配置 `apple.iap.bundleId` 且一致，`preferSandbox=false` 时只接受 Production |
 | POST | `/api/app/v1/payment/alipay/notify` | 表单通知；成功回纯文本 `success` |
 
 ## Sandbox 验收建议

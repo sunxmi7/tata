@@ -262,11 +262,16 @@ func parseECDSAP8(raw string) (*ecdsa.PrivateKey, error) {
 	return ec, nil
 }
 
+// decodeAppleSignedTransaction 不验签，只用于经 HTTPS 从 App Store Server API 取回的数据。
 func decodeAppleSignedTransaction(jws string) (*appleStoreTxn, error) {
 	payload, err := decodeJWSPayload(jws)
 	if err != nil {
 		return nil, biz("苹果交易票据无效")
 	}
+	return parseAppleTransaction(payload)
+}
+
+func parseAppleTransaction(payload []byte) (*appleStoreTxn, error) {
 	var raw map[string]any
 	if err := json.Unmarshal(payload, &raw); err != nil {
 		return nil, biz("苹果交易票据无效")
