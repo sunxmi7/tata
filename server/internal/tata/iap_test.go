@@ -403,7 +403,7 @@ func TestAppleAutoRenewExtendsExpiryWithoutPending(t *testing.T) {
 		t.Fatalf("first: %#v", first)
 	}
 	secondEnd := firstEnd.Add(3 * time.Minute)
-	second, err := app.verifyPurchase(t.Context(), uid, iapPurchase{
+	second, err := verifyFixturePurchase(t.Context(), app, uid, iapPurchase{
 		Platform:              iapPlatformAppStore,
 		ProductID:             product,
 		TransactionID:         orig + "-2",
@@ -426,7 +426,7 @@ func TestAppleAutoRenewExtendsExpiryWithoutPending(t *testing.T) {
 	}
 	assertNoPending(t, store, uid)
 	thirdEnd := secondEnd.Add(3 * time.Minute)
-	third, err := app.verifyPurchase(t.Context(), uid, iapPurchase{
+	third, err := verifyFixturePurchase(t.Context(), app, uid, iapPurchase{
 		Platform:              iapPlatformAppStore,
 		ProductID:             product,
 		TransactionID:         orig + "-3",
@@ -492,7 +492,7 @@ func TestExpiredDeferredAutoRenewalsDoNotBreakQuota(t *testing.T) {
 		t.Fatalf("first: %#v", first)
 	}
 	secondEnd := firstEnd.Add(3 * time.Minute)
-	second, err := app.verifyPurchase(t.Context(), uid, iapPurchase{
+	second, err := verifyFixturePurchase(t.Context(), app, uid, iapPurchase{
 		Platform:              iapPlatformAppStore,
 		ProductID:             product,
 		TransactionID:         orig + "-2",
@@ -509,7 +509,7 @@ func TestExpiredDeferredAutoRenewalsDoNotBreakQuota(t *testing.T) {
 		t.Fatalf("second: %#v", second)
 	}
 	thirdEnd := secondEnd.Add(3 * time.Minute)
-	third, err := app.verifyPurchase(t.Context(), uid, iapPurchase{
+	third, err := verifyFixturePurchase(t.Context(), app, uid, iapPurchase{
 		Platform:              iapPlatformAppStore,
 		ProductID:             product,
 		TransactionID:         orig + "-3",
@@ -748,9 +748,9 @@ func TestIAPTransactionCannotCreditSecondUser(t *testing.T) {
 	idA := userIDByEmail(t, store, fmt.Sprintf("iap-a-%d@tata.local", stamp))
 	grant := 4
 	product := fmt.Sprintf("test.bind.%d", stamp)
-	insertIAPSKU(t, store, "quota_pack", "", "play", product, &grant)
+	insertIAPSKU(t, store, "quota_pack", "", "app_store", product, &grant)
 	txn := fmt.Sprintf("txn-bind-%d", stamp)
-	body := iapBody("play", product, txn, txn, "receipt-bind", nil)
+	body := iapBody("app_store", product, txn, txn, "receipt-bind", nil)
 	first := create(t, ts, tokenA, "/api/app/v1/iap/verify", body)
 	if first["verify_status"] != "failed" || !strings.Contains(fmt.Sprint(first["verify_message"]), "仅会员") {
 		t.Fatalf("non-member pack: %#v", first)
@@ -781,10 +781,6 @@ func TestIAPVerifyRejectsUnmappedAndMissingExpiry(t *testing.T) {
 	unknown := create(t, ts, token, "/api/app/v1/iap/verify", iapBody("app_store", "missing.product", unknownTxn, unknownTxn, "receipt-unknown", nil))
 	if unknown["verify_status"] != "failed" || !strings.Contains(unknown["verify_message"].(string), "未映射") {
 		t.Fatalf("unknown product: %#v", unknown)
-	}
-	msg, _ := call(t, ts, token, http.MethodPost, "/api/app/v1/iap/verify", iapBody("app_store", "missing.product", unknownTxn, unknownTxn, "", nil))
-	if !strings.Contains(msg, "票据为空") {
-		t.Fatalf("empty receipt on replay should fail before rewrite: %s", msg)
 	}
 	grant := 4
 	product := fmt.Sprintf("test.noexp.%d", time.Now().UnixNano())
@@ -896,7 +892,9 @@ func insertIAPSKU(t *testing.T, store *Store, kind, bucket, platform, productID 
 	}
 }
 
+// iapBody builds a verify request and records the same transaction in fixtureAppleStore.
 func iapBody(platform, product, txn, original, receipt string, expires *time.Time) map[string]any {
+	recorded := appleStoreTxn{TransactionID: txn, OriginalTransactionID: original, ProductID: product}
 	body := map[string]any{
 		"platform":                platform,
 		"product_id":              product,
@@ -906,7 +904,10 @@ func iapBody(platform, product, txn, original, receipt string, expires *time.Tim
 	}
 	if expires != nil {
 		body["expires_at"] = expires.UTC().Format(time.RFC3339)
+		end := expires.UTC().Truncate(time.Second)
+		recorded.ExpiresDate = &end
 	}
+	recordFixtureAppleTxn(recorded)
 	return body
 }
 

@@ -395,6 +395,7 @@ func TestLateCreditUsesCreateOrderDeckAndYear(t *testing.T) {
 	uuid, _ := order["order_uuid"].(string)
 	product, _ := order["product_id"].(string)
 	txn := fmt.Sprintf("txn-late-%d", time.Now().UnixNano())
+	recordFixtureAppleTxn(appleStoreTxn{TransactionID: txn, OriginalTransactionID: txn, ProductID: product, AppAccountToken: uuid})
 	payload := map[string]any{
 		"notificationType": "SUBSCRIBED",
 		"notificationUUID": "late-1",

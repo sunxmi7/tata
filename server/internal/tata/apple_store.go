@@ -35,11 +35,10 @@ const (
 	iapStatusFailed   = "failed"
 	iapStatusRefunded = "refunded"
 
-	iapAuthorityAPI   = "app_store_api"
-	iapAuthorityLocal = "local_legacy"
-	iapEnvSandbox     = "Sandbox"
-	iapEnvProduction  = "Production"
-	iapSourceCreate   = "create"
+	iapAuthorityAPI  = "app_store_api"
+	iapEnvSandbox    = "Sandbox"
+	iapEnvProduction = "Production"
+	iapSourceCreate  = "create"
 )
 
 // AppleIAPConfig 对应 config.yaml 的 apple.iap。勿提交真实密钥。
@@ -52,7 +51,7 @@ type AppleIAPConfig struct {
 	BundleID               string
 	SharedSecret           string // 旧 verifyReceipt shared secret
 	ExcludeOldTransactions bool
-	RealVerify             bool // true 时 app_store 必须走 Server API
+	RealVerify             bool // true 且凭证齐全时 app_store 走 Server API；否则拒绝验单
 	PreferSandbox          bool // true：沙箱优先，交易不存在再打正式。false：只打正式地址
 }
 

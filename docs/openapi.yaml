@@ -38,7 +38,7 @@ info:
 
     ## 未配置的价格、验单与占位
     - 种子 SKU（金额单位分，启动时按价目表写回）：`sub_month` 1990 / `tarot.himoou.member.month`；`sub_year` 8800 / `tarot.himoou.member.year`，`is_recommended=true`。`pack_quota_20/60/100` 为 2000/6000/10000，商品号 `tarot.himoou.limit.20/60/100`。大约解读次数 `quota_grant` 和实际额度 `actual_quota` 不由种子写入，只在价位里改。`unlock_yearly` 1990 / `tarot.himoou.annual.19.9`。四套单牌共用 `tarot.himoou.tarot.6.6`（680），四套打包 `tarot.himoou.tarot.12`（1200）。年度畅享不单独售卖，包含在年卡里。未配置字段保持 null，不编造。
-    - `POST /api/app/v1/iap/verify` 与 restore：**优先** App Store Server API（`apple.iap.realVerify`）；未配齐密钥时本地映射。发放量为 null 时 `credit_status=amount_unconfigured`，不写入账。
+    - `POST /api/app/v1/iap/verify` 与 restore：**必须**经 App Store Server API（`apple.iap.realVerify`）确认；未开启、未配齐密钥或 platform=play 时拒绝验单。发放量为 null 时 `credit_status=amount_unconfigured`，不写入账。
     - `quota_settings.quota_cost` 现为会员每次扣额度的单价，默认为 null。未配置时会员扣费停住：`quota_outcome=quota_cost_unconfigured`，不猜测单次消耗。
     - IAP：订阅发放写入统一 `quota_balance`（累加，不替换）；`quota_pack` 仅会员可买，入账 `quota_balance`；`consumable_pack` 已停用。
     - 人工补发 `quota` 写入统一额度，不改 `iap_orders`，也不唤醒 paywall（`resumed_tasks` 恒为空）。
@@ -3908,28 +3908,30 @@ components:
         platform:
           type: string
           enum: [app_store, play]
+          description: 只支持 app_store。play 尚无商店验单，返回「暂不支持 Play 验单」。
         product_id:
           type: string
-          description: 必须能映射到 iap_skus 的商店商品号。种子已填价目表商品号。对不上时「商品未映射」。
+          description: 入账以 App Store Server API 返回的商品号为准。该商品号必须能映射到 iap_skus，种子已填价目表商品号。对不上时「商品未映射」。
         transaction_id:
           type: string
           maxLength: 128
         original_transaction_id:
           type: string
-          description: 可省略，省略时等于 transaction_id。
+          description: 可省略。以 App Store Server API 返回的值为准。
         receipt:
           type: string
           maxLength: 8192
-          description: real_verify_enabled 时以 transaction_id 调 App Store Server API。票据可省略，也可传完整 signedTransaction；为空或超过 8192 时，苹果确认后改存内部标记，不会因此拒单。未开启真验单时必须非空且不超过 8192，只做本地映射并保存票据 SHA-256。
+          description: 以 transaction_id 调 App Store Server API。票据可省略，也可传完整 signedTransaction；为空或超过 8192 时，苹果确认后改存内部标记，不会因此拒单。
         expires_at:
           type: string
           format: date-time
           nullable: true
-          description: 订阅桶必填，RFC3339。消耗型可省略。
+          description: 可省略，RFC3339。入账只采用 App Store Server API 返回的到期时间。
         purchased_at:
           type: string
           format: date-time
           nullable: true
+          description: 可省略，RFC3339。入账只采用 App Store Server API 返回的购买时间。
         order_uuid:
           type: string
           description: 建单返回的订单 uuid。验单和延迟入账按它找回这笔单，而不是按共用商品号猜。
@@ -3970,11 +3972,11 @@ components:
         auto_renew:
           type: boolean
           nullable: true
-          description: 是否自动续订。本地验单时可能为 null。
+          description: 是否自动续订。未知时为 null。
     IAPOrderSnapshot:
       type: object
       description: |
-        验单或恢复购买的一笔结果。real_verify_enabled 时 verify_status=verified 表示商店交易已核对。
+        验单或恢复购买的一笔结果。verify_status=verified 表示商店交易已核对。
         grant_result 给客户端区分：granted、already_processed、pending_confirm、failed。
         credit_status=amount_unconfigured 表示发放额度未配置，对应 credited_quota 为 null，余额不变。
         consumable_pack 已停用。quota_pack 非会员失败「仅会员可购买额度补充包」。
@@ -4039,7 +4041,7 @@ components:
             granted 本次入账（含 credit_status=deferred，下一期尚未开始）。
             already_processed 这笔已经处理过。
             pending_confirm 商店暂时查不到或网络失败，稍后重试。
-            failed 订单已写下但没入账。外层仍是 code=0，原因在 verify_message。票据为空、平台不正确、交易已撤销、Bundle ID 不匹配没有这份快照，是外层 code=1。
+            failed 订单已写下但没入账。外层仍是 code=0，原因在 verify_message。苹果 IAP 未配置、平台不正确、交易已撤销、Bundle ID 不匹配没有这份快照，是外层 code=1。
         restore_outcome:
           type: string
           enum: [success, no_record, retryable, cross_account, failed]
@@ -4079,7 +4081,7 @@ components:
           description: 苹果验单为 Sandbox 或 Production。支付宝订单为空字符串。
         verify_authority:
           type: string
-          description: 支付宝入账后为 alipay_notify。未入账为空字符串。苹果真验单为 app_store_api，本地映射为 local_legacy。
+          description: 支付宝入账后为 alipay_notify。未入账为空字符串。苹果验单为 app_store_api。local_legacy 只出现在旧版本地映射留下的历史订单上。
         paid_at:
           type: string
           format: date-time
@@ -4253,7 +4255,7 @@ components:
           description: 种子默认 false。只回传，当前恢复逻辑不检查这个开关。
         real_verify_enabled:
           type: boolean
-          description: 苹果验单是否走 App Store Server API。与支付宝无关。
+          description: 苹果验单是否可用。false 时验单返回「苹果 IAP 未配置」。与支付宝无关。
         prefer_sandbox:
           type: boolean
           description: 苹果验单是否优先沙箱。支付宝沙箱改的是服务端 alipay.gateway，不看这个字段。
@@ -7452,8 +7454,8 @@ paths:
       description: |
         必须登录，且账号未注销、未合并。
         请求带 order_uuid（建单返回）和 environment（Sandbox 或 Production，可省略；大小写不敏感，其他值返回「environment 不正确」）。
-        real_verify_enabled 时用 transaction_id 调 App Store Server API。商店暂时查不到或网络失败时仍是 HTTP 200、code=0，grant_result=pending_confirm，客户端稍后重试。
-        没有订单快照的失败是 code=1，例如票据为空、票据过长、平台不正确、交易号不正确、商品不正确、原始交易号不正确、苹果交易已撤销、苹果交易 Bundle ID 不匹配。交易号已被别人使用时 error_code=cross_account。
+        只用 transaction_id 调 App Store Server API，商品号、原始交易号、购买和到期时间都以苹果返回为准。未开启真验单时返回「苹果 IAP 未配置」，platform=play 返回「暂不支持 Play 验单」，都不写订单。商店暂时查不到或网络失败时仍是 HTTP 200、code=0，grant_result=pending_confirm，客户端稍后重试。
+        没有订单快照的失败是 code=1，例如苹果 IAP 未配置、暂不支持 Play 验单、平台不正确、交易号不正确、商品不正确、原始交易号不正确、苹果交易已撤销、苹果交易 Bundle ID 不匹配。交易号已被别人使用时 error_code=cross_account。
         订单已经写下但没入账时仍是 code=0，grant_result=failed，原因在 data.verify_message，例如商品未映射、商品未启用、入账额度无效、订阅有效期缺失、仅会员可购买额度补充包。信封 message 为空。
         grant_result：granted 本次入账；already_processed 这笔已经处理过，不重复发放；pending_confirm 待确认；failed 见上，不是外层 code=1。
         credit_status=deferred 表示下一期尚未开始，grant_result 仍是 granted。credit_status=amount_unconfigured 表示发放量未配置，不加额度。
@@ -7476,16 +7478,9 @@ paths:
                   transaction_id: txn-demo
                   order_uuid: 018f6b2c-4e1a-4b8c-9d0e-1f2a3b4c5d6e
                   environment: Sandbox
-              本地映射:
-                summary: 未开真验单时 receipt 必填且不超过 8192
-                value:
-                  platform: app_store
-                  product_id: tarot.himoou.member.month
-                  transaction_id: txn-demo
-                  receipt: demo-receipt
       responses:
         "200":
-          description: code=0 且已写订单时 data 为订单快照，grant_result=failed 也在这里，原因看 verify_message。pending_confirm 是 code=0 的精简对象，带 message，没有 error_code。票据为空、平台不正确、交易已撤销是 code=1、data=null。
+          description: code=0 且已写订单时 data 为订单快照，grant_result=failed 也在这里，原因看 verify_message。pending_confirm 是 code=0 的精简对象，带 message，没有 error_code。苹果 IAP 未配置、平台不正确、交易已撤销是 code=1、data=null。
           content:
             application/json:
               schema:
@@ -7598,7 +7593,7 @@ paths:
       description: |
         restore_hook_enabled=false 时直接「恢复购买钩子已关闭」，不写订单。verify 不受此开关影响。
         最多 20 笔。单笔失败记在 results 里，不让整批变成 code=1。
-        验单规则与 /iap/verify 相同。real_verify_enabled 时按笔访问 App Store。每笔 restore_outcome 为 success、no_record、retryable、cross_account 或 failed。价格与发放量未配置则不入账。
+        验单规则与 /iap/verify 相同。按笔访问 App Store。每笔 restore_outcome 为 success、no_record、retryable、cross_account 或 failed。价格与发放量未配置则不入账。
         restore_required_first_pack 只出现在响应里，不作为拦截条件。
       requestBody:
         required: true
@@ -7898,7 +7893,7 @@ paths:
         必须登录，且账号未注销、未合并。JSON 拒绝未知字段，失败文案为「请求字段不正确」，error_code=invalid_request_body。
         Android 支付宝可以不调本接口：POST /iap/alipay/prepay 传 sku_code 会自己建单并返回 order_str。
         若先建单，channel 必须写 alipay。省略 channel 时默认为 apple_iap（App Store 内购），随后 prepay 会返回「订单渠道不是支付宝」。
-        channel=play 返回「请使用 App Store 渠道建单，或直接验单 play」。其他值返回「支付渠道不正确」。
+        channel=play 返回「请使用 App Store 渠道建单」。其他值返回「支付渠道不正确」。
         sku_code 与 product_id 至少传一个。有 sku_code 时按 iap_skus.code 查；只有 product_id 时按 app_store_product_id 查。
         两个都传时按 code 查商品；支付宝渠道下响应里的 product_id 用请求中的 product_id。
         支付宝还要求商品已启用且 price_amount_minor 已配置，否则「商品未启用」或「商品未配置价格，无法支付宝下单」。
@@ -7940,7 +7935,7 @@ paths:
             code=0 时 data 为 IAPCreateOrderData，status=pending。
             业务错误示例：请传 sku_code 或 product_id、商品未映射、商品未启用、商品未配置价格，无法支付宝下单、
             登录后才能下单、用户不存在、账号已注销、账号已合并到其他账号、支付渠道不正确、
-            请使用 App Store 渠道建单，或直接验单 play。苹果渠道另有「商品未配置 App Store 商品号」「商品号与 SKU 不一致」。
+            请使用 App Store 渠道建单。苹果渠道另有「商品未配置 App Store 商品号」「商品号与 SKU 不一致」。
           content:
             application/json:
               schema:

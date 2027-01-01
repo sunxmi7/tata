@@ -333,7 +333,7 @@ func (a *App) appIAPCreateOrder(w http.ResponseWriter, r *http.Request) error {
 	case iapChannelAlipay:
 		// 一次性 APP 支付；代扣不在本期
 	case iapChannelPlay:
-		return biz("请使用 App Store 渠道建单，或直接验单 play")
+		return biz("请使用 App Store 渠道建单")
 	default:
 		return biz("支付渠道不正确")
 	}
@@ -1032,39 +1032,47 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 	if in.TransactionID == "" || len(in.TransactionID) > 128 {
 		return nil, biz("交易号不正确")
 	}
-	realVerify := in.Platform == iapPlatformAppStore && a.AppleStore != nil && a.AppleStore.RealVerifyEnabled() && !in.FromNotification
-	if realVerify {
-		appleTxn, err := a.AppleStore.GetTransaction(ctx, in.TransactionID, in.Environment)
+	// 只按 App Store Server API 确认过的交易入账。Play 没有验单实现，苹果验单未开启时同样拒绝。
+	// 通知回调的 JWS 未验签，也必须回查苹果，不能直接采信回调内容。
+	if in.Platform == iapPlatformPlay {
+		return nil, biz("暂不支持 Play 验单")
+	}
+	if a.AppleStore == nil || !a.AppleStore.RealVerifyEnabled() {
+		return nil, biz("苹果 IAP 未配置")
+	}
+	appleTxn, err := a.AppleStore.GetTransaction(ctx, in.TransactionID, in.Environment)
+	if err != nil {
+		return nil, mapAppleVerifyErr(err)
+	}
+	if bid := a.AppleStore.BundleID(); bid != "" && appleTxn.BundleID != "" && appleTxn.BundleID != bid {
+		return nil, biz("苹果交易 Bundle ID 不匹配")
+	}
+	if appleTxn.RevocationDate != nil {
+		return nil, biz("苹果交易已撤销")
+	}
+	in.ProductID = appleTxn.ProductID
+	in.OriginalTransactionID = appleTxn.OriginalTransactionID
+	in.Environment = appleTxn.Environment
+	in.Authority = iapAuthorityAPI
+	in.ExpiresAt = appleTxn.ExpiresDate
+	in.PurchasedAt = nil
+	if !appleTxn.PurchaseDate.IsZero() {
+		in.PurchasedAt = &appleTxn.PurchaseDate
+	}
+	in.AutoRenew = strings.EqualFold(appleTxn.TransactionReason, "RENEWAL")
+	if in.FromNotification {
+		owner, err := a.findUserForAppleTxn(ctx, appleTxn)
 		if err != nil {
-			return nil, mapAppleVerifyErr(err)
+			return nil, err
 		}
-		if bid := a.AppleStore.BundleID(); bid != "" && appleTxn.BundleID != "" && appleTxn.BundleID != bid {
-			return nil, biz("苹果交易 Bundle ID 不匹配")
+		if owner != uid {
+			return nil, biz("通知与苹果交易不一致")
 		}
-		if appleTxn.RevocationDate != nil {
-			return nil, biz("苹果交易已撤销")
-		}
-		in.ProductID = appleTxn.ProductID
-		in.OriginalTransactionID = appleTxn.OriginalTransactionID
-		in.Environment = appleTxn.Environment
-		in.Authority = iapAuthorityAPI
-		if appleTxn.ExpiresDate != nil {
-			in.ExpiresAt = appleTxn.ExpiresDate
-		}
-		if !appleTxn.PurchaseDate.IsZero() {
-			in.PurchasedAt = &appleTxn.PurchaseDate
-		}
-		in.AutoRenew = strings.EqualFold(appleTxn.TransactionReason, "RENEWAL")
-		// StoreKit 2 的 signedTransaction 常超过 8192。苹果已确认交易后只存标记，避免验单被「票据过长」拒掉。
-		if in.Receipt == "" || len(in.Receipt) > 8192 {
-			in.Receipt = "app_store_api:" + in.TransactionID
-		}
-	} else if in.Authority == "" {
-		if in.FromNotification {
-			in.Authority = iapAuthorityAPI
-		} else {
-			in.Authority = iapAuthorityLocal
-		}
+		in.OrderUUID = strings.TrimSpace(appleTxn.AppAccountToken)
+	}
+	// StoreKit 2 的 signedTransaction 常超过 8192。苹果已确认交易后只存标记，避免验单被「票据过长」拒掉。
+	if in.Receipt == "" || len(in.Receipt) > 8192 {
+		in.Receipt = "app_store_api:" + in.TransactionID
 	}
 	if in.ProductID == "" || len(in.ProductID) > 128 {
 		return nil, biz("商品不正确")
@@ -1083,7 +1091,7 @@ func (a *App) verifyPurchase(ctx context.Context, uid int64, in iapPurchase) (ma
 	}
 	var cancelled *time.Time
 	var merged *int64
-	err := a.Store.QueryRow(ctx, `SELECT cancelled_at, merged_into FROM app_users WHERE id=$1`, uid).Scan(&cancelled, &merged)
+	err = a.Store.QueryRow(ctx, `SELECT cancelled_at, merged_into FROM app_users WHERE id=$1`, uid).Scan(&cancelled, &merged)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, biz("用户不存在")
 	}

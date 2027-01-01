@@ -25,7 +25,7 @@
 | `issuerId` / `keyId` / `privateKey` | App Store Connect In-App Purchase Key（.p8 PEM）；`issuerId` 对应 lumi 顶层 `apple.issuerId` |
 | `bundleId` | 与客户端 Bundle ID 一致 |
 | `sharedSecret` / `excludeOldTransactions` | 旧 verifyReceipt 过渡（对齐 lumi）；主路径仍为 Server API |
-| `realVerify` | `true` 时 `app_store` 验单必须走 Server API；密钥未配齐时不会生效 |
+| `realVerify` | 须为 `true` 且密钥齐全，`app_store` 验单才走 Server API；否则拒绝验单（「苹果 IAP 未配置」）。`platform=play` 一律拒绝 |
 | `preferSandbox` | 测试环境 `true`：优先沙箱，交易不存在再打正式。正式环境 `false`：只打 `api.storekit.itunes.apple.com`，不回落沙箱 |
 
 商品映射以 DB `iap_skus` 为准（**不搬** lumi `apple.iap.products` 列表示例）。
@@ -65,7 +65,7 @@
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/api/app/v1/apple/notifications` | ASN V2 `signedPayload` |
+| POST | `/api/app/v1/apple/notifications` | ASN V2 `signedPayload`。订阅、续订等入账类通知会回查 Server API，以苹果返回为准；回查失败或验单暂时不可用时返回 HTTP 503，等待苹果重投 |
 | POST | `/api/app/v1/payment/alipay/notify` | 表单通知；成功回纯文本 `success` |
 
 ## Sandbox 验收建议
