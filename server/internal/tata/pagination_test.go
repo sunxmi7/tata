@@ -13,7 +13,7 @@ func TestReadingsPagination(t *testing.T) {
 	if dsn == "" {
 		dsn = "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable"
 	}
-	store, err := Open(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
+	store, err := openTestStore(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Skipf("no database: %v", err)
 	}

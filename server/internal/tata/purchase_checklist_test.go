@@ -528,7 +528,7 @@ func TestYearMembershipUnlocksPaidDecksWithoutUnlockRow(t *testing.T) {
 	}
 	assertPaidDeckAccess(t, ts, token, code, false, "locked")
 
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	_, grantedUID := registerUser(t, ts, store, "grantedyear")
 	create(t, ts, admin.access, "/api/admin/v1/memberships", map[string]any{
 		"user_id": grantedUID, "sku_kind": "year", "note": "开通年卡应带上牌组",

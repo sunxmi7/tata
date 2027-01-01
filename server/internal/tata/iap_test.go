@@ -17,8 +17,8 @@ import (
 
 func TestIAPSeedPricesAndAppleProductIDs(t *testing.T) {
 	_, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
-	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": "readonly123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
+	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": testReadonlyPassword})
 	raw := get(t, ts, admin.access, "/api/admin/v1/iap/skus")
 	body := string(raw)
 	for _, banned := range []string{"18.80", "¥98", "98/年"} {
@@ -115,7 +115,7 @@ func TestAppMembershipSKUFields(t *testing.T) {
 
 func TestIAPVerifyCreditsDiamondsAndIgnoresFreeQuota(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	email := fmt.Sprintf("iap-credit-%d@tata.local", time.Now().UnixNano())
 	token := register(t, ts, email)
 	uid := userIDByEmail(t, store, email)
@@ -162,7 +162,7 @@ func TestIAPVerifyCreditsDiamondsAndIgnoresFreeQuota(t *testing.T) {
 
 func TestIAPEntitlementsMatchesQuotaForMember(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	token, uid := registerUser(t, ts, store, "iap-ent")
 	month := create(t, ts, admin.access, "/api/admin/v1/redeem-codes", map[string]any{
 		"sku_code": "sub_month", "count": 1, "max_redemptions": 1,
@@ -230,7 +230,7 @@ func TestIAPDuplicateTransactionDoesNotDoubleCredit(t *testing.T) {
 
 func TestIAPSubscriptionRefreshAndPackStaySeparate(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	email := fmt.Sprintf("iap-split-%d@tata.local", time.Now().UnixNano())
 	otherEmail := fmt.Sprintf("iap-split-other-%d@tata.local", time.Now().UnixNano())
 	token := register(t, ts, email)
@@ -773,7 +773,7 @@ func TestIAPTransactionCannotCreditSecondUser(t *testing.T) {
 
 func TestIAPVerifyRejectsUnmappedAndMissingExpiry(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	email := fmt.Sprintf("iap-bad-%d@tata.local", time.Now().UnixNano())
 	token := register(t, ts, email)
 	uid := userIDByEmail(t, store, email)
@@ -946,8 +946,8 @@ func assertFreeQuotaUntouched(t *testing.T, store *Store, uid int64) {
 
 func TestAdminIAPSKUCreateByKindAndPrice(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
-	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": "readonly123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
+	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": testReadonlyPassword})
 	token, uid := registerUser(t, ts, store, "skuadmin")
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 	t.Cleanup(func() {
@@ -1080,7 +1080,7 @@ func TestAdminIAPSKUCreateByKindAndPrice(t *testing.T) {
 
 func TestDeckSKUAndRedeemFollowPaidDecks(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	code := fmt.Sprintf("paiddeck%d", time.Now().UnixNano())
 	t.Cleanup(func() {
 		_, _ = store.Exec(context.Background(), `DELETE FROM iap_skus WHERE code=$1`, "single_"+code)

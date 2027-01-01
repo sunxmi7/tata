@@ -10,7 +10,7 @@ import (
 
 func TestAdminUsersPageAndSearch(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	email := fmt.Sprintf("ops-user-%d@tata.local", time.Now().UnixNano())
 	token := register(t, ts, email)
 	me := listOne(t, ts, token, "/api/app/v1/profile")
@@ -75,7 +75,7 @@ func TestAdminUsersPageAndSearch(t *testing.T) {
 
 func TestAdminBannerEnabledFilter(t *testing.T) {
 	_, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	now := time.Now()
 	created := create(t, ts, admin.access, "/api/admin/v1/banners", map[string]any{
 		"copy": "关闭弹窗", "start_at": now.Add(-time.Hour).Format(time.RFC3339),
@@ -129,7 +129,7 @@ func TestAdminBannerEnabledFilter(t *testing.T) {
 
 func TestAdminCampaignTimeWindow(t *testing.T) {
 	_, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	id := fmt.Sprintf("ops_camp_%d", time.Now().UnixNano())
 	pastStart := time.Now().Add(-48 * time.Hour).Format(time.RFC3339)
 	pastEnd := time.Now().Add(-24 * time.Hour).Format(time.RFC3339)
@@ -162,7 +162,7 @@ func TestAdminCampaignTimeWindow(t *testing.T) {
 
 func TestAdminCampaignPlatformLinks(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	restoreSlot := func() {
 		_, _ = store.Exec(context.Background(), `UPDATE campaigns SET placement='home_popup' WHERE placement='participation_slot' AND campaign_id<>'membership_benefit'`)
 		_, _ = store.Exec(context.Background(), `UPDATE campaigns SET placement='participation_slot', status='ongoing', enabled=true WHERE campaign_id='membership_benefit'`)
@@ -221,7 +221,7 @@ func TestAdminCampaignPlatformLinks(t *testing.T) {
 
 func TestAdminUserStatsDailyAndRegion(t *testing.T) {
 	_, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	_ = register(t, ts, fmt.Sprintf("ops-stats-%d@tata.local", time.Now().UnixNano()))
 	stats := listOne(t, ts, admin.access, "/api/admin/v1/users/stats?days=7")
 	daily, _ := stats["daily_new"].([]any)
@@ -277,7 +277,7 @@ func TestLookupPublicIPRegion(t *testing.T) {
 
 func TestAdminIAPRevenueShape(t *testing.T) {
 	_, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	rev := listOne(t, ts, admin.access, "/api/admin/v1/iap/revenue?grain=day")
 	for _, key := range []string{"revenue_minor", "paying_users", "new_users", "pay_rate", "by_sku", "series", "notes"} {
 		if rev[key] == nil {

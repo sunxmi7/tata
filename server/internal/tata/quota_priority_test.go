@@ -357,7 +357,7 @@ func TestFollowupLimitConfigurable(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = store.Exec(context.Background(), `UPDATE quota_settings SET followup_limit=5 WHERE id=1`)
 	})
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	params := listOne(t, ts, admin.access, "/api/admin/v1/quota-params")
 	if params["followup_limit"].(float64) != 5 || params["followup_limit_editable"] != true {
 		t.Fatalf("seed followup limit: %#v", params)
@@ -451,7 +451,7 @@ func TestQuotaWordingAndAnonymousTiming(t *testing.T) {
 	token := registered["accessToken"].(string)
 	_, rewardRaw := call(t, ts, token, http.MethodPost, fmt.Sprintf("/api/app/v1/readings/%d/use-reward", asID(pending["id"])), map[string]any{})
 	quotaRaw := get(t, ts, token, "/api/app/v1/quota")
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	adminRaw := get(t, ts, admin.access, "/api/admin/v1/quota-params")
 	for _, raw := range []string{string(wxRaw), string(rewardRaw), string(quotaRaw), string(adminRaw)} {
 		if strings.Contains(raw, "未闭合") || strings.Contains(raw, "算力") {
@@ -844,7 +844,7 @@ func TestDailyQuotaCountsConfigurable(t *testing.T) {
 	store, ts := newMergeServer(t)
 	resetDiamondCost(t, store)
 	resetDailyCounts(t, store)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	msg, _ := call(t, ts, admin.access, http.MethodPut, "/api/admin/v1/quota-params", map[string]any{"daily_free_count": 2, "daily_slot_count": 2})
 	if !strings.Contains(msg, "已下线") {
 		t.Fatalf("daily free still editable: %s", msg)
@@ -897,7 +897,7 @@ func TestTokensPerQuotaConfig(t *testing.T) {
 	if _, err := store.Exec(t.Context(), `UPDATE quota_settings SET tokens_per_quota=NULL WHERE id=1`); err != nil {
 		t.Fatal(err)
 	}
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	params := listOne(t, ts, admin.access, "/api/admin/v1/quota-params")
 	if params["tokens_per_quota"] != nil || params["tokens_per_quota_editable"] != true {
 		t.Fatalf("default: %#v", params["tokens_per_quota"])
@@ -1171,7 +1171,7 @@ func TestRegistrationGiftConfig(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = store.Exec(context.Background(), `UPDATE quota_settings SET registration_grant_delay_minutes=NULL, registration_valid_days=3, registration_grant_count=1, registration_spread_ids='[]' WHERE id=1`)
 	})
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	var oneCard, celtic int64
 	if err := store.QueryRow(t.Context(), `SELECT id FROM spreads WHERE name='单张牌占卜' AND theme_key=''`).Scan(&oneCard); err != nil {
 		t.Fatal(err)
@@ -1450,7 +1450,7 @@ func TestLedgerDrawsNameTheLot(t *testing.T) {
 	store, ts := newMergeServer(t)
 	resetDiamondCost(t, store)
 	setDiamondCost(t, store, 6)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	token, uid := registerUser(t, ts, store, "ledgerlot")
 	if _, err := store.Exec(t.Context(), `UPDATE app_users SET reading_trial_used=true WHERE id=$1`, uid); err != nil {
 		t.Fatal(err)

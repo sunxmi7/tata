@@ -16,8 +16,8 @@ func TestAppLaunchFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
-	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": "readonly123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
+	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": testReadonlyPassword})
 
 	unset := listOne(t, ts, "", "/api/app/v1/launch")
 	if unset["launched"] != false {

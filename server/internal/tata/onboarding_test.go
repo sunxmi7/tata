@@ -46,7 +46,7 @@ func TestOnboardingGuideFollowsDeviceTrialFollowsAccount(t *testing.T) {
 		t.Fatalf("old account new device: %#v", again)
 	}
 
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	listed := listOne(t, ts, admin.access, "/api/admin/v1/onboarding")
 	found := false
 	for _, raw := range listed["items"].([]any) {
@@ -86,7 +86,7 @@ func TestLoginBackfillsOnboardingUser(t *testing.T) {
 	if !bound.Valid || bound.Int64 != uid {
 		t.Fatalf("login did not backfill user_id: %#v", bound)
 	}
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	listed := listOne(t, ts, admin.access, "/api/admin/v1/onboarding")
 	found := false
 	for _, raw := range listed["items"].([]any) {

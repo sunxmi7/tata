@@ -10,8 +10,8 @@ import (
 
 func TestAdminGrantMembershipCreatesAndExtends(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
-	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": "readonly123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
+	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": testReadonlyPassword})
 	_, uid := registerUser(t, ts, store, "member")
 
 	msg, _ := call(t, ts, ro.access, http.MethodPost, "/api/admin/v1/memberships", map[string]any{

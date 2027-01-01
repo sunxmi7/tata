@@ -10,7 +10,7 @@ import (
 )
 
 func TestRetryDoesNotDoubleChargeOrRedraw(t *testing.T) {
-	store, err := Open(t.Context(), "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable", []byte("0123456789abcdef0123456789abcdef"))
+	store, err := openTestStore(t.Context(), "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable", []byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -18,7 +18,7 @@ func TestRetryDoesNotDoubleChargeOrRedraw(t *testing.T) {
 	app := testApp(store)
 	ts := httptest.NewServer(app.Handler())
 	defer ts.Close()
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	vendor := create(t, ts, admin.access, "/api/admin/v1/vendors", map[string]any{
 		"name": "并发演示", "base_url": ts.URL + "/demo/openai/v1", "api_key": "demo", "models": []string{"demo"}, "enabled": true,
 	})

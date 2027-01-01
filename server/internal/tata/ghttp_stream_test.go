@@ -20,7 +20,7 @@ func TestInterpretStreamViaGoFrame(t *testing.T) {
 	if dsn == "" {
 		dsn = "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable"
 	}
-	store, err := Open(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
+	store, err := openTestStore(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Skipf("no database: %v", err)
 	}
@@ -54,7 +54,7 @@ func TestInterpretStreamViaGoFrame(t *testing.T) {
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
 
 	// 绑定 demo 供应商（指向 httptest 的 /demo，支持 stream）。
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	vendor := create(t, ts, admin.access, "/api/admin/v1/vendors", map[string]any{
 		"name": "ghttp流式", "base_url": ts.URL + "/demo/openai/v1", "api_key": "k", "models": []string{"demo"}, "enabled": true,
 	})

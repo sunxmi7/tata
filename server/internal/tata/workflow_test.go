@@ -9,7 +9,7 @@ import (
 )
 
 func TestAdminSimulateUsesEinoWithoutWriting(t *testing.T) {
-	store, err := Open(t.Context(), "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable", []byte("0123456789abcdef0123456789abcdef"))
+	store, err := openTestStore(t.Context(), "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable", []byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -17,7 +17,7 @@ func TestAdminSimulateUsesEinoWithoutWriting(t *testing.T) {
 	app := testApp(store)
 	ts := httptest.NewServer(app.Handler())
 	defer ts.Close()
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	vendor := create(t, ts, admin.access, "/api/admin/v1/vendors", map[string]any{
 		"name": "eino-demo", "base_url": ts.URL + "/demo/openai/v1", "api_key": "demo", "models": []string{"demo"}, "enabled": true,
 	})
@@ -47,7 +47,7 @@ func TestAdminSimulateUsesEinoWithoutWriting(t *testing.T) {
 
 func TestAppWorkflowDetectAndRecommendStayLocal(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	vendor := create(t, ts, admin.access, "/api/admin/v1/vendors", map[string]any{
 		"name": "流程检测", "base_url": ts.URL + "/demo/openai/v1", "api_key": "k", "models": []string{"demo"}, "enabled": true,
 	})
@@ -75,7 +75,7 @@ func TestAppWorkflowDetectAndRecommendStayLocal(t *testing.T) {
 
 func TestEnableVendorAppliesAllBindings(t *testing.T) {
 	_, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	first := create(t, ts, admin.access, "/api/admin/v1/vendors", map[string]any{
 		"name": "自动绑定甲", "base_url": ts.URL + "/demo/openai/v1", "api_key": "a", "models": []string{"demo"}, "enabled": true,
 	})

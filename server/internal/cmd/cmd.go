@@ -187,6 +187,10 @@ var Main = gcmd.Command{
 			app.KV = r
 			g.Log().Info(ctx, "redis lock enabled")
 		}
+		// 放在 Redis 之后，才能撤销旧默认账号的会话。
+		if err = app.SecureOperators(ctx, g.Cfg().MustGet(ctx, "admin.bootstrapPassword").String()); err != nil {
+			return err
+		}
 		go func() {
 			n, berr := app.BackfillRegisterRegions(context.Background())
 			if berr != nil {

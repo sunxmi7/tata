@@ -30,8 +30,8 @@ func TestAndroidDownloadLink(t *testing.T) {
 	if err := store.QueryRow(t.Context(), `SELECT count(*) FROM audit_log WHERE object_type='android_download'`).Scan(&auditBefore); err != nil {
 		t.Fatal(err)
 	}
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
-	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": "readonly123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
+	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": testReadonlyPassword})
 
 	closed := httpGet(t, ts.URL+"/dl/android")
 	if closed.code != http.StatusNotFound || !strings.Contains(closed.body, "下载链接已失效") {
@@ -135,7 +135,7 @@ func TestAndroidDownloadAccelRedirect(t *testing.T) {
 	t.Cleanup(resetAndroid)
 	dir := t.TempDir()
 	app.Upload = NewUploader(UploadConfig{Driver: "local", LocalDir: dir, AccelPrefix: "/_android_pkg"})
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	if msg, _ := uploadAndroidAPK(t, ts, admin.access, "accel.apk", []byte("apk-accel")); msg != "" {
 		t.Fatalf("upload: %s", msg)
 	}
@@ -187,7 +187,7 @@ func TestAndroidUploadThroughGoFrame(t *testing.T) {
 	}
 	resetAndroid()
 	t.Cleanup(resetAndroid)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 
 	okBase := startAndroidGoFrame(t, app, 256<<20)
 	if msg, _ := postAndroidAPK(t, okBase, admin.access, "frame.apk", []byte("apk-frame")); msg != "" {

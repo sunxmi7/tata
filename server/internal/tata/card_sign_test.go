@@ -28,7 +28,7 @@ func signedCardAsset(got, unsigned string) bool {
 func TestCardAssetSignature(t *testing.T) {
 	_, app, ts := newMergeApp(t)
 	app.Upload = NewUploader(UploadConfig{Driver: "local", LocalDir: t.TempDir()})
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	created := create(t, ts, admin.access, "/api/admin/v1/uploads?folder=cards", map[string]any{
 		"filename": "dot.png", "content_type": "image/png", "content_base64": tinyPNG,
 	})

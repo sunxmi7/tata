@@ -38,7 +38,7 @@ func TestAgeBucket(t *testing.T) {
 
 func TestAdminUserListAndStats(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	before := listOne(t, ts, admin.access, "/api/admin/v1/users/stats")
 	beforeGender := statCount(t, before, "gender", "女性")
 	beforeAge := statCount(t, before, "age", "25-30")

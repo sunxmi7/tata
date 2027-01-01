@@ -63,7 +63,7 @@ func TestPresetQuestionsAndCardThumbs(t *testing.T) {
 	if msg != "场景不正确" {
 		t.Fatalf("bad scene: %s", msg)
 	}
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	copyCards := listOne(t, ts, admin.access, "/api/admin/v1/copy/cards")
 	items, _ := copyCards["items"].([]any)
 	if len(items) != 78 {

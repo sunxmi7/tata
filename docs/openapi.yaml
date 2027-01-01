@@ -9557,7 +9557,7 @@ paths:
       summary: 管理端登录
       description: |
         不使用 decode 的未知字段限制。用户名空或密码错误、账号停用，均为 HTTP 200、code=1、「用户名或密码错误」。
-        本地种子：admin/admin123（admin）、readonly/readonly123（readonly）。
+        不再预置固定密码。初始管理员 admin 的密码由配置 admin.bootstrapPassword 设置，其他操作员由管理员创建。
       requestBody:
         required: true
         content:

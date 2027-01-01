@@ -12,8 +12,8 @@ func TestAppContactWechatQR(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = store.Exec(context.Background(), `DELETE FROM app_config WHERE key=$1`, contactWechatQRKey)
 	})
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
-	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": "readonly123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
+	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": testReadonlyPassword})
 
 	empty := listOne(t, ts, "", "/api/app/v1/contact")
 	if empty["wechat_qr_url"] != nil {

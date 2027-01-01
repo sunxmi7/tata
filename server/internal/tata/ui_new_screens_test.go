@@ -42,7 +42,7 @@ func TestUINewScreensAPIs(t *testing.T) {
 		t.Fatalf("legal en: %#v", env.Data)
 	}
 
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	if msg, _ := call(t, ts, admin.access, http.MethodPut, "/api/admin/v1/copy/legal", map[string]any{
 		"user_agreement": "x", "privacy_policy": "y",
 	}); !strings.Contains(msg, "文案类型") {

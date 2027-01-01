@@ -18,7 +18,7 @@ func TestInterpretStream(t *testing.T) {
 	if dsn == "" {
 		dsn = "postgres://tata:tata@127.0.0.1:54329/tata?sslmode=disable"
 	}
-	store, err := Open(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
+	store, err := openTestStore(t.Context(), dsn, []byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Skipf("no database: %v", err)
 	}
@@ -28,7 +28,7 @@ func TestInterpretStream(t *testing.T) {
 	defer ts.Close()
 
 	// 绑定 demo 供应商（支持 stream:true 的 SSE 输出）到 interpret 任务。
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	vendor := create(t, ts, admin.access, "/api/admin/v1/vendors", map[string]any{
 		"name": "流式演示", "base_url": ts.URL + "/demo/openai/v1", "api_key": "k", "models": []string{"demo"}, "enabled": true,
 	})
@@ -168,7 +168,7 @@ func int64Ptr(v int64) *int64 { return &v }
 
 func TestDailyStream(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	vendor := create(t, ts, admin.access, "/api/admin/v1/vendors", map[string]any{
 		"name": "日运流式", "base_url": ts.URL + "/demo/openai/v1", "api_key": "k", "models": []string{"demo"}, "enabled": true,
 	})
@@ -197,7 +197,7 @@ func TestDailyStream(t *testing.T) {
 
 func TestInterpretJobSurvivesClientDrop(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	vendor := create(t, ts, admin.access, "/api/admin/v1/vendors", map[string]any{
 		"name": "断线任务", "base_url": ts.URL + "/demo/openai/v1", "api_key": "k", "models": []string{"demo"}, "enabled": true,
 	})

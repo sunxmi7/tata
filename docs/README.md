@@ -95,4 +95,4 @@ PRD 1.0.4 对照（2026-11-21）：权益差最大，年运 12+4 已对齐。接
 
 导入后把环境的服务地址设为 `http://127.0.0.1:8080`（`server/manifest/config/config.yaml` 里 `server.address` 的默认值）。公开目录（预设问题、牌阵、塔罗师、提示窗、活动、帮助）不用带 token。其余需要登录（）的接口在 **Headers** 加 `Authorization`，值 `Bearer <accessToken>`（登录返回的 token）。不要把 token 放进请求体。
 
-管理端只出现在完整契约里。登录后同样在 Headers 加 `Authorization: Bearer <accessToken>`。本地种子：`admin` / `admin123`（全部模块可写，可给别人按模块授权），`readonly` / `readonly123`（五个模块只读）。无模块权限调用对应接口得到 `没有该模块权限`；有读无写调用写接口得到 `只读账号不能修改`。只有 `admin` 能新建/停用操作员并分配模块。
+管理端只出现在完整契约里。登录后同样在 Headers 加 `Authorization: Bearer <accessToken>`。服务不再预置固定密码的账号。没有可用管理员时，在 `server/manifest/config/config.yaml` 填 `admin.bootstrapPassword`（至少 12 个字符）再启动，即可用 `admin` 登录（全部模块可写，可给别人按模块授权）。其他操作员由管理员创建。无模块权限调用对应接口得到 `没有该模块权限`；有读无写调用写接口得到 `只读账号不能修改`。只有 `admin` 能新建/停用操作员并分配模块。

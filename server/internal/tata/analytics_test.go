@@ -10,7 +10,7 @@ import (
 
 func TestAdminUserStatsRange(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	_, uid := registerUser(t, ts, store, "analytics")
 	if _, err := store.Exec(t.Context(), `UPDATE app_users SET created_at=now()-interval '1 day' WHERE id=$1`, uid); err != nil {
 		t.Fatal(err)

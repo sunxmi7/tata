@@ -9,7 +9,7 @@ import (
 
 func TestRedeemCodesByIAPSKU(t *testing.T) {
 	store, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	token, uid := registerUser(t, ts, store, "redeem-sku")
 
 	// membership month

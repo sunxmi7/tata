@@ -66,8 +66,8 @@ func TestAdminModuleOf(t *testing.T) {
 
 func TestAdminModulePermissions(t *testing.T) {
 	_, ts := newMergeServer(t)
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
-	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": "readonly123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
+	ro := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "readonly", "password": testReadonlyPassword})
 
 	adminCodes := decodeStringSlice(t, get(t, ts, admin.access, "/api/admin/v1/auth/codes"))
 	if !containsAll(adminCodes, "write", "content", "content:write", "pay:write") {

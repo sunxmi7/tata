@@ -358,7 +358,7 @@ func waitTimeLetterSealed(t *testing.T, store *Store, id int64) {
 
 func bindDemoInterpret(t *testing.T, ts *httptest.Server) {
 	t.Helper()
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	vendor := create(t, ts, admin.access, "/api/admin/v1/vendors", map[string]any{
 		"name": fmt.Sprintf("时光演示-%d", time.Now().UnixNano()), "base_url": ts.URL + "/demo/openai/v1", "api_key": "demo", "models": []string{"demo"}, "enabled": true,
 	})

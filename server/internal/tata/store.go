@@ -18,7 +18,6 @@ import (
 	_ "github.com/gogf/gf/contrib/drivers/pgsql/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
-	"golang.org/x/crypto/bcrypt"
 )
 
 type Store struct {
@@ -1716,12 +1715,7 @@ WHERE u.model_name = p.model_name
 }
 
 func (s *Store) seed(ctx context.Context) error {
-	if err := s.ensureOperator(ctx, "admin", "admin123", "admin"); err != nil {
-		return err
-	}
-	if err := s.ensureOperator(ctx, "readonly", "readonly123", "readonly"); err != nil {
-		return err
-	}
+	// 不再预置管理端账号，见 App.SecureOperators。
 	if err := s.seedReadonlyModulePerms(ctx); err != nil {
 		return err
 	}
@@ -1969,22 +1963,6 @@ FROM operators o
 CROSS JOIN (VALUES ('stats'),('content'),('ai'),('records'),('accounts'),('pay')) AS m(module)
 WHERE o.username = 'readonly'
 ON CONFLICT (operator_id, module) DO NOTHING`)
-	return err
-}
-
-func (s *Store) ensureOperator(ctx context.Context, user, pass, role string) error {
-	var n int
-	if err := s.QueryRow(ctx, `SELECT count(*) FROM operators WHERE username=$1`, user).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
-		return nil
-	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(pass), bcrypt.DefaultCost)
-	if err != nil {
-		return err
-	}
-	_, err = s.Exec(ctx, `INSERT INTO operators(username, password_hash, role) VALUES ($1,$2,$3)`, user, string(hash), role)
 	return err
 }
 

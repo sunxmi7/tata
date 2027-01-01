@@ -19,7 +19,7 @@ func TestAdminEntitlementLists(t *testing.T) {
 		VALUES ($1, 2026, TRUE, 'purchase', now(), 'pending')`, uid); err != nil {
 		t.Fatal(err)
 	}
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 
 	gifts := listOne(t, ts, admin.access, "/api/admin/v1/registration-gifts")
 	if !listHasUser(t, gifts, uid) {
@@ -83,7 +83,7 @@ func TestAdminEntitlementsFilterByUser(t *testing.T) {
 		       ($2,$3,'invitee',3,3, now() + interval '1 year')`, left, right, rel); err != nil {
 		t.Fatal(err)
 	}
-	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": "admin123"})
+	admin := login(t, ts, "/api/admin/v1/auth/login", map[string]string{"username": "admin", "password": testAdminPassword})
 	path := func(kind string) string {
 		return fmt.Sprintf("/api/admin/v1/%s?user_id=%d", kind, left)
 	}
