@@ -113,7 +113,7 @@ jwt:
 reports:
   demo: false
 
-# App 支付/会员接口应用层加密（握手 X25519 + 服务端 Ed25519 签名 + 业务 AES-GCM）。
+# App 支付/会员接口应用层加密（握手 X25519 + ML-KEM-768 混合密钥交换 + 服务端 Ed25519 签名 + 业务 AES-GCM）。
 # 不要在这里写固定 AES 密钥；会话密钥每次握手现算。
 # 当前 key_ver=1 的公钥（给 App 内置，不是配在服务端）：
 #   77g9-kknk3LZBFpWVAjkoyiXNfW-XPgjBSGVDubVBaw

@@ -24,6 +24,7 @@ type encSession struct {
 	KRespB64   string `json:"k_resp"`
 	Exp        int64  `json:"exp"`
 	KeyVer     int    `json:"key_ver"`
+	Kex        string `json:"kex"` // 握手密钥交换套件；为空即升级前的纯 X25519 会话
 }
 
 func (c *EncConfig) seed(ver int) ([]byte, bool) {
